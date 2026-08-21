@@ -179,6 +179,7 @@ void show_ast_node(ASTNode *node, int indent)
         }
     }
 }
+
 // name, struct name, type (*name)(type, type)
 int is_type(Parser *p, int offset) {
     if (parser_peek(p, 0)->type == TOKEN_STRUCT)
