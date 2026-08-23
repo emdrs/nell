@@ -6,6 +6,7 @@ typedef enum {
     SK_VARIABLE,
     SK_CONSTANT,
     SK_FUNCTION,
+    SK_TYPEDEF,
     SK_STRUCT
 } SymbolKind;
 

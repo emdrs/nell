@@ -24,6 +24,7 @@ typedef enum {
     AST_STRUCT,
     AST_FIELD,
     AST_MEMBER,
+    AST_TYPEDEF,
     AST_BLOCK,
     AST_BREAK,
     AST_CONTINUE,
@@ -71,5 +72,7 @@ ASTNode * parse_while(Parser *p);
 ASTNode * parse_for(Parser *p);
 
 ASTNode * parse_member(Parser *p);
+
+ASTNode * parse_typedef(Parser *p);
 
 #endif

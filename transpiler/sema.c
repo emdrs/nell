@@ -64,6 +64,12 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             Symbol *sym = sema_check_type(sema, node->token);
             if (sym == NULL) return 0;
 
+            if (sym->kind == SK_TYPEDEF) {
+                node->pointer_level += sym->pointer_level;
+                node->resolved_type = sym->type_name;
+                break;
+            }
+
             if (node->is_struct && sym->kind != SK_STRUCT) {
                 sema_report_error(sema, node->token, "Not a struct");
                 return 0;
@@ -141,6 +147,21 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             free(scope_name);
             break;
         }
+        case AST_TYPEDEF: {
+            if(!sema_analize_node(sema, node->left)) return 0; // Undefined type
+            
+            Symbol *symbol = sema_define(sema, node->right->token->text, SK_TYPEDEF,
+                                         node->left->resolved_type,
+                                         node->left->pointer_level,
+                                         node->right->token);
+
+            if (symbol == NULL) return 0;
+
+            Symbol *type_symbol = sema_lookup(sema, node->left->resolved_type);
+            symbol->nested_scope = type_symbol->nested_scope;
+
+            break;
+        }
         case AST_MEMBER: {
             if (!sema_analize_node(sema, node->left)) return 0;
             Symbol *struct_sym = sema_lookup(sema, node->left->resolved_type);
@@ -209,8 +230,9 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
         case AST_VARIABLE: {
             if(!sema_analize_node(sema, node->left)) return 0; // Undefined type
 
-            sema_define(sema, node->token->text, SK_VARIABLE, node->left->token->text,
-                        node->left->pointer_level, node->token);
+            sema_define(sema, node->token->text, SK_VARIABLE,
+                        node->left->resolved_type, node->left->pointer_level,
+                        node->token);
 
             if (node->right != NULL) {
                 if (!sema_analize_node(sema, node->right)) return 0;
@@ -238,8 +260,9 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
         case AST_CONSTANT: {
             if(!sema_analize_node(sema, node->left)) return 0; // Undefined type
 
-            sema_define(sema, node->token->text, SK_CONSTANT, node->left->token->text,
-                        node->left->pointer_level, node->token);
+            sema_define(sema, node->token->text, SK_CONSTANT,
+                        node->left->resolved_type, node->left->pointer_level,
+                        node->token);
 
             if (node->right != NULL) {
                 if(!sema_analize_node(sema, node->right)) return 0;
@@ -255,8 +278,9 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
         case AST_PARAMETER: {
             if(!sema_analize_node(sema, node->left)) return 0; // Undefined return type
 
-            sema_define(sema, node->token->text, SK_VARIABLE, node->left->token->text,
-                        node->left->pointer_level, node->token);
+            sema_define(sema, node->token->text, SK_VARIABLE,
+                        node->left->resolved_type, node->left->pointer_level,
+                        node->token);
             break;
         }
         case AST_FUNCTION: {

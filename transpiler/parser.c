@@ -137,6 +137,12 @@ void show_ast_node(ASTNode *node, int indent)
             show_ast_node(node->right, indent + 1);
             break;
         }
+        case AST_TYPEDEF: {
+            printf("TYPEDEF\n");
+            show_ast_node(node->left, indent + 1);
+            show_ast_node(node->right, indent + 1);
+            break;
+        }
         case AST_BLOCK: {
             printf("BLOCK\n");
             for (int i = 0; i < node->children->size; i++)
@@ -207,6 +213,8 @@ ASTNode * parse_type(Parser *p)
         node->pointer_level++;
         parser_advance(p, 1); // *
     }
+
+    node->explicit_pointer_level = node->pointer_level;
 
     return node;
 }
@@ -682,6 +690,31 @@ ASTNode * parse_for(Parser *p)
     return node;
 }
 
+ASTNode * parse_typedef(Parser *p)
+{
+    if (parser_peek(p, 0)->type != TOKEN_TYPEDEF) return NULL;
+    parser_advance(p, 1); // typedef
+
+    ASTNode * type = parse_type(p);
+    if (type == NULL) {
+        parser_set_error_and_abort(p, 1.0f/3.0f, "Type needed in typedef",
+                parser_peek(p, 0));
+        return NULL;
+    }
+
+    ASTNode *identifier = parse_identifier(p);
+    if (identifier == NULL) {
+        parser_set_error_and_abort(p, 2.0f/3.0f, "Identifier needed in typedef",
+                parser_peek(p, 0));
+        return NULL;
+    }
+
+    ASTNode *node = create_ast_node(AST_TYPEDEF);
+    node->left = type;
+    node->right = identifier;
+
+    return node;
+}
 
 ASTNode * parse_instruction(Parser *p)
 {
@@ -693,6 +726,7 @@ ASTNode * parse_instruction(Parser *p)
         parse_break,
         parse_continue,
         parse_expression,
+        parse_typedef,
     };
 
     return try_parses(p, parses, parses_count(parses));

@@ -84,6 +84,7 @@ typedef struct ASTNode {
     int type;
     Token *token;
     int pointer_level;
+    int explicit_pointer_level;
     int is_struct;
     
     struct ASTNode *left;

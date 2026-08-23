@@ -66,10 +66,21 @@ char * generate_code(ASTNode *node, int level)
             break;
         }
         case AST_TYPE: {
+            char *pointers = malloc(node->explicit_pointer_level + 1);
+            for (int i = 0; i < node->explicit_pointer_level; i++)
+                pointers[i] = '*';
+            pointers[node->explicit_pointer_level] = '\0';
+
             if (node->is_struct)
                 asprintf(&result, "struct %s", node->token->text);
             else
                 asprintf(&result, "%s", node->token->text);
+            if (node->explicit_pointer_level > 0) {
+                old = result;
+                asprintf(&result, "%s %s", result, pointers);
+                free(old);
+            }
+            free(pointers);
             break;
         }
         case AST_IDENTIFIER: {
@@ -81,16 +92,6 @@ char * generate_code(ASTNode *node, int level)
             char *name = node->token->text;
             char *value = generate_code(node->right, level);
 
-            if (node->left->pointer_level > 0) {
-                char *pointers = malloc(node->left->pointer_level + 1);
-                for (int i = 0; i < node->left->pointer_level; i++)
-                    pointers[i] = '*';
-                pointers[node->left->pointer_level] = '\0';
-
-                old = name;
-                asprintf(&name, "%s%s", pointers, name);
-                free(old);
-            }
             if (value == NULL)
                 asprintf(&result, "%s %s", type, name);
             else
@@ -192,6 +193,16 @@ char * generate_code(ASTNode *node, int level)
             free(name);
             free(fields);
 
+            break;
+        }
+        case AST_TYPEDEF: {
+            char *left = generate_code(node->left, level);
+            char *right = generate_code(node->right, level);
+
+            asprintf(&result, "typedef %s %s", left, right);
+
+            free(left);
+            free(right);
             break;
         }
         case AST_MEMBER: {
