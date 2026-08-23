@@ -1,0 +1,5 @@
+int main() {
+    int a;
+    a.x = 10;
+    return 0;
+}

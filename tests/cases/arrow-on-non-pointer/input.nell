@@ -1,0 +1,9 @@
+struct Vector2 {
+    int x;
+};
+
+int main() {
+    struct Vector2 v;
+    v->x = 10;
+    return 0;
+}

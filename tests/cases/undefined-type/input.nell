@@ -1,0 +1,4 @@
+int main() {
+    Foo a;
+    return 0;
+}
