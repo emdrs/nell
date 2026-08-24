@@ -1,0 +1,6 @@
+int main() {
+    float f = 1.5;
+    int *p;
+    int b = (int *) p;
+    return 0;
+}
