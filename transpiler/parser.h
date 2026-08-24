@@ -8,6 +8,7 @@ typedef enum {
     AST_IDENTIFIER,        /*NEEDED*/
     AST_STRING,            /*NEEDED*/
     AST_TYPE,
+    AST_CAST,
     AST_STATEMENT,
     AST_EXPRESSION,
     AST_VARIABLE,
@@ -41,6 +42,11 @@ void show_ast_node(ASTNode *node, int indent);
 
 int is_type(Parser *p, int offset);
 ASTNode * parse_type(Parser *p);
+
+ASTNode * parse_cast(Parser *p);
+
+int is_factor(Token *token);
+ASTNode * parse_factor(Parser *p);
 
 int is_assign(Token *token);
 

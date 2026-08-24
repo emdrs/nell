@@ -83,6 +83,16 @@ char * generate_code(ASTNode *node, int level)
             free(pointers);
             break;
         }
+        case AST_CAST: {
+            char *type = generate_code(node->left, level);
+            char *expr = generate_code(node->right, level);
+
+            asprintf(&result, "(%s) %s", type, expr);
+
+            free(type);
+            free(expr);
+            break;
+        }
         case AST_IDENTIFIER: {
             asprintf(&result, "%s", node->token->text);
             break;

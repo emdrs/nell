@@ -38,6 +38,12 @@ void show_ast_node(ASTNode *node, int indent)
             free(name);
             break;
         }
+        case AST_CAST: {
+            printf("CAST\n");
+            show_ast_node(node->left, indent + 1);
+            show_ast_node(node->right, indent + 1);
+            break;
+        }
         case AST_EXPRESSION: {
             if (node->token != NULL) {
                 printf("EXPRESSION(%s)\n", node->token->text);
@@ -219,6 +225,30 @@ ASTNode * parse_type(Parser *p)
     return node;
 }
 
+ASTNode * parse_cast(Parser *p)
+{
+    if (parser_peek(p, 0)->type != TOKEN_LPAREN) return NULL;
+
+    if(!is_type(p, 1)) return NULL;
+    parser_advance(p, 1);// (
+    ASTNode *type = parse_type(p);
+
+    parser_match(p, TOKEN_RPAREN, "')' needed on cast");
+
+    ASTNode *factor = parse_factor(p);
+
+    if (factor == NULL)
+        parser_set_error_and_abort(p, 3.0/4.0, "Factor needed on cast",
+                parser_peek(p, 0));
+
+    ASTNode *node = create_ast_node(AST_CAST);
+    node->left = type;
+    node->right = factor;
+    node->token = type->token;
+
+    return node;
+}
+
 int is_factor(Token *token) { return is_number(token) || is_identifier(token); }
 
 ASTNode * parse_factor(Parser *p)
@@ -229,6 +259,7 @@ ASTNode * parse_factor(Parser *p)
         parse_number,
         parse_member,
         parse_identifier,
+        parse_cast
     };
 
     return try_parses(p, parses, parses_count(parses));

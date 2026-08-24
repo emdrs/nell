@@ -1,5 +1,3 @@
-typedef int * integer;
+float a = 10.5;
 
-integer *i;
-
-int **a = i;
+int b = (int) a;

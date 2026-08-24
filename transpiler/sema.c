@@ -82,6 +82,14 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             node->resolved_type = node->token->text;
             break;
         }
+        case AST_CAST: {
+            if (!sema_analize_node(sema, node->left))  return 0;
+            if (!sema_analize_node(sema, node->right)) return 0;
+
+            node->pointer_level = node->left->pointer_level;
+            node->resolved_type = node->left->resolved_type;
+            break;
+        }
         case AST_STRING: {
             break;
         }

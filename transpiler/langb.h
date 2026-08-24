@@ -402,8 +402,8 @@ Token * parser_peek(Parser *p, int offset)
 void report_error(char *file_path, char *source, Token *token, char *error_msg)
 {
     if (token == NULL) {
-        printf("Unexpected error.\n");
-        exit(1);
+        printf("error: %s\n", error_msg);
+        return;
     }
 
     printf("%s:%d:%d: error: %s\n", file_path, token->line, token->column, error_msg);
