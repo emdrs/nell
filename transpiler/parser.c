@@ -44,6 +44,16 @@ void show_ast_node(ASTNode *node, int indent)
             show_ast_node(node->right, indent + 1);
             break;
         }
+        case AST_DEREFERENCE: {
+            printf("DEREFERENCE\n");
+            show_ast_node(node->right, indent + 1);
+            break;
+        }
+        case AST_ADDRESS_OF: {
+            printf("ADDRESS_OF\n");
+            show_ast_node(node->right, indent + 1);
+            break;
+        }
         case AST_EXPRESSION: {
             if (node->token != NULL) {
                 printf("EXPRESSION(%s)\n", node->token->text);
@@ -53,6 +63,11 @@ void show_ast_node(ASTNode *node, int indent)
             }
 
             printf("EXPRESSION\n");
+            show_ast_node(node->left, indent + 1);
+            break;
+        }
+        case AST_GROUP: {
+            printf("GROUP\n");
             show_ast_node(node->left, indent + 1);
             break;
         }
@@ -233,18 +248,80 @@ ASTNode * parse_cast(Parser *p)
     parser_advance(p, 1);// (
     ASTNode *type = parse_type(p);
 
-    parser_match(p, TOKEN_RPAREN, "')' needed on cast");
+    if (parser_peek(p, 0)->type != TOKEN_RPAREN) {
+        parser_set_error(p, 2.0/4.0, "')' needed on cast", parser_peek(p, 0), 0);
+        return NULL;
+    }
+    parser_advance(p, 1);
 
     ASTNode *factor = parse_factor(p);
 
-    if (factor == NULL)
-        parser_set_error_and_abort(p, 3.0/4.0, "Factor needed on cast",
-                parser_peek(p, 0));
+    if (factor == NULL) { // Pode ser um (value) e não um cast
+        parser_set_error(p, 3.0/4.0, "Factor needed on cast", parser_peek(p, 0), 0);
+        return NULL;
+    }
 
     ASTNode *node = create_ast_node(AST_CAST);
     node->left = type;
     node->right = factor;
     node->token = type->token;
+
+    return node;
+}
+
+ASTNode * parse_dereference(Parser *p)
+{
+    Token *token = parser_peek(p, 0);
+    if (token->type != TOKEN_STAR) return NULL;
+    parser_advance(p, 1);
+
+    ASTNode *node = create_ast_node(AST_DEREFERENCE);
+    node->token = token;
+    node->right = parse_factor(p);
+
+    if (node->right == NULL)
+        parser_set_error_and_abort(p, 1.0/2.0, "Factor needed on dereference",
+                                   parser_peek(p, 0));
+
+    return node;
+}
+
+ASTNode * parse_address_of(Parser *p)
+{
+    Token *token = parser_peek(p, 0);
+    if (token->type != TOKEN_AMPERSAND) return NULL;
+    parser_advance(p, 1);
+
+    ASTNode *node = create_ast_node(AST_ADDRESS_OF);
+    node->token = token;
+    node->right = parse_lvalue(p);
+
+    if (node->right == NULL)
+        parser_set_error_and_abort(p, 1.0/2.0, "Lvalue needed on address_of",
+                                   parser_peek(p, 0));
+
+    return node;
+}
+
+ASTNode * parse_unary(Parser *p)
+{
+    ParseFunction parses[] = {
+        parse_dereference,
+        parse_address_of
+    };
+
+    return try_parses(p, parses, parses_count(parses));
+}
+
+ASTNode * parse_group(Parser *p)
+{
+    if (parser_peek(p, 0)->type != TOKEN_LPAREN) return NULL;
+    parser_advance(p, 1);
+
+    ASTNode *node = create_ast_node(AST_GROUP);
+    node->left = parse_expression(p);
+
+    parser_match(p, TOKEN_RPAREN, "')' needed to close group");
 
     return node;
 }
@@ -259,7 +336,9 @@ ASTNode * parse_factor(Parser *p)
         parse_number,
         parse_member,
         parse_identifier,
-        parse_cast
+        parse_cast,
+        parse_group,
+        parse_unary
     };
 
     return try_parses(p, parses, parses_count(parses));
@@ -406,6 +485,7 @@ ASTNode * parse_lvalue(Parser *p)
     ParseFunction parses[] = {
         parse_member,
         parse_identifier,
+        parse_dereference
     };
 
     return try_parses(p, parses, parses_count(parses));

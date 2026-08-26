@@ -93,6 +93,18 @@ char * generate_code(ASTNode *node, int level)
             free(expr);
             break;
         }
+        case AST_DEREFERENCE: {
+            char *factor = generate_code(node->right, level);
+            asprintf(&result, "(*%s)", factor);
+            free(factor);
+            break;
+        }
+        case AST_ADDRESS_OF: {
+            char *factor = generate_code(node->right, level);
+            asprintf(&result, "&%s", factor);
+            free(factor);
+            break;
+        }
         case AST_IDENTIFIER: {
             asprintf(&result, "%s", node->token->text);
             break;
@@ -251,6 +263,14 @@ char * generate_code(ASTNode *node, int level)
                 asprintf(&result, "{ %s }", result);
                 free(old);
             }
+            break;
+        }
+        case AST_GROUP: {
+            char *expr = generate_code(node->left, level);
+
+            asprintf(&result, "(%s)", expr);
+
+            free(expr);
             break;
         }
         case AST_EXPRESSION: {

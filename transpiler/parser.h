@@ -10,6 +10,7 @@ typedef enum {
     AST_TYPE,
     AST_CAST,
     AST_STATEMENT,
+    AST_GROUP,
     AST_EXPRESSION,
     AST_VARIABLE,
     AST_CONSTANT,
@@ -30,6 +31,8 @@ typedef enum {
     AST_BREAK,
     AST_CONTINUE,
     AST_RETURN,
+    AST_DEREFERENCE,
+    AST_ADDRESS_OF,
 
     AST_EMPTY, // for empty statements
 } ASTType;
@@ -58,6 +61,9 @@ ASTNode * parse_variable(Parser *p);
 
 int is_const_def(Parser *p);
 ASTNode * parse_constant(Parser *p);
+
+ASTNode * parse_lvalue(Parser *p);
+ASTNode * parse_rvalue(Parser *p);
 
 ASTNode * parse_instruction(Parser *p);
 

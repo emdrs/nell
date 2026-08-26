@@ -90,6 +90,25 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             node->resolved_type = node->left->resolved_type;
             break;
         }
+        case AST_DEREFERENCE: {
+            if (!sema_analize_node(sema, node->right)) return 0;
+            if (node->right->pointer_level == 0) {
+                sema_report_error(sema, node->token, "Cannot dereference non-pointer");
+                return 0;
+            }
+
+            node->pointer_level = node->right->pointer_level - 1;
+            node->resolved_type = node->right->resolved_type;
+
+            break;
+        }
+        case AST_ADDRESS_OF: {
+            if (!sema_analize_node(sema, node->right)) return 0;
+            node->pointer_level = node->right->pointer_level + 1;
+            node->resolved_type = node->right->resolved_type;
+
+            break;
+        }
         case AST_STRING: {
             break;
         }
@@ -218,6 +237,13 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             for (int i = 0; i < node->children->size; i++)
                 sema_analize_node(sema, array_list_get(node->children, i));
             sema_scope_pop(sema);
+            break;
+        }
+        case AST_GROUP: {
+            if (!sema_analize_node(sema, node->left)) return 0; // Undefined
+
+            node->pointer_level = node->left->pointer_level;
+            node->resolved_type = node->left->resolved_type;
             break;
         }
         case AST_EXPRESSION: {

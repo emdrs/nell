@@ -148,6 +148,9 @@ void token_show(Token *token)
         case TOKEN_CASE:
             printf("CASE");
             break;
+        case TOKEN_AMPERSAND:
+            printf("AMPERSAND");
+            break;
         case TOKEN_DEFAULT:
             printf("DEFAULT");
             break;
@@ -193,9 +196,12 @@ Token get_token(Lexer *l)
         lexer_advance(l);
         return (Token){ TOKEN_OR, "||" };
     }
-    if (l->ch == '&' && l->next_ch == '&') {
-        lexer_advance(l);
-        return (Token){ TOKEN_AND, "&&" };
+    if (l->ch == '&') {
+        if (l->next_ch == '&') {
+            lexer_advance(l);
+            return (Token){ TOKEN_AND, "&&" };
+        }
+        return (Token){ TOKEN_AMPERSAND, "&" };
     }
 
     if (l->ch == '+') {

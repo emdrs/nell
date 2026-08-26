@@ -52,6 +52,7 @@ typedef enum {
     TOKEN_GREATER_LESS,   // ><
     TOKEN_OR,             // ||
     TOKEN_AND,            // &&
+    TOKEN_AMPERSAND,      // &
 } TokenType;
 
 #endif
