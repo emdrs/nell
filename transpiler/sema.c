@@ -156,7 +156,7 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             if(!sema_analize_node(sema, node->left)) return 0; // Undefined type
 
             sema_define(sema, node->right->token->text, SK_VARIABLE,
-                        node->left->token->text, node->pointer_level,
+                        node->left->token->text, node->left->pointer_level,
                         node->right->token);
             break;
         }
