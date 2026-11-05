@@ -61,6 +61,7 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             break;
         }
         case AST_TYPE: {
+            if (node->token == NULL) break;
             Symbol *sym = sema_check_type(sema, node->token);
             if (sym == NULL) return 0;
 
@@ -264,18 +265,33 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
         case AST_VARIABLE: {
             if(!sema_analize_node(sema, node->left)) return 0; // Undefined type
 
-            sema_define(sema, node->token->text, SK_VARIABLE,
-                        node->left->resolved_type, node->left->pointer_level,
-                        node->token);
-
             if (node->right != NULL) {
-                if (!sema_analize_node(sema, node->right)) return 0;
+                if (!sema_analize_node(sema, node->right)) return 0; // Undefined type
 
-                if (!compare_nodes_types(node->left, node->right)) {
+                if (node->left->resolved_type == NULL) { // Type inference
+                    if (node->right->resolved_type == NULL) {
+                        sema_report_error(sema, node->right->token, "Cant infer type");
+                        return 0;
+                    }
+                    node->left->resolved_type = node->right->resolved_type;
+                    node->left->pointer_level = node->right->pointer_level;
+                    node->left->explicit_pointer_level = node->right->pointer_level;
+
+                    Token *t = malloc(sizeof(Token));                  // token sintético p/ o codegen
+                    t->type = TOKEN_IDENTIFIER;
+                    t->text = node->left->resolved_type;
+                    t->line = node->token->line;
+                    t->column = node->token->column;
+                    node->left->token = t;
+                } else if (!compare_nodes_types(node->left, node->right)) {
                     sema_report_error(sema, node->right->token, "Incompatible types");
                     return 0;
                 }
             }
+
+            sema_define(sema, node->token->text, SK_VARIABLE,
+                        node->left->resolved_type, node->left->pointer_level,
+                        node->token);
 
             break;
         }

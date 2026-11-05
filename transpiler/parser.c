@@ -28,6 +28,7 @@ void show_ast_node(ASTNode *node, int indent)
             break;
         }
         case AST_TYPE: {
+            if (node->token == NULL) { printf("TYPE(<infer>)\n"); break; }
             char *name = strdup(node->token->text);
             for (int i = 0; i < node->pointer_level; i++) {
                 old = name;
@@ -441,6 +442,7 @@ ASTNode * parse_variable(Parser *p)
     parser_advance(p, 1); // :=
     token = parser_peek(p, 0);
     node->right = parse_expression(p);
+    node->left = create_ast_node(AST_TYPE);
 
     if (node->right == NULL)
         parser_set_error_and_abort(p, 3.0f/4.0f, "Expression needed in variable",

@@ -2,5 +2,6 @@ int main() {
     var a: int = 10;
     var b: int;
     let c: int = 5;
+    var d := a;
     return 0;
 }

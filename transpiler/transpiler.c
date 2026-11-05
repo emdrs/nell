@@ -66,6 +66,8 @@ char * generate_code(ASTNode *node, int level)
             break;
         }
         case AST_TYPE: {
+            if (node->token == NULL) break; // Type inference
+
             char *pointers = malloc(node->explicit_pointer_level + 1);
             for (int i = 0; i < node->explicit_pointer_level; i++)
                 pointers[i] = '*';
