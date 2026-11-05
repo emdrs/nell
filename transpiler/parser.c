@@ -501,6 +501,7 @@ ASTNode * parse_constant(Parser *p)
     parser_advance(p, 1); // :=
     token = parser_peek(p, 0);
     node->right = parse_expression(p);
+    node->left = create_ast_node(AST_TYPE);
 
     if (node->right == NULL)
         parser_set_error_and_abort(p, 3.0f/4.0f, "Expression needed in variable",
@@ -981,7 +982,6 @@ ASTNode * parse_statement(Parser *p)
         exit(1);
     }
 
-    show_ast_node(instruction, 0);
     parser_match(p, TOKEN_SEMICOLON, "';' needed to end a instruction");
 
     node = create_ast_node(AST_STATEMENT);

@@ -248,7 +248,7 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             break;
         }
         case AST_EXPRESSION: {
-            sema_analize_node(sema, node->left);
+            if (!sema_analize_node(sema, node->left)) return 0;
 
             if (node->right != NULL) {
                 if (!sema_analize_node(sema, node->right)) return 0;
@@ -276,6 +276,9 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                     node->left->resolved_type = node->right->resolved_type;
                     node->left->pointer_level = node->right->pointer_level;
                     node->left->explicit_pointer_level = node->right->pointer_level;
+
+                    Symbol *type_sym = sema_lookup(sema, node->left->resolved_type);
+                    node->left->is_struct = type_sym != NULL && type_sym->kind == SK_STRUCT;
 
                     Token *t = malloc(sizeof(Token));                  // token sintético p/ o codegen
                     t->type = TOKEN_IDENTIFIER;
@@ -310,18 +313,36 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
         case AST_CONSTANT: {
             if(!sema_analize_node(sema, node->left)) return 0; // Undefined type
 
-            sema_define(sema, node->token->text, SK_CONSTANT,
-                        node->left->resolved_type, node->left->pointer_level,
-                        node->token);
-
             if (node->right != NULL) {
                 if(!sema_analize_node(sema, node->right)) return 0;
 
-                if (!compare_nodes_types(node->left, node->right)) {
+                if (node->left->resolved_type == NULL) { // Type inference
+                    if (node->right->resolved_type == NULL) {
+                        sema_report_error(sema, node->right->token, "Cant infer type");
+                        return 0;
+                    }
+                    node->left->resolved_type = node->right->resolved_type;
+                    node->left->pointer_level = node->right->pointer_level;
+                    node->left->explicit_pointer_level = node->right->pointer_level;
+
+                    Symbol *type_sym = sema_lookup(sema, node->left->resolved_type);
+                    node->left->is_struct = type_sym != NULL && type_sym->kind == SK_STRUCT;
+
+                    Token *t = malloc(sizeof(Token));                  // token sintético p/ o codegen
+                    t->type = TOKEN_IDENTIFIER;
+                    t->text = node->left->resolved_type;
+                    t->line = node->token->line;
+                    t->column = node->token->column;
+                    node->left->token = t;
+                } else if (!compare_nodes_types(node->left, node->right)) {
                     sema_report_error(sema, node->right->token, "Incompatible types");
                     return 0;
                 }
             }
+
+            sema_define(sema, node->token->text, SK_CONSTANT,
+                        node->left->resolved_type, node->left->pointer_level,
+                        node->token);
 
             break;
         }
