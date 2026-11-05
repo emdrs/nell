@@ -8,9 +8,9 @@ struct Vector3 {
     int z;
 };
 
-struct Vector3 v;
-struct Vector3 *v2;
-struct Vector3 *v3 = v2;
+var v: struct Vector3;
+var v2: struct Vector3 *;
+var v3: struct Vector3 * = v2;
 v.base.x = 10;
 v.base.y = 20;
 v.z = 30;

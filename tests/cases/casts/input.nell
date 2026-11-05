@@ -1,11 +1,11 @@
 typedef int integer;
 
 int main() {
-    float f = 1.5;
-    int a = (int) f;
-    int b = a + (int) f;
-    integer c = (integer) f;
-    int *p;
-    int *q = (int *) p;
+    var f: float = 1.5;
+    var a: int = (int) f;
+    var b: int = a + (int) f;
+    var c: integer = (integer) f;
+    var p: int*;
+    var q: int* = (int *) p;
     return 0;
 }

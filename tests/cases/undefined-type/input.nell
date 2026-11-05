@@ -1,4 +1,4 @@
 int main() {
-    Foo a;
+    var a: Foo;
     return 0;
 }

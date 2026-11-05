@@ -12,14 +12,14 @@ integer add(integer a, integer b) {
 }
 
 int main() {
-    integer i = 10;
+    var i: integer = 10;
     i = 20;
-    V2 v;
+    var v: V2;
     v.x = 1;
     v.y = 2;
-    IntPtr p;
-    int *q = p;
+    var p: IntPtr;
+    var q: int* = p;
     q = p;
-    integer sum = add(i, i);
+    var sum: integer = add(i, i);
     return 0;
 }

@@ -4,6 +4,6 @@ struct Vector2 {
 };
 
 int main() {
-    Vector2 v;
+    var v: Vector2;
     return 0;
 }

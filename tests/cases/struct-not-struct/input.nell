@@ -1,4 +1,4 @@
 int main() {
-    struct int v;
+    var v: struct int;
     return 0;
 }

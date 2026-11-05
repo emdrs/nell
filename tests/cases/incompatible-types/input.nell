@@ -1,4 +1,4 @@
 int main() {
-    int a = 1.5;
+    var a: int = 1.5;
     return 0;
 }

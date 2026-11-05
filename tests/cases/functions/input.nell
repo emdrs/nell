@@ -3,6 +3,6 @@ int soma(int a, int b) {
 }
 
 int main() {
-    int res = soma(10, 5);
+    var res: int = soma(10, 5);
     return 0;
 }

@@ -3,7 +3,7 @@ struct Vector2 {
 };
 
 int main() {
-    struct Vector2 *v;
+    var v: struct Vector2 *;
     v.x = 10;
     return 0;
 }

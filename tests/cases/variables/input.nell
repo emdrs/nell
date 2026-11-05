@@ -1,6 +1,6 @@
 int main() {
-    int a = 10;
-    int b;
-    const int c = 5;
+    var a: int = 10;
+    var b: int;
+    let c: int = 5;
     return 0;
 }

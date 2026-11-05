@@ -1,8 +1,8 @@
 int main() {
-    int *a;
-    int **b;
-    int *c = a;
-    int **d = b;
-    float *f;
+    var a: int*;
+    var b: int**;
+    var c: int* = a;
+    var d: int** = b;
+    var f: float*;
     return 0;
 }

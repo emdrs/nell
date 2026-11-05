@@ -1,5 +1,5 @@
 int main() {
-    int a;
+    var a: int;
     a.x = 10;
     return 0;
 }
