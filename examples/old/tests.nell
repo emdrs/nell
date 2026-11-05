@@ -1,0 +1,17 @@
+struct vector2 {
+    float x;
+    float y;
+};
+struct vector3 {
+    struct vector2 *base;
+    float x;
+    float y;
+};
+
+int main() {
+    float *f;
+    struct vector2 vec2;
+    struct vector3 *vec3;
+    *(vec3->base) = vec2;
+    return 0;
+}
