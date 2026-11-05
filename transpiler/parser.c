@@ -390,6 +390,7 @@ ASTNode * parse_expression(Parser *p)
 int is_assign(Token *token)
 {
     return token->type == TOKEN_ASSIGN       ||
+           token->type == TOKEN_COLON_ASSIGN ||
            token->type == TOKEN_PLUS_ASSIGN  ||
            token->type == TOKEN_MINUS_ASSIGN ||
            token->type == TOKEN_STAR_ASSIGN  ||
@@ -398,84 +399,111 @@ int is_assign(Token *token)
 
 ASTNode * parse_variable(Parser *p)
 {
-    if(!is_type(p, 0)) return NULL;
-
-    ASTNode *node = create_ast_node(AST_VARIABLE);
-    node->left = parse_type(p);
+    if (parser_peek(p, 0)->type != TOKEN_VAR) return NULL;
+    parser_advance(p, 1); // var
 
     Token *token = parser_peek(p, 0);
-    if(!is_identifier(token)) {
-        parser_set_error(p, 1.0f/4.0f, "Name needed in variable", token, 0);
-        return NULL;
-    }
+    if(!is_identifier(token))
+        parser_set_error_and_abort(p, 1.0f/5.0f, "Name needed in variable", token);
 
+    ASTNode *node = create_ast_node(AST_VARIABLE);
     node->token = token;
     parser_advance(p, 1); // name
 
     token = parser_peek(p, 0);
-    if (!is_assign(token)) return node;
 
-    if (token->type != TOKEN_ASSIGN) 
-        parser_set_error_and_abort(p, 2.0f/4.0f,
-                "Assign operator needed to initialize a variable", token);
+    if (token->type == TOKEN_COLON) {
+        parser_advance(p, 1); // :
+        if (!is_type(p, 0)) {
+            parser_set_error(p, 2.0f/6.0f, "Type needed after ':'", token, 0);
+            return NULL;
+        }
+        node->left = parse_type(p);
+        token = parser_peek(p, 0);
+
+        if (token->type == TOKEN_ASSIGN){
+            parser_advance(p, 1); // =
+            token = parser_peek(p, 0);
+            node->right = parse_expression(p);
+        
+            if (node->right == NULL)
+                parser_set_error_and_abort(p, 3.0f/6.0f,
+                        "Expression needed after assign", token);
+        }
+        return node;
+    }
+
+    if(token->type != TOKEN_COLON_ASSIGN) {
+        parser_set_error(p, 2.0f/6.0f, "Type needed to create a variable", token, 0);
+        return NULL;
+    }
     
-    parser_advance(p, 1); // =
-
+    parser_advance(p, 1); // :=
     token = parser_peek(p, 0);
     node->right = parse_expression(p);
-    
-    if (node->right == NULL)
-        parser_set_error_and_abort(p, 3.0f/4.0f,
-                "Expression needed in variable", token);
 
+    if (node->right == NULL)
+        parser_set_error_and_abort(p, 3.0f/4.0f, "Expression needed in variable",
+                token);
+   
     return node;
 }
 
 int is_constant(Parser *p)
 {
-    if(parser_peek(p, 0)->type != TOKEN_CONST) return 0;
+    if(parser_peek(p, 0)->type != TOKEN_LET) return 0;
     return 1;
 }
 
 ASTNode * parse_constant(Parser *p)
 {
     if (!is_constant(p)) return NULL;
-
-    parser_advance(p, 1); // const
-
-    if(!is_type(p, 0))
-        parser_set_error_and_abort(p, 1.0f/5.0f, "Type needed in constant", parser_peek(p, 1));
-
-    ASTNode *node = create_ast_node(AST_CONSTANT);
-    node->left = parse_type(p);
+    parser_advance(p, 1); // let
 
     Token *token = parser_peek(p, 0);
     if(!is_identifier(token))
-        parser_set_error_and_abort(p, 2.0f/5.0f, "Name needed in constant",
-                token);
+        parser_set_error_and_abort(p, 1.0f/5.0f, "Name needed in constant", token);
 
+    ASTNode *node = create_ast_node(AST_CONSTANT);
     node->token = token;
     parser_advance(p, 1); // name
 
     token = parser_peek(p, 0);
-    if (!is_assign(token)) {
-        parser_set_error_and_abort(p, 3.0f/5.0f, "Assign needed in constant",
-                token);
-    };
 
-    if (token->type != TOKEN_ASSIGN) 
-        parser_set_error_and_abort(p, 3.0f/5.0f, "Assign operator needed in constant",
-                token);
+    if (token->type == TOKEN_COLON) {
+        parser_advance(p, 1); // :
+        if (!is_type(p, 0)) {
+            parser_set_error(p, 2.0f/6.0f, "Type needed after ':'", token, 0);
+            return NULL;
+        }
+        node->left = parse_type(p);
+        token = parser_peek(p, 0);
+
+        if (token->type == TOKEN_ASSIGN){
+            parser_advance(p, 1); // =
+            token = parser_peek(p, 0);
+            node->right = parse_expression(p);
+        
+            if (node->right == NULL)
+                parser_set_error_and_abort(p, 3.0f/6.0f,
+                        "Expression needed after assign", token);
+        }
+        return node;
+    }
+
+    if(token->type != TOKEN_COLON_ASSIGN) {
+        parser_set_error(p, 2.0f/6.0f, "Type needed to create a constant", token, 0);
+        return NULL;
+    }
     
-    parser_advance(p, 1); // =
-    
+    parser_advance(p, 1); // :=
     token = parser_peek(p, 0);
-    node->right = parse_factor(p);
+    node->right = parse_expression(p);
 
     if (node->right == NULL)
-        parser_set_error_and_abort(p, 4.0f/4.0f, "Expression needed in constant",
+        parser_set_error_and_abort(p, 3.0f/4.0f, "Expression needed in variable",
                 token);
-
+   
     return node;
 }
 
