@@ -97,9 +97,6 @@ void token_show(Token *token)
         case TOKEN_RPAREN:
             printf("RPAREN");
             break;
-        case TOKEN_LET:
-            printf("LET");
-            break;
         case TOKEN_IF:
             printf("IF");
             break;
