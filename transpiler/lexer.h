@@ -9,6 +9,7 @@ typedef enum {
     TOKEN_EOF,            /*NEEDED*/
     TOKEN_SEMICOLON,      // ;
     TOKEN_COLON,          // :
+    TOKEN_COLON_ASSIGN,   // :=
     TOKEN_ASSIGN,         // =
     TOKEN_EQUALS,         // ==
     TOKEN_NOT_EQUALS,     // !=
@@ -31,7 +32,8 @@ typedef enum {
     TOKEN_RBRACE,         // }
     TOKEN_LPAREN,         // (
     TOKEN_RPAREN,         // )
-    TOKEN_CONST,          // const
+    TOKEN_VAR,            // var
+    TOKEN_LET,            // let
     TOKEN_IF,             // if
     TOKEN_ELSE,           // else
     TOKEN_WHILE,          // while

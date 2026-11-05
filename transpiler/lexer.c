@@ -7,6 +7,12 @@
 void token_show(Token *token)
 {
     switch (token->type) {
+        case TOKEN_VAR:
+            printf("VAR");
+            break;
+        case TOKEN_LET:
+            printf("LET");
+            break;
         case TOKEN_IDENTIFIER:
             printf("IDENTIFIER(%s)", token->text);
             break;
@@ -91,8 +97,8 @@ void token_show(Token *token)
         case TOKEN_RPAREN:
             printf("RPAREN");
             break;
-        case TOKEN_CONST:
-            printf("CONST");
+        case TOKEN_LET:
+            printf("LET");
             break;
         case TOKEN_IF:
             printf("IF");
@@ -139,9 +145,6 @@ void token_show(Token *token)
         case TOKEN_COMMA:
             printf("COMMA");
             break;
-        case TOKEN_SWITCH:
-            printf("SWITCH");
-            break;
         case TOKEN_BREAK:
             printf("BREAK");
             break;
@@ -184,7 +187,6 @@ Token get_token(Lexer *l)
     switch (l->ch) {
         case ',':  return (Token) { TOKEN_COMMA,     "," };
         case ';':  return (Token) { TOKEN_SEMICOLON, ";" };
-        case ':':  return (Token) { TOKEN_COLON,     ":" };
         case '{':  return (Token) { TOKEN_LBRACE,    "{" };
         case '}':  return (Token) { TOKEN_RBRACE,    "}" };
         case '(':  return (Token) { TOKEN_LPAREN,    "(" };
@@ -202,6 +204,15 @@ Token get_token(Lexer *l)
             return (Token){ TOKEN_AND, "&&" };
         }
         return (Token){ TOKEN_AMPERSAND, "&" };
+    }
+
+    if(l->ch == ':') {
+        if (l->next_ch == '=') {
+            lexer_advance(l);
+            return (Token){ TOKEN_COLON_ASSIGN, "++" };
+        }
+
+        return (Token) { TOKEN_COLON, ":" };
     }
 
     if (l->ch == '+') {
@@ -294,12 +305,13 @@ Token get_token(Lexer *l)
         return (Token){ TOKEN_DOT, "." };
     }
 
-    if (is_keyword(l, "const"))    return (Token){ TOKEN_CONST,       "const" };
+    if (is_keyword(l, "var"))      return (Token){ TOKEN_VAR,           "var" };
+    if (is_keyword(l, "let"))      return (Token){ TOKEN_LET,           "let" };
+    if (is_keyword(l, "let"))      return (Token){ TOKEN_LET,         "const" };
     if (is_keyword(l, "if"))       return (Token){ TOKEN_IF,             "if" };
     if (is_keyword(l, "else"))     return (Token){ TOKEN_ELSE,         "else" };
     if (is_keyword(l, "while"))    return (Token){ TOKEN_WHILE,       "while" };
     if (is_keyword(l, "for"))      return (Token){ TOKEN_FOR,           "for" };
-    if (is_keyword(l, "switch"))   return (Token){ TOKEN_SWITCH,     "switch" };
     if (is_keyword(l, "case"))     return (Token){ TOKEN_CASE,         "case" };
     if (is_keyword(l, "default"))  return (Token){ TOKEN_DEFAULT,   "default" };
     if (is_keyword(l, "return"))   return (Token){ TOKEN_RETURN,     "return" };
