@@ -34,6 +34,7 @@ typedef enum {
     TOKEN_RPAREN,         // )
     TOKEN_VAR,            // var
     TOKEN_LET,            // let
+    TOKEN_FUNC,           // func
     TOKEN_IF,             // if
     TOKEN_ELSE,           // else
     TOKEN_WHILE,          // while

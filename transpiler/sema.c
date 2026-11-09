@@ -71,15 +71,7 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                 break;
             }
 
-            if (node->is_struct && sym->kind != SK_STRUCT) {
-                sema_report_error(sema, node->token, "Not a struct");
-                return 0;
-            }
-            if (!node->is_struct && sym->kind == SK_STRUCT) {
-                sema_report_error(sema, node->token, "Missing struct keyword");
-                return 0;
-            }
-            
+            node->is_struct = sym->kind == SK_STRUCT;
             node->resolved_type = node->token->text;
             break;
         }

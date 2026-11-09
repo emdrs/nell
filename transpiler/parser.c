@@ -905,8 +905,22 @@ ASTNode * parse_instruction(Parser *p)
 
 ASTNode * parse_field(Parser *p)
 {
-    ASTNode *type = parse_type(p);
+    ASTNode *type;
+
     ASTNode *name = parse_identifier(p);
+    // Formato da linguagem: nome: tipo;
+    if (name == NULL) return NULL;
+
+    Token *token = parser_peek(p, 0);
+    if (token->type != TOKEN_COLON)
+        parser_set_error_and_abort(p, 0, "Colon needed on field", token);
+
+    parser_advance(p, 1); // :
+
+    type = parse_type(p);
+    if (type == NULL)
+        parser_set_error_and_abort(p, 0, "Type needed on field", parser_peek(p, 0));
+
     parser_match(p, TOKEN_SEMICOLON, "';' needed to define a field");
 
     ASTNode *node = create_ast_node(AST_FIELD);

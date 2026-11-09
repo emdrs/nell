@@ -13,6 +13,9 @@ void token_show(Token *token)
         case TOKEN_LET:
             printf("LET");
             break;
+        case TOKEN_FUNC:
+            printf("FUNC");
+            break;
         case TOKEN_IDENTIFIER:
             printf("IDENTIFIER(%s)", token->text);
             break;
@@ -304,7 +307,7 @@ Token get_token(Lexer *l)
 
     if (is_keyword(l, "var"))      return (Token){ TOKEN_VAR,           "var" };
     if (is_keyword(l, "let"))      return (Token){ TOKEN_LET,           "let" };
-    if (is_keyword(l, "let"))      return (Token){ TOKEN_LET,         "const" };
+    if (is_keyword(l, "func"))     return (Token){ TOKEN_FUNC,         "func" };
     if (is_keyword(l, "if"))       return (Token){ TOKEN_IF,             "if" };
     if (is_keyword(l, "else"))     return (Token){ TOKEN_ELSE,         "else" };
     if (is_keyword(l, "while"))    return (Token){ TOKEN_WHILE,       "while" };
