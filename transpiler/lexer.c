@@ -206,7 +206,7 @@ Token get_token(Lexer *l)
     if(l->ch == ':') {
         if (l->next_ch == '=') {
             lexer_advance(l);
-            return (Token){ TOKEN_COLON_ASSIGN, "++" };
+            return (Token){ TOKEN_COLON_ASSIGN, ":=" };
         }
 
         return (Token) { TOKEN_COLON, ":" };
