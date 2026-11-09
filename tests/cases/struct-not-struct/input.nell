@@ -1,4 +1,0 @@
-int main() {
-    var v: struct int;
-    return 0;
-}

@@ -1,8 +1,8 @@
-void f() {
+func f() {
     return 10;
 }
 
-int main() {
+func main() -> int {
     f();
     return 0;
 }

@@ -1,2 +1,2 @@
-; no fim da instrução opcional.
-() em alguns casos (if, while) opcional.
+; no fim das instruções é obrigatório.
+() em condicionais e laços (if, while) é opcional.

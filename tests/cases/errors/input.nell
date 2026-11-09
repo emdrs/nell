@@ -1,4 +1,4 @@
-int main() {
+func main() -> int {
     var a: int = x;
     return 0;
 }

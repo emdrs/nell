@@ -1,6 +1,6 @@
 typedef int integer;
 
-int main() {
+func main() -> int {
     var f: float = 1.5;
     var a: int = (int) f;
     var b: int = a + (int) f;

@@ -1,8 +1,8 @@
-int soma(int a, int b) {
+func soma(a: int, b: int) -> int {
     return a + b;
 }
 
-int main() {
+func main() -> int {
     var res: int = soma(10, 5);
     return 0;
 }

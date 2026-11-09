@@ -1,4 +1,4 @@
-int main() {
+func main() -> int {
     if(15 > 10) {
         var a: int = 10;
     } else if(10 == 10){

@@ -1,10 +1,10 @@
 struct Vector2 {
-    int x;
-    int y;
+    x: int;
+    y: int;
 };
 
-int main() {
-    var v: struct Vector2;
+func main() -> int {
+    var v: Vector2;
     v.z = 10;
     return 0;
 }

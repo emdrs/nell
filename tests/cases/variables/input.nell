@@ -1,14 +1,14 @@
 struct Vector2 {
-    float x;
-    float y;
-};
+    x: float;
+    y: float;
+}
 
-int main() {
+func main() -> int {
     var a: int = 10;
     var b: int;
     let c: int = 5;
     var d := a;
-    var v: struct Vector2;
+    var v: Vector2;
     var v2 := v;
     return 0;
 }

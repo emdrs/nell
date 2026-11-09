@@ -1,3 +1,10 @@
-var a: int = 10;
-var b: int = 10;
-var c: int = a + b;
+func soma(a: int, b: int) -> int {
+    return a + b;
+}
+
+func main() -> int {
+    var a: int = 10;
+    var b: int = 10;
+    var c: int = soma(a, b);
+    return 0;
+}

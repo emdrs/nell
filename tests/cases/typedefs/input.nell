@@ -1,17 +1,17 @@
 struct Vector2 {
-    int x;
-    int y;
-};
+    x: int;
+    y: int;
+}
 
 typedef int integer;
-typedef struct Vector2 V2;
+typedef Vector2 V2;
 typedef int* IntPtr;
 
-integer add(integer a, integer b) {
+func add(a: integer, b: integer) -> integer {
     return a + b;
 }
 
-int main() {
+func main() -> int {
     var i: integer = 10;
     i = 20;
     var v: V2;

@@ -1,16 +1,16 @@
 struct Vector2 {
-    int x;
-    int y;
-};
+    x: int;
+    y: int;
+}
 
 struct Vector3 {
-    struct Vector2 base;
-    int z;
-};
+    base: Vector2;
+    z: int;
+}
 
-var v: struct Vector3;
-var v2: struct Vector3 *;
-var v3: struct Vector3 * = v2;
+var v: Vector3;
+var v2: Vector3 *;
+var v3: Vector3 * = v2;
 v.base.x = 10;
 v.base.y = 20;
 v.z = 30;

@@ -1,4 +1,4 @@
-int main() {
+func main() -> int {
     var x: int = 10;
     var y: int = 20;
     var a: int* = &x;

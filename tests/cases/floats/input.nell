@@ -1,4 +1,4 @@
-int main() {
+func main() -> int {
     var f: float = 1.5;
     var g: float = f * 2.0;
     return 0;

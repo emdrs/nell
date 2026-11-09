@@ -10,22 +10,23 @@
 
 # Variáveis
 
-nome: tipo // Sem inicialização
-nome: tipo = valor
-nome := valor
+var nome: tipo; // Sem inicialização
+var nome: tipo = valor;
+var nome := valor
 
 num := 10 // Entende que é int
 num: i64 = 10 // Especifica que é int 64 bits
 
 # Constantes
 
-num :: 10
+let nome: tipo = valor
+let nome := valor
 
 # Ponteiros
 
-nome: *tipo = valor
+var nome: tipo* = valor
 
-num: *int = alloc(int, 3)
+var num: int* = alloc(int, 3)
 
 # Alguns tipos
 
@@ -94,9 +95,9 @@ continue // Pula a iteração
 
 return // Retorna valor ou sai
 
-nome :: (parametros) -> retorno { }
-nome :: (parametros) { } // Sem retorno
-soma :: (a: int, b: int) -> int { return a + b }
+func nome(parametros) -> retorno { }
+func nome(parametros) { } // Sem retorno (void)
+func soma(a: int, b: int) -> int { return a + b; }
 
 ## Execução
 
@@ -108,8 +109,10 @@ soma(b: 10, a: 20)
 
 # Structs
 
+// A palavra-chave struct é usada apenas na declaração.
+// Como tipo, usa-se somente o nome: var v: nome;
 struct nome {
-    variavel: tipo
+    variavel: tipo;
 
     // Construtor, deve inicializar todos as variáveis, senão erro
     init() { }
@@ -120,20 +123,20 @@ struct nome {
 
 ## Métodos
 
-Pessoa :: struct {
-    nome: str
+struct Pessoa {
+    nome: str;
     idade: int = 10 // Valor inicializado antes do construtor
 
     DONO :: Pessoa("Borges", 25)
 
     // Em c injeta um parametro no início que é um ponteiro de Pessoa
-    falar :: (mensagem: str) {
+    func falar(mensagem: str) {
         print(self.nome, ": ", mensagem)
     }
 }
 
 // Supondo
-teste :: (pessoa: Pessoa) { }
+func teste(pessoa: Pessoa) { }
 teste(Pessoa.DONO)
 // Pode-se executar
 teste(.DONO)

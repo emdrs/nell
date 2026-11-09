@@ -1,7 +1,7 @@
-int f() {
+func f() -> int {
     return;
 }
 
-int main() {
+func main() -> int {
     return 0;
 }

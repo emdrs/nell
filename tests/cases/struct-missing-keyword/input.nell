@@ -1,9 +1,0 @@
-struct Vector2 {
-    int x;
-    int y;
-};
-
-int main() {
-    var v: Vector2;
-    return 0;
-}

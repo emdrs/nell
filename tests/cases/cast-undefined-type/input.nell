@@ -1,4 +1,4 @@
-int main() {
+func main() -> int {
     (Foo) x;
     return 0;
 }
