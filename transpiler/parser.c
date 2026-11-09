@@ -210,8 +210,6 @@ void show_ast_node(ASTNode *node, int indent)
 
 // name, struct name, type (*name)(type, type)
 int is_type(Parser *p, int offset) {
-    if (parser_peek(p, 0)->type == TOKEN_STRUCT)
-        return is_identifier(parser_peek(p, offset + 1));
     return is_identifier(parser_peek(p, offset));
 }
 
@@ -222,11 +220,6 @@ ASTNode * parse_type(Parser *p)
     ASTNode *node = create_ast_node(AST_TYPE);
 
     Token *token = parser_peek(p, 0);
-    if (token->type == TOKEN_STRUCT) {
-        parser_advance(p, 1); // struct
-        token = parser_peek(p, 0);
-        node->is_struct = 1;
-    }
 
     node->token = token;
     parser_advance(p, 1); // identifier
