@@ -600,17 +600,19 @@ ASTNode * parse_return(Parser *p)
 ASTNode * parse_parameter(Parser *p)
 {
     // Formato da linguagem: nome: tipo
-    if(!is_identifier(parser_peek(p, 0))) return NULL;
+    Token *name = parser_peek(p, 0);
+    if(!is_identifier(name))
+        parser_set_error_and_abort(p, 0, "Name needed on parameter", name);
     parser_advance(p, 1); // name
 
-    if(parser_peek(p, 1)->type != TOKEN_COLON) return NULL;
+    Token *token = parser_peek(p, 0);
+    if(token->type != TOKEN_COLON)
+        parser_set_error_and_abort(p, 1.0f/3.0f, "':' needed on parameter", token);
     parser_advance(p, 1); // :
-
-    Token *name = parser_peek(p, 0);
 
     ASTNode *type = parse_type(p);
     if (type == NULL)
-        parser_set_error_and_abort(p, 0, "Type needed on parameter",
+        parser_set_error_and_abort(p, 2.0f/3.0f, "Type needed on parameter",
                 parser_peek(p, 0));
 
     ASTNode *node = create_ast_node(AST_PARAMETER);
@@ -909,7 +911,9 @@ ASTNode * parse_field(Parser *p)
 
     ASTNode *name = parse_identifier(p);
     // Formato da linguagem: nome: tipo;
-    if (name == NULL) return NULL;
+    if (name == NULL)
+        parser_set_error_and_abort(p, 0, "Name needed on field",
+                parser_peek(p, 0));
 
     Token *token = parser_peek(p, 0);
     if (token->type != TOKEN_COLON)
