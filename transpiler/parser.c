@@ -648,19 +648,53 @@ ArrayList * parse_parameters(Parser *p)
     return parameters;
 }
 
+ASTNode * parse_void_type(Parser *p)
+{
+    ASTNode *node = create_ast_node(AST_TYPE);
+
+    Token *token = malloc(sizeof(Token));
+    token->type = TOKEN_IDENTIFIER;
+    token->text = "void";
+    token->line = parser_peek(p, 0)->line;
+    token->column = parser_peek(p, 0)->column;
+
+    node->token = token;
+
+    return node;
+}
+
 ASTNode * parse_function(Parser *p)
 {
-    ASTNode *type = parse_type(p);
+    if (parser_peek(p, 0)->type != TOKEN_FUNC) return NULL;
+    parser_advance(p, 1); // func
 
-    if (type == NULL) return NULL;
+
+    Token *token = parser_peek(p, 0);
 
     ASTNode *name = parse_identifier(p);
+    if (name == NULL)
+        parser_set_error_and_abort(p, 1.0f/4.0f, "Name needed on function", token);
 
-    if (name == NULL) return NULL;
+    if (parser_peek(p, 0)->type != TOKEN_LPAREN)
+        parser_set_error_and_abort(p, 2.0f/4.0f,
+                "'(' needed after function name", parser_peek(p, 0));
 
     ArrayList *parameters = parse_parameters(p);
 
     if (parameters == NULL) return NULL;
+
+    ASTNode *type = NULL;
+
+    if (parser_peek(p, 0)->type == TOKEN_ARROW) {
+        parser_advance(p, 1); // ->
+        type = parse_type(p);
+
+        if (type == NULL)
+            parser_set_error_and_abort(p, 2.0f/4.0f,
+                    "Return type needed after '->'", parser_peek(p, 0));
+    } else {
+        type = parse_void_type(p);
+    }
 
     ASTNode *node = create_ast_node(AST_FUNCTION);
     node->left = type;
