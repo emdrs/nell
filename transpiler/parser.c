@@ -948,7 +948,8 @@ ASTNode * parse_struct(Parser *p)
         array_list_add(node->children, field);
     }
     parser_advance(p, 1); // }
-    parser_match(p, TOKEN_SEMICOLON, "';' needed to define a struct");
+    if (parser_peek(p, 0)->type == TOKEN_SEMICOLON)
+        parser_advance(p, 1); // ; (opcional)
 
     return node;
 }
