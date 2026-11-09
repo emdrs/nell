@@ -599,21 +599,23 @@ ASTNode * parse_return(Parser *p)
 
 ASTNode * parse_parameter(Parser *p)
 {
-    ASTNode *type = parse_type(p);
+    // Formato da linguagem: nome: tipo
+    if(!is_identifier(parser_peek(p, 0))) return NULL;
+    parser_advance(p, 1); // name
 
+    if(parser_peek(p, 1)->type != TOKEN_COLON) return NULL;
+    parser_advance(p, 1); // :
+
+    Token *name = parser_peek(p, 0);
+
+    ASTNode *type = parse_type(p);
     if (type == NULL)
         parser_set_error_and_abort(p, 0, "Type needed on parameter",
                 parser_peek(p, 0));
 
-    ASTNode *name = parse_identifier(p);
-
-    if (name == NULL)
-        parser_set_error_and_abort(p, 0, "Name needed on parameter",
-                parser_peek(p, 0));
-
     ASTNode *node = create_ast_node(AST_PARAMETER);
     node->left = type;
-    node->token = name->token;
+    node->token = name;
 
     return node;
 }
