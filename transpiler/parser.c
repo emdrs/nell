@@ -781,15 +781,15 @@ ASTNode * parse_if(Parser *p)
     if (parser_peek(p, 0)->type != TOKEN_IF) return NULL;
     parser_advance(p, 1); // if
 
-    parser_match(p, TOKEN_LPAREN, "'(' needed in if condition");
-
     ASTNode *node = create_ast_node(AST_IF);
     node->left = parse_expression(p);
     if (node->left == NULL) {
         parser_set_error_and_abort(p, 2.0/5.0, "if needs a condition", parser_peek(p, 0));
     }
 
-    parser_match(p, TOKEN_RPAREN, "')' needed in if condition");
+    // Parênteses são opcionais: um group isolado é a própria condição.
+    if (node->left->type == AST_GROUP)
+        node->left = node->left->left;
 
     node->right = parse_statement(p);
 
@@ -801,14 +801,14 @@ ASTNode * parse_while(Parser *p)
     if (parser_peek(p, 0)->type != TOKEN_WHILE) return NULL;
     parser_advance(p, 1); // while
 
-    parser_match(p, TOKEN_LPAREN, "'(' needed in while condition");
-
     ASTNode *node = create_ast_node(AST_WHILE);
     node->left = parse_expression(p);
     if (node->left == NULL)
         parser_set_error_and_abort(p, 2.0/5.0, "while needs a condition", parser_peek(p, 0));
 
-    parser_match(p, TOKEN_RPAREN, "')' needed in while condition");
+    // Parênteses são opcionais: um group isolado é a própria condição.
+    if (node->left->type == AST_GROUP)
+        node->left = node->left->left;
 
     node->right = parse_block(p);
 
