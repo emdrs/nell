@@ -161,8 +161,35 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             sema_scope_push(sema, scope_name);
             if (struct_symbol != NULL)
                 struct_symbol->nested_scope = sema->current_scope;
-            for (int i = 0; i < node->children->size; i++)
-                sema_analize_node(sema, array_list_get(node->children, i));
+
+            // fields and method signatures
+            for (int i = 0; i < node->children->size; i++) {
+                ASTNode *child = array_list_get(node->children, i);
+
+                if (child->type == AST_FUNCTION) {
+                    if (!sema_analize_node(sema, child->left)) {
+                        sema_scope_pop(sema);
+                        free(scope_name);
+                        return 0;
+                    }
+
+                    sema_define(sema, child->token->text, SK_METHOD,
+                                child->left->resolved_type,
+                                child->left->pointer_level,
+                                child->token);
+                } else {
+                    sema_analize_node(sema, child);
+                }
+            }
+
+            // method bodies
+            for (int i = 0; i < node->children->size; i++) {
+                ASTNode *child = array_list_get(node->children, i);
+
+                if (child->type == AST_FUNCTION)
+                    sema_analize_node(sema, child);
+            }
+
             sema_scope_pop(sema);
             free(scope_name);
             break;
@@ -204,16 +231,32 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                 return 0;
             }
 
-            int base_pl = resolve_pointer_level(sema, node->left);
-            int is_arrow = node->token->type == TOKEN_ARROW;
-
-            if (is_arrow && base_pl == 0) {
-                sema_report_error(sema, node->token, "Use '.' for non-pointer values");
+            if (field->kind == SK_METHOD) {
+                char *msg = NULL;
+                asprintf(&msg, "Cannot take reference of method '%s'",
+                        node->right->token->text);
+                sema_report_error(sema, node->right->token, msg);
+                free(msg);
                 return 0;
             }
-            if (!is_arrow && base_pl > 0) {
-                sema_report_error(sema, node->token, "Use '->' for pointer values");
-                return 0;
+
+            int base_pl = resolve_pointer_level(sema, node->left);
+            int is_arrow = node->token->type == TOKEN_ARROW;
+            int is_self = node->left->type == AST_IDENTIFIER &&
+                          strcmp(node->left->token->text, "self") == 0 &&
+                          base_pl > 0;
+
+            if (is_self) {
+                node->auto_arrow = 1;
+            } else {
+                if (is_arrow && base_pl == 0) {
+                    sema_report_error(sema, node->token, "Use '.' for non-pointer values");
+                    return 0;
+                }
+                if (!is_arrow && base_pl > 0) {
+                    sema_report_error(sema, node->token, "Use '->' for pointer values");
+                    return 0;
+                }
             }
 
             node->pointer_level = field->pointer_level;
@@ -347,13 +390,19 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             break;
         }
         case AST_FUNCTION: {
-            if(!sema_analize_node(sema, node->left)) return 0; // Undefined type
+            if (node->method_owner == NULL) {
+                if(!sema_analize_node(sema, node->left)) return 0; // Undefined type
 
-            sema_define(sema, node->token->text, SK_FUNCTION, node->left->resolved_type,
-                        node->left->pointer_level, node->token);
-
+                sema_define(sema, node->token->text, SK_FUNCTION, node->left->resolved_type,
+                            node->left->pointer_level, node->token);
+            }
 
             sema_scope_push(sema, node->token->text);
+
+            if (node->method_owner != NULL)
+                sema_define(sema, "self", SK_VARIABLE, node->method_owner, 1,
+                            node->token);
+
             for (int i = 0; i < node->children->size; i++)
                 sema_analize_node(sema, array_list_get(node->children, i));
 
@@ -422,8 +471,77 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                 return 0;
             }
 
+            if (symbol->kind == SK_METHOD) {
+                char *msg = NULL;
+                asprintf(&msg, "Cannot call method '%s' directly",
+                        node->token->text);
+                sema_report_error(sema, node->token, msg);
+                free(msg);
+                return 0;
+            }
+
             node->pointer_level = symbol->pointer_level;
             node->resolved_type = symbol->type_name;
+
+            for (int i = 0; i < node->children->size; i++)
+                sema_analize_node(sema, array_list_get(node->children, i));
+
+            break;
+        }
+
+        case AST_METHOD_CALL: {
+            if (!sema_analize_node(sema, node->left)) return 0; // Receiver
+
+            int base_pl = resolve_pointer_level(sema, node->left);
+            int is_arrow = node->token->type == TOKEN_ARROW;
+            int is_self = node->left->type == AST_IDENTIFIER &&
+                          strcmp(node->left->token->text, "self") == 0 &&
+                          base_pl > 0;
+
+            Symbol *struct_sym = sema_lookup(sema, node->left->resolved_type);
+
+            if (struct_sym == NULL || struct_sym->kind != SK_STRUCT) {
+                sema_report_error(sema, node->right->token,
+                        "Method call on non-struct value");
+                return 0;
+            }
+
+            Symbol *method = sema_lookup_member(struct_sym->nested_scope,
+                                                node->right->token->text);
+
+            if (method == NULL) {
+                char *msg = NULL;
+                asprintf(&msg, "Undefined method '%s' in %s",
+                        node->right->token->text, struct_sym->name);
+                sema_report_error(sema, node->right->token, msg);
+                free(msg);
+                return 0;
+            }
+
+            if (method->kind != SK_METHOD) {
+                char *msg = NULL;
+                asprintf(&msg, "Member '%s' in %s is not a method",
+                        node->right->token->text, struct_sym->name);
+                sema_report_error(sema, node->right->token, msg);
+                free(msg);
+                return 0;
+            }
+
+            if (!is_self) {
+                if (is_arrow && base_pl == 0) {
+                    sema_report_error(sema, node->token, "Use '.' for non-pointer values");
+                    return 0;
+                }
+                if (!is_arrow && base_pl > 0) {
+                    sema_report_error(sema, node->token, "Use '->' for pointer values");
+                    return 0;
+                }
+            }
+
+            node->take_address = base_pl == 0;
+            node->method_owner = struct_sym->name;
+            node->resolved_type = method->type_name;
+            node->pointer_level = method->pointer_level;
 
             for (int i = 0; i < node->children->size; i++)
                 sema_analize_node(sema, array_list_get(node->children, i));

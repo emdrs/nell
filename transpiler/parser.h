@@ -17,6 +17,7 @@ typedef enum {
     AST_FUNCTION,
     AST_PARAMETER,
     AST_CALL,
+    AST_METHOD_CALL,
     AST_ARGUMENT,
     AST_ASSIGNMENT,
     AST_IF,

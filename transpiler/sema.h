@@ -7,7 +7,8 @@ typedef enum {
     SK_CONSTANT,
     SK_FUNCTION,
     SK_TYPEDEF,
-    SK_STRUCT
+    SK_STRUCT,
+    SK_METHOD
 } SymbolKind;
 
 #endif // SEMA_H

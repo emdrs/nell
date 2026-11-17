@@ -197,6 +197,17 @@ void show_ast_node(ASTNode *node, int indent)
                 show_ast_node(array_list_get(node->children, i), indent+2);
             break;
         }
+        case AST_METHOD_CALL: {
+            printf("METHOD_CALL\n");
+            show_ast_node(node->left, indent + 1);
+            print_indent(indent+1);
+            printf("METHOD(%s)\n", node->right->token->text);
+            print_indent(indent+1);
+            printf("PARAMS:\n");
+            for (int i = 0; i < node->children->size; i++)
+                show_ast_node(array_list_get(node->children, i), indent+2);
+            break;
+        }
 
         case AST_EMPTY: {
             printf("EMPTY\n");
@@ -750,12 +761,58 @@ ASTNode * parse_call(Parser *p)
 
     if (name == NULL) return NULL;
 
+    // Pre-scan the ( '.' | '->' IDENT )* chain without consuming
+    int offset = 0;
+    while ((parser_peek(p, offset)->type == TOKEN_DOT ||
+            parser_peek(p, offset)->type == TOKEN_ARROW) &&
+           is_identifier(parser_peek(p, offset + 1)))
+        offset += 2;
+
+    if (offset == 0) {
+        ArrayList *arguments = parse_arguments(p);
+
+        if (arguments == NULL) return NULL;
+
+        ASTNode *node = create_ast_node(AST_CALL);
+        node->token = name->token;
+        node->children = arguments;
+
+        return node;
+    }
+
+    // Member form: only a method call if the chain ends before '('
+    if (parser_peek(p, offset)->type != TOKEN_LPAREN) return NULL;
+
+    // Consume the chain: the last identifier is the method,
+    // everything before it is the receiver
+    ASTNode *receiver = name;
+    Token *sep = NULL;
+    ASTNode *method = NULL;
+
+    while (parser_peek(p, 0)->type == TOKEN_DOT ||
+           parser_peek(p, 0)->type == TOKEN_ARROW) {
+        sep = parser_peek(p, 0);
+        parser_advance(p, 1); // . | ->
+        method = parse_identifier(p);
+
+        if (parser_peek(p, 0)->type == TOKEN_DOT ||
+            parser_peek(p, 0)->type == TOKEN_ARROW) {
+            ASTNode *member = create_ast_node(AST_MEMBER);
+            member->left = receiver;
+            member->right = method;
+            member->token = sep;
+            receiver = member;
+        }
+    }
+
     ArrayList *arguments = parse_arguments(p);
 
     if (arguments == NULL) return NULL;
 
-    ASTNode *node = create_ast_node(AST_CALL);
-    node->token = name->token;
+    ASTNode *node = create_ast_node(AST_METHOD_CALL);
+    node->left = receiver;
+    node->right = method;
+    node->token = sep;
     node->children = arguments;
 
     return node;
@@ -957,13 +1014,24 @@ ASTNode * parse_struct(Parser *p)
     node->children = array_list_create(sizeof(ASTNode), 1);
 
     while (parser_peek(p, 0)-> type != TOKEN_RBRACE) {
-        ASTNode *field = parse_field(p);
-        if (field == NULL) {
-            parser_report_error(p);
-            exit(1);
+        ASTNode *child = NULL;
+
+        if (parser_peek(p, 0)->type == TOKEN_FUNC) {
+            child = parse_function(p);
+            if (child == NULL) {
+                parser_report_error(p);
+                exit(1);
+            }
+            child->method_owner = name->token->text;
+        } else {
+            child = parse_field(p);
+            if (child == NULL) {
+                parser_report_error(p);
+                exit(1);
+            }
         }
 
-        array_list_add(node->children, field);
+        array_list_add(node->children, child);
     }
     parser_advance(p, 1); // }
     if (parser_peek(p, 0)->type == TOKEN_SEMICOLON)

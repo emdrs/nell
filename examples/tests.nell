@@ -1,10 +1,16 @@
-func soma(a: int, b: int) -> int {
-    return a + b;
+struct Vector2 {
+    x: float;
+    y: float;
+
+    func magnitude() -> float {
+        return (self.x * self.x + self.y * self.y);
+    }
 }
 
 func main() -> int {
-    var a: int = 10;
-    var b: int = 10;
-    var c: int = soma(a, b);
+    var position: Vector2;
+    var position2: Vector2 *;
+    position.magnitude();
+    position2->magnitude();
     return 0;
 }

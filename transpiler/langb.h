@@ -86,6 +86,9 @@ typedef struct ASTNode {
     int pointer_level;
     int explicit_pointer_level;
     int is_struct;
+    char *method_owner;
+    int take_address;
+    int auto_arrow;
     
     struct ASTNode *left;
     struct ASTNode *right;

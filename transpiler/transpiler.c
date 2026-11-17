@@ -201,21 +201,32 @@ char * generate_code(ASTNode *node, int level)
             char *name = node->left->token == NULL ? "" : node->left->token->text;
 
             char *fields = NULL;
+            char *methods = NULL;
             for (int i = 0; i < node->children->size; i++) {
-                char *field = generate_code(array_list_get(node->children, i), level);
-                if (fields == NULL)
-                    asprintf(&fields, "%s", field);
+                ASTNode *child = array_list_get(node->children, i);
+                char *code = generate_code(child, level);
+                char **target = child->type == AST_FUNCTION ? &methods : &fields;
+
+                if (*target == NULL)
+                    asprintf(target, "%s", code);
                 else {
-                    char *old = fields;
-                    asprintf(&fields, "%s %s", fields, field);
+                    char *old = *target;
+                    asprintf(target, "%s %s", *target, code);
                     free(old);
                 }
-                free(field);
+                free(code);
             }
 
-            asprintf(&result, "struct %s { %s };", name, fields);
+            if (methods == NULL)
+                asprintf(&result, "struct %s { %s };",
+                         name, fields == NULL ? "" : fields);
+            else
+                asprintf(&result, "struct %s { %s }; %s",
+                         name, fields == NULL ? "" : fields, methods);
+
             free(name);
             free(fields);
+            free(methods);
 
             break;
         }
@@ -232,8 +243,9 @@ char * generate_code(ASTNode *node, int level)
         case AST_MEMBER: {
             char *base = generate_code(node->left, level);
             char *member = generate_code(node->right, level);
+            char *sep = node->auto_arrow ? "->" : node->token->text;
 
-            asprintf(&result, "%s%s%s", base, node->token->text, member);
+            asprintf(&result, "%s%s%s", base, sep, member);
 
             free(base);
             free(member);
@@ -302,6 +314,10 @@ char * generate_code(ASTNode *node, int level)
         case AST_FUNCTION: {
             char *type = generate_code(node->left, level);
             char *params = NULL;
+
+            if (node->method_owner != NULL)
+                asprintf(&params, "struct %s * self", node->method_owner);
+
             for (int i = 0; i < node->children->size; i++) {
                 char *param = generate_code(array_list_get(node->children, i), level);
                 old = params;
@@ -315,9 +331,55 @@ char * generate_code(ASTNode *node, int level)
 
             char *block = generate_code(node->right, level);
 
-            asprintf(&result, "%s %s(%s) %s", type, node->token->text,
+            char *name = node->token->text;
+            if (node->method_owner != NULL)
+                asprintf(&name, "%s_%s", node->method_owner, node->token->text);
+
+            asprintf(&result, "%s %s(%s) %s", type, name,
                     params == NULL ? "" : params, block);
+
+            if (node->method_owner != NULL)
+                free(name);
+            free(type);
+            free(params);
             free(block);
+
+            break;
+        }
+
+        case AST_METHOD_CALL: {
+            char *receiver = generate_code(node->left, level);
+            char *params = NULL;
+
+            if (node->take_address) {
+                char *addr = NULL;
+                asprintf(&addr, "&%s", receiver);
+                free(receiver);
+                receiver = addr;
+            }
+
+            for (int i = 0; i < node->children->size; i++) {
+                char *param = generate_code(array_list_get(node->children, i), level);
+                old = params;
+                if (params == NULL)
+                    asprintf(&params, "%s", param);
+                else
+                    asprintf(&params, "%s, %s", params, param);
+                free(param);
+                free(old);
+            }
+
+            char *name = NULL;
+            asprintf(&name, "%s_%s", node->method_owner, node->right->token->text);
+
+            if (params == NULL)
+                asprintf(&result, "%s(%s)", name, receiver);
+            else
+                asprintf(&result, "%s(%s, %s)", name, receiver, params);
+
+            free(name);
+            free(receiver);
+            free(params);
 
             break;
         }
