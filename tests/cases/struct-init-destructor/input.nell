@@ -1,0 +1,22 @@
+import stdio
+
+struct Ponto {
+    x: int = 10;
+    y: int = 20;
+
+    func init(a: int = 1, b: int = 2) {
+        self.x = a;
+        self.y = b;
+    }
+
+    func destruir() {
+        print(self.x);
+    }
+}
+
+func main() -> int {
+    var p: Ponto;
+    print(p.x);
+    print(p.y);
+    return 0;
+}

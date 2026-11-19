@@ -219,14 +219,52 @@ char * generate_code(ASTNode *node, int level)
             char *name = node->token->text;
             char *value = generate_code(node->right, level);
 
-            if (value == NULL)
+            char *initializer = NULL;
+            if (value == NULL && node->left->pointer_level == 0 &&
+                    node->left->is_struct && node->left->struct_def != NULL) {
+                ASTNode *struct_def = node->left->struct_def;
+                for (int i = 0; i < struct_def->children->size; i++) {
+                    ASTNode *field = array_list_get(struct_def->children, i);
+                    if (field->type != AST_FIELD || field->children == NULL ||
+                            field->children->size == 0)
+                        continue;
+
+                    char *default_code = generate_code(
+                            array_list_get(field->children, 0), level);
+                    char *old = initializer;
+                    if (initializer == NULL)
+                        asprintf(&initializer, ".%s = %s",
+                                field->right->token->text, default_code);
+                    else
+                        asprintf(&initializer, "%s, .%s = %s", initializer,
+                                field->right->token->text, default_code);
+                    free(old);
+                    free(default_code);
+                }
+            }
+
+            if (value == NULL && initializer != NULL)
+                asprintf(&result, "%s %s = { %s }", type, name, initializer);
+            else if (value == NULL)
                 asprintf(&result, "%s %s", type, name);
             else
                 asprintf(&result, "%s %s = %s", type, name, value);
 
+            if (node->children != NULL) {
+                for (int i = 0; i < node->children->size; i++) {
+                    char *call = generate_code(array_list_get(node->children, i),
+                            level);
+                    char *old = result;
+                    asprintf(&result, "%s; %s", result, call);
+                    free(old);
+                    free(call);
+                }
+            }
+
             free(type);
             free(value);
             free(name);
+            free(initializer);
             break;
         }
         case AST_CONSTANT: {
@@ -372,6 +410,11 @@ char * generate_code(ASTNode *node, int level)
                 if (statement == NULL || statement[0] == '\0') {
                     free(statement);
                     continue;
+                }
+                if (((ASTNode *)array_list_get(node->children, i))->type == AST_METHOD_CALL) {
+                    char *old_statement = statement;
+                    asprintf(&statement, "%s;", statement);
+                    free(old_statement);
                 }
                 if (result == NULL)
                     asprintf(&result, "%s", statement);

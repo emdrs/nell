@@ -1,0 +1,13 @@
+struct S {
+    x: int;
+
+    func set(a: int = 5) {
+        self.x = a;
+    }
+}
+
+func main() -> int {
+    var s: S;
+    s.set();
+    return 0;
+}

@@ -1,0 +1,7 @@
+struct S {
+    x: int = 1.5;
+}
+
+func main() -> int {
+    return 0;
+}

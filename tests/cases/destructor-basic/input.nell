@@ -1,0 +1,11 @@
+struct Ponto { x: int; y: int; }
+
+func destruir(p: Ponto) -> void {
+    // nada
+}
+
+func main() -> int {
+    var p: Ponto;
+    destruir(p);
+    return 0;
+}

@@ -116,14 +116,21 @@ soma(b: 10, a: 20)
 // A palavra-chave struct é usada apenas na declaração.
 // Como tipo, usa-se somente o nome: var v: nome;
 struct nome {
-    variavel: tipo;
+    variavel: tipo = valor; // valor inicial antes do construtor
 
-    // Construtor, deve inicializar todos as variáveis, senão erro
-    init() { }
+    // Construtor chamado automaticamente ao declarar uma variável
+    func init(parametros com default) {
+        self.variavel = valor;
+    }
+
+    // Destrutor chamado automaticamente no fim do escopo
+    func destruir() {
+    }
 }
 
-// Caso não tenha um construtor, uma função default que pede todos os dados é criada
-// com o mesmo nome da struct
+// Se init existir, ele é chamado com os defaults dos parâmetros.
+// Se destruir existir, ele recebe o ponteiro da variável no fim do bloco.
+// Campos sem default são inicializados como zero pelo C.
 
 ## Métodos
 

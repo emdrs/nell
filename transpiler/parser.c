@@ -153,6 +153,12 @@ void show_ast_node(ASTNode *node, int indent)
             printf("FIELD\n");
             show_ast_node(node->left, indent + 1);
             show_ast_node(node->right, indent + 1);
+            if (node->children != NULL) {
+                print_indent(indent);
+                printf("DEFAULT\n");
+                for (int i = 0; i < node->children->size; i++)
+                    show_ast_node(array_list_get(node->children, i), indent + 1);
+            }
             break;
         }
         case AST_STRUCT: {
@@ -1113,7 +1119,7 @@ ASTNode * parse_field(Parser *p)
     ASTNode *type;
 
     ASTNode *name = parse_identifier(p);
-    // Formato da linguagem: nome: tipo;
+    // Formato da linguagem: nome: tipo [= valor]
     if (name == NULL)
         parser_set_error_and_abort(p, 0, "Name needed on field",
                 parser_peek(p, 0));
@@ -1128,11 +1134,25 @@ ASTNode * parse_field(Parser *p)
     if (type == NULL)
         parser_set_error_and_abort(p, 0, "Type needed on field", parser_peek(p, 0));
 
+    ASTNode *default_val = NULL;
+    if (parser_peek(p, 0)->type == TOKEN_ASSIGN) {
+        parser_advance(p, 1); // =
+        default_val = parse_expression(p);
+        if (default_val == NULL)
+            parser_set_error_and_abort(p, 1.0f,
+                    "Value needed after '=' on field", parser_peek(p, 0));
+    }
+
     parser_match(p, TOKEN_SEMICOLON, "';' needed to define a field");
 
     ASTNode *node = create_ast_node(AST_FIELD);
     node->left = type;
     node->right = name;
+
+    if (default_val != NULL) {
+        node->children = array_list_create(sizeof(ASTNode), 1);
+        array_list_add(node->children, default_val);
+    }
 
     return node;
 }

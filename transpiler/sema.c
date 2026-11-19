@@ -300,6 +300,64 @@ int sema_fill_default_arguments(SemanticAnalyzer *sema, ASTNode *call,
     return 1;
 }
 
+Symbol * sema_lookup_member(SymbolTable *scope, char *name);
+
+ASTNode * sema_new_identifier(char *text, Token *like)
+{
+    ASTNode *node = calloc(1, sizeof(ASTNode));
+    node->type = AST_IDENTIFIER;
+
+    Token *token = malloc(sizeof(Token));
+    token->type = TOKEN_IDENTIFIER;
+    token->text = strdup(text);
+    token->line = like != NULL ? like->line : 1;
+    token->column = like != NULL ? like->column : 1;
+    node->token = token;
+
+    return node;
+}
+
+ASTNode * sema_new_method_call(char *receiver, char *method, Token *like)
+{
+    ASTNode *call = calloc(1, sizeof(ASTNode));
+    call->type = AST_METHOD_CALL;
+    call->left = sema_new_identifier(receiver, like);
+    call->right = sema_new_identifier(method, like);
+
+    Token *dot = malloc(sizeof(Token));
+    dot->type = TOKEN_DOT;
+    dot->text = strdup(".");
+    dot->line = like != NULL ? like->line : 1;
+    dot->column = like != NULL ? like->column : 1;
+    call->token = dot;
+
+    call->children = array_list_create(sizeof(ASTNode), 1);
+    return call;
+}
+
+Symbol * sema_find_struct_method(SemanticAnalyzer *sema, char *struct_name,
+        char *method_name)
+{
+    Symbol *struct_sym = sema_lookup(sema, struct_name);
+    if (struct_sym == NULL || struct_sym->kind != SK_STRUCT ||
+            struct_sym->nested_scope == NULL)
+        return NULL;
+
+    return sema_lookup_member(struct_sym->nested_scope, method_name);
+}
+
+int sema_add_auto_method_call(SemanticAnalyzer *sema, ASTNode *owner,
+        char *receiver, char *method, Token *like)
+{
+    ASTNode *call = sema_new_method_call(receiver, method, like);
+    if (!sema_analize_node(sema, call)) return 0;
+
+    if (owner->children == NULL)
+        owner->children = array_list_create(sizeof(ASTNode), 1);
+    array_list_add(owner->children, call);
+    return 1;
+}
+
 int sema_is_printable(ASTNode *arg)
 {
     if (arg->pointer_level > 0 || arg->resolved_type == NULL) return 0;
@@ -439,6 +497,8 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             }
 
             node->is_struct = sym->kind == SK_STRUCT;
+            if (node->is_struct)
+                node->struct_def = sym->struct_node;
             node->resolved_type = node->token->text;
             break;
         }
@@ -595,6 +655,27 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
         case AST_FIELD: {
             if(!sema_analize_node(sema, node->left)) return 0; // Undefined type
 
+            if (node->children != NULL && node->children->size > 0) {
+                ASTNode *default_val = array_list_get(node->children, 0);
+
+                if (!sema_is_constant_value(default_val)) {
+                    sema_report_error(sema, default_val->token,
+                            "Default value must be constant");
+                    return 0;
+                }
+
+                if (!sema_analize_node(sema, default_val)) return 0;
+
+                if (!sema_value_accepts_type(node->left, default_val)) {
+                    char *msg = NULL;
+                    asprintf(&msg, "Incompatible default value for field '%s'",
+                            node->right->token->text);
+                    sema_report_error(sema, default_val->token, msg);
+                    free(msg);
+                    return 0;
+                }
+            }
+
             sema_define(sema, node->right->token->text, SK_VARIABLE,
                         node->left->token->text, node->left->pointer_level,
                         node->right->token);
@@ -606,8 +687,10 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             Symbol *struct_symbol = sema_define(sema, scope_name, SK_STRUCT,
                                                 scope_name, 0, node->left->token);
             sema_scope_push(sema, scope_name);
-            if (struct_symbol != NULL)
+            if (struct_symbol != NULL) {
                 struct_symbol->nested_scope = sema->current_scope;
+                struct_symbol->struct_node = node;
+            }
 
             // fields and method signatures
             for (int i = 0; i < node->children->size; i++) {
@@ -620,12 +703,17 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                         return 0;
                     }
 
-                    sema_define(sema, child->token->text, SK_METHOD,
-                                child->left->resolved_type,
-                                child->left->pointer_level,
-                                child->token);
+                    Symbol *method_symbol = sema_define(sema, child->token->text,
+                                SK_METHOD, child->left->resolved_type,
+                                child->left->pointer_level, child->token);
+                    if (method_symbol != NULL)
+                        method_symbol->function_node = child;
                 } else {
-                    sema_analize_node(sema, child);
+                    if (!sema_analize_node(sema, child)) {
+                        sema_scope_pop(sema);
+                        free(scope_name);
+                        return 0;
+                    }
                 }
             }
 
@@ -716,10 +804,74 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                 asprintf(&scope_name, "%d", sema->anonymous_block_count++);
             else
                 scope_name = node->token->text;
+
             sema_scope_push(sema, scope_name);
             for (int i = 0; i < node->children->size; i++)
-                sema_analize_node(sema, array_list_get(node->children, i));
+                if (!sema_analize_node(sema, array_list_get(node->children, i))) {
+                    sema_scope_pop(sema);
+                    free(scope_name);
+                    return 0;
+                }
+
+            int child_end = node->children->size;
+            int return_index = -1;
+            if (child_end > 0) {
+                ASTNode *last = array_list_get(node->children, child_end - 1);
+                if (last != NULL && last->type == AST_STATEMENT &&
+                        last->left != NULL && last->left->type == AST_RETURN)
+                    return_index = child_end - 1;
+            }
+
+            ASTNode *pending = calloc(1, sizeof(ASTNode));
+            pending->children = array_list_create(sizeof(ASTNode), 1);
+
+            for (int i = 0; i < child_end; i++) {
+                ASTNode *statement = array_list_get(node->children, i);
+                ASTNode *variable = statement->type == AST_STATEMENT ?
+                        statement->left : statement;
+
+                if (variable == NULL || variable->type != AST_VARIABLE ||
+                        variable->left == NULL || variable->left->pointer_level != 0 ||
+                        !variable->left->is_struct || sema->current_return_type == NULL)
+                    continue;
+
+                Symbol *destructor = sema_find_struct_method(sema,
+                        variable->left->resolved_type, "destruir");
+                if (destructor != NULL &&
+                        !sema_add_auto_method_call(sema, pending,
+                            variable->token->text, destructor->name,
+                            variable->token)) {
+                    sema_scope_pop(sema);
+                    free(scope_name);
+                    return 0;
+                }
+            }
+
+            if (pending->children->size > 0) {
+                if (return_index >= 0) {
+                    ArrayList *merged = array_list_create(sizeof(ASTNode),
+                            node->children->size + pending->children->size);
+                    for (int i = 0; i < return_index; i++)
+                        array_list_add(merged, array_list_get(node->children, i));
+                    for (int i = 0; i < pending->children->size; i++)
+                        array_list_add(merged, array_list_get(pending->children, i));
+                    for (int i = return_index; i < child_end; i++)
+                        array_list_add(merged, array_list_get(node->children, i));
+
+                    free(node->children);
+                    node->children = merged;
+                } else {
+                    for (int i = 0; i < pending->children->size; i++)
+                        array_list_add(node->children,
+                                array_list_get(pending->children, i));
+                }
+            }
+
+            free(pending->children);
+            free(pending);
+
             sema_scope_pop(sema);
+            free(scope_name);
             break;
         }
         case AST_GROUP: {
@@ -761,6 +913,8 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
 
                     Symbol *type_sym = sema_lookup(sema, node->left->resolved_type);
                     node->left->is_struct = type_sym != NULL && type_sym->kind == SK_STRUCT;
+                    if (node->left->is_struct)
+                        node->left->struct_def = type_sym->struct_node;
 
                     Token *t = malloc(sizeof(Token));                  // token sintético p/ o codegen
                     t->type = TOKEN_IDENTIFIER;
@@ -781,6 +935,20 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             sema_define(sema, node->token->text, SK_VARIABLE,
                         node->left->resolved_type, node->left->pointer_level,
                         node->token);
+
+            if (node->right == NULL && sema->current_return_type != NULL &&
+                    node->left->is_struct && node->left->pointer_level == 0) {
+                Symbol *init_method = sema_find_struct_method(sema,
+                        node->left->resolved_type, "init");
+                if (init_method == NULL)
+                    init_method = sema_find_struct_method(sema,
+                            node->left->resolved_type, "novo");
+
+                if (init_method != NULL &&
+                        !sema_add_auto_method_call(sema, node,
+                            node->token->text, init_method->name, node->token))
+                    return 0;
+            }
 
             break;
         }
@@ -817,6 +985,8 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
 
                     Symbol *type_sym = sema_lookup(sema, node->left->resolved_type);
                     node->left->is_struct = type_sym != NULL && type_sym->kind == SK_STRUCT;
+                    if (node->left->is_struct)
+                        node->left->struct_def = type_sym->struct_node;
 
                     Token *t = malloc(sizeof(Token));                  // token sintético p/ o codegen
                     t->type = TOKEN_IDENTIFIER;
@@ -1076,8 +1246,14 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             node->resolved_type = method->type_name;
             node->pointer_level = method->pointer_level;
 
+            if (method->function_node != NULL &&
+                    !sema_fill_default_arguments(sema, node,
+                        method->function_node, node->right->token))
+                return 0;
+
             for (int i = 0; i < node->children->size; i++)
-                sema_analize_node(sema, array_list_get(node->children, i));
+                if (!sema_analize_node(sema, array_list_get(node->children, i)))
+                    return 0;
 
             break;
         }

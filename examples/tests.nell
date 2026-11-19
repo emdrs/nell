@@ -2,7 +2,7 @@ import math
 import stdio
 
 struct A {
-    a: int;
+    a: int = 15;
 
     func soma(b: int = 20) -> int {
         return self.a + b;
