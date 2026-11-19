@@ -23,7 +23,8 @@ typedef enum {
     AST_IF,
     AST_ELSE,
     AST_WHILE,
-    AST_FOR,
+    AST_DO_WHILE,
+    AST_FOR_RANGE,
     AST_STRUCT,
     AST_FIELD,
     AST_MEMBER,
@@ -82,6 +83,8 @@ ASTNode * parse_else(Parser *p);
 ASTNode * parse_if(Parser *p);
 
 ASTNode * parse_while(Parser *p);
+
+ASTNode * parse_do_while(Parser *p);
 
 ASTNode * parse_for(Parser *p);
 

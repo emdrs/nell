@@ -109,6 +109,9 @@ void token_show(Token *token)
         case TOKEN_WHILE:
             printf("WHILE");
             break;
+        case TOKEN_DO:
+            printf("DO");
+            break;
         case TOKEN_FOR:
             printf("FOR");
             break;
@@ -317,6 +320,7 @@ Token get_token(Lexer *l)
     if (is_keyword(l, "if"))       return (Token){ TOKEN_IF,             "if" };
     if (is_keyword(l, "else"))     return (Token){ TOKEN_ELSE,         "else" };
     if (is_keyword(l, "while"))    return (Token){ TOKEN_WHILE,       "while" };
+    if (is_keyword(l, "do"))       return (Token){ TOKEN_DO,             "do" };
     if (is_keyword(l, "for"))      return (Token){ TOKEN_FOR,           "for" };
     if (is_keyword(l, "case"))     return (Token){ TOKEN_CASE,         "case" };
     if (is_keyword(l, "default"))  return (Token){ TOKEN_DEFAULT,   "default" };

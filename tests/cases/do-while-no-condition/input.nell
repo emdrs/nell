@@ -1,0 +1,4 @@
+func main() -> int {
+    do { } while;
+    return 0;
+}

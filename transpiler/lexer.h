@@ -38,6 +38,7 @@ typedef enum {
     TOKEN_IF,             // if
     TOKEN_ELSE,           // else
     TOKEN_WHILE,          // while
+    TOKEN_DO,             // do
     TOKEN_FOR,            // for
     TOKEN_SWITCH,         // switch
     TOKEN_BREAK,          // break

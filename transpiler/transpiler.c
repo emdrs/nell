@@ -264,16 +264,26 @@ char * generate_code(ASTNode *node, int level)
 
             break;
         }
-        case AST_FOR: {
-            char *start = generate_code(array_list_get(node->children, 0), level);
-            char *condition = generate_code(array_list_get(node->children, 1), level);
-            char *end = generate_code(array_list_get(node->children, 2), level);
+        case AST_DO_WHILE: {
+            char *condition = generate_code(node->left, level);
             char *block = generate_code(node->right, level);
 
-            asprintf(&result, "for (%s; %s; %s) %s", start, condition, end, block);
+            asprintf(&result, "do %s while (%s);", block, condition);
+
+            free(condition);
+            free(block);
+
+            break;
+        }
+        case AST_FOR_RANGE: {
+            char *start = generate_code(array_list_get(node->children, 0), level);
+            char *end = generate_code(array_list_get(node->children, 1), level);
+            char *block = generate_code(node->right, level);
+
+            asprintf(&result, "for (int it = %s; it <= %s; ++it) %s",
+                    start, end, block);
 
             free(start);
-            free(condition);
             free(end);
             free(block);
 

@@ -12,8 +12,10 @@ struct Vector2 {
 
 func main() -> int {
     var position: Vector2;
-    var position2: Vector2 *;
-    print(position.magnitude());
-    position2->magnitude();
+    var i := 0;
+    do {
+        print(position.magnitude());
+        i++;
+    } while i < 3;
     return 0;
 }

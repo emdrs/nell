@@ -129,9 +129,15 @@ void show_ast_node(ASTNode *node, int indent)
             show_ast_node(node->right, indent + 1);
             break;
         }
-        case AST_FOR: {
-            printf("FOR\n");
-            for (int i = 0; i < 3; i++)
+        case AST_DO_WHILE: {
+            printf("DO_WHILE\n");
+            show_ast_node(node->right, indent + 1);
+            show_ast_node(node->left, indent + 1);
+            break;
+        }
+        case AST_FOR_RANGE: {
+            printf("FOR_RANGE\n");
+            for (int i = 0; i < 2; i++)
                 show_ast_node(array_list_get(node->children, i), indent + 1);
             show_ast_node(node->right, indent + 1);
             break;
@@ -881,46 +887,93 @@ ASTNode * parse_while(Parser *p)
     return node;
 }
 
+ASTNode * parse_do_while(Parser *p)
+{
+    if (parser_peek(p, 0)->type != TOKEN_DO) return NULL;
+    parser_advance(p, 1); // do
+
+    ASTNode *node = create_ast_node(AST_DO_WHILE);
+
+    node->right = parse_block(p);
+    if (node->right == NULL)
+        parser_set_error_and_abort(p, 1.0/3.0, "'{' needed after 'do'",
+                parser_peek(p, 0));
+
+    if (parser_peek(p, 0)->type != TOKEN_WHILE)
+        parser_set_error_and_abort(p, 2.0/3.0,
+                "'while' needed after do block", parser_peek(p, 0));
+    parser_advance(p, 1); // while
+
+    node->left = parse_expression(p);
+    if (node->left == NULL)
+        parser_set_error_and_abort(p, 2.5/3.0,
+                "do-while needs a condition", parser_peek(p, 0));
+
+    // Parênteses são opcionais: um group isolado é a própria condição.
+    if (node->left->type == AST_GROUP)
+        node->left = node->left->left;
+
+    if (parser_peek(p, 0)->type == TOKEN_SEMICOLON)
+        parser_advance(p, 1); // ; (opcional)
+
+    return node;
+}
+
+int for_header_has_semicolon(Parser *p)
+{
+    int depth = 0;
+
+    for (int i = 0; p->pos + i < p->list->size; i++) {
+        Token *token = array_list_get(p->list, p->pos + i);
+
+        if (token->type == TOKEN_EOF) return 0;
+
+        if (token->type == TOKEN_LPAREN) {
+            depth++;
+        } else if (token->type == TOKEN_RPAREN) {
+            depth--;
+            if (depth == 0) return 0;
+        } else if (token->type == TOKEN_SEMICOLON && depth > 0) {
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
 ASTNode * parse_for(Parser *p)
 {
     if (parser_peek(p, 0)->type != TOKEN_FOR) return NULL;
+
+    Token *for_token = parser_peek(p, 0);
     parser_advance(p, 1); // for
 
-    parser_match(p, TOKEN_LPAREN, "'(' needed in for");
+    if (parser_peek(p, 0)->type == TOKEN_LPAREN && for_header_has_semicolon(p))
+        parser_set_error_and_abort(p, 0,
+                "C-style for is not supported; use 'for start..end'",
+                parser_peek(p, 0));
 
-    ASTNode *node = create_ast_node(AST_FOR);
-    node->children = array_list_create(sizeof(ASTNode), 3);
+    ASTNode *node = create_ast_node(AST_FOR_RANGE);
+    node->token = for_token;
+    node->children = array_list_create(sizeof(ASTNode), 2);
 
-    ParseFunction parses[] = {
-        parse_variable,
-        parse_constant,
-        parse_assignment,
-        parse_factor,
-    };
+    ASTNode *start = parse_expression(p);
+    if (start == NULL)
+        parser_set_error_and_abort(p, 1.0/3.0,
+                "Range start needed in for", parser_peek(p, 0));
 
-    for (int i = 0; i < 3; i++) {
-        if (parser_peek(p, 0)->type == TOKEN_SEMICOLON) {
-            array_list_add(node->children, create_ast_node(AST_EMPTY));
-            parser_advance(p, 1); // semicolon
-            continue;
-        }
+    if (parser_peek(p, 0)->type != TOKEN_DOUBLE_DOT)
+        parser_set_error_and_abort(p, 1.0/2.0,
+                "for needs a range (start..end)", parser_peek(p, 0));
+    parser_advance(p, 1); // ..
 
-        if (i == 1) {
-            array_list_add(node->children, parse_expression(p));
-        } else {
-            ASTNode *n = try_parses(p, parses, parses_count(parses));
+    ASTNode *end = parse_expression(p);
+    if (end == NULL)
+        parser_set_error_and_abort(p, 2.0/3.0,
+                "Range end needed in for", parser_peek(p, 0));
 
-            if (n == NULL) n = create_ast_node(AST_EMPTY);
-
-            array_list_add(node->children, n);
-        }
-
-        if (i < 2)
-            parser_match(p, TOKEN_SEMICOLON,
-                    i == 0 ? "condition needed in for" : "expression expected in for");
-    }
-
-    parser_match(p, TOKEN_RPAREN, "')' needed in for");
+    array_list_add(node->children, start);
+    array_list_add(node->children, end);
 
     node->right = parse_block(p);
 
@@ -1125,6 +1178,7 @@ ASTNode * parse_statement(Parser *p)
         parse_if,
         parse_else,
         parse_while,
+        parse_do_while,
         parse_for,
         parse_struct,
         parse_block,

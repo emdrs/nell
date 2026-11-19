@@ -1,0 +1,7 @@
+func main() -> int {
+    for 1..10 {
+        if it == 2 { continue; }
+        if it == 5 { break; }
+    }
+    return 0;
+}

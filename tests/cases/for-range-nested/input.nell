@@ -1,0 +1,4 @@
+func main() -> int {
+    for 1..2 { for 3..4 { var a: int = it; } }
+    return 0;
+}

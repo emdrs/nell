@@ -371,11 +371,39 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             sema->loop_depth--;
             break;
         }
-        case AST_FOR: {
+        case AST_DO_WHILE: {
             sema->loop_depth++;
-            for (int i = 0; i < 3; i++)
-                sema_analize_node(sema, array_list_get(node->children, i));
             sema_analize_node(sema, node->right);
+            sema_analize_node(sema, node->left);
+            sema->loop_depth--;
+            break;
+        }
+        case AST_FOR_RANGE: {
+            ASTNode *start = array_list_get(node->children, 0);
+            ASTNode *end = array_list_get(node->children, 1);
+
+            if (!sema_analize_node(sema, start)) return 0;
+            if (!sema_analize_node(sema, end)) return 0;
+
+            if (start->resolved_type == NULL ||
+                    strcmp(start->resolved_type, "int") != 0 ||
+                    start->pointer_level != 0) {
+                sema_report_error(sema, start->token, "Range bounds must be int");
+                return 0;
+            }
+
+            if (end->resolved_type == NULL ||
+                    strcmp(end->resolved_type, "int") != 0 ||
+                    end->pointer_level != 0) {
+                sema_report_error(sema, end->token, "Range bounds must be int");
+                return 0;
+            }
+
+            sema->loop_depth++;
+            sema_scope_push(sema, "for");
+            sema_define(sema, "it", SK_VARIABLE, "int", 0, node->token);
+            sema_analize_node(sema, node->right);
+            sema_scope_pop(sema);
             sema->loop_depth--;
             break;
         }

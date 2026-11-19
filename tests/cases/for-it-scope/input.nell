@@ -1,0 +1,4 @@
+func main() -> int {
+    for 1..2 { }
+    return it;
+}

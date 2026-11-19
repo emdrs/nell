@@ -77,11 +77,11 @@ if num {
 
 # Repetição
 
-0 e 1 inclusivos
-for nome : inicio..fim { }
-for i : 0..1 { }
-for nome : inicio..fim..step { }
-for i : 0..1..1 { }
+0 e 1 inclusivos; `it` existe no escopo do laço
+for inicio..fim { }
+for 0..1 { }
+for i : 0..1 { } // futuro: iterador nomeado
+for i : 0..1..1 { } // futuro: step
 
 while condicao { }
 
