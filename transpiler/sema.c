@@ -67,6 +67,27 @@ char * sema_node_to_c(SemanticAnalyzer *sema, ASTNode *node)
     return sema_cast_type(node->resolved_type, node->pointer_level, is_struct);
 }
 
+ASTNode * sema_lvalue_root(ASTNode *node)
+{
+    while (node != NULL && node->type == AST_GROUP) node = node->left;
+    return node;
+}
+
+int sema_is_lvalue(SemanticAnalyzer *sema, ASTNode *node)
+{
+    if (node == NULL) return 0;
+
+    if (node->type == AST_GROUP)
+        return sema_is_lvalue(sema, node->left);
+
+    if (node->type == AST_IDENTIFIER) {
+        Symbol *symbol = sema_lookup(sema, node->token->text);
+        return symbol != NULL && symbol->kind == SK_VARIABLE;
+    }
+
+    return node->type == AST_MEMBER || node->type == AST_DEREFERENCE;
+}
+
 int sema_is_imported(SemanticAnalyzer *sema, char *module)
 {
     if (sema->imports == NULL) return 0;
@@ -327,6 +348,51 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             node->pointer_level = node->right->pointer_level + 1;
             node->resolved_type = node->right->resolved_type;
 
+            break;
+        }
+        case AST_INCREMENT: {
+            if (!sema_analize_node(sema, node->left)) return 0;
+
+            int is_increment = node->token->type == TOKEN_INCREMENT;
+            char *word = is_increment ? "increment" : "decrement";
+            ASTNode *operand = sema_lvalue_root(node->left);
+
+            if (operand->type == AST_IDENTIFIER) {
+                Symbol *symbol = sema_lookup(sema, operand->token->text);
+                if (symbol != NULL && symbol->kind == SK_CONSTANT) {
+                    char *msg = NULL;
+                    asprintf(&msg, "Cannot %s a constant", word);
+                    sema_report_error(sema, node->token, msg);
+                    free(msg);
+                    return 0;
+                }
+            }
+
+            if (!sema_is_lvalue(sema, node->left)) {
+                char *msg = NULL;
+                asprintf(&msg, "Cannot %s a non-lvalue", word);
+                sema_report_error(sema, node->token, msg);
+                free(msg);
+                return 0;
+            }
+
+            char *type = operand->resolved_type;
+            int valid = type != NULL && operand->pointer_level == 0 &&
+                        (strcmp(type, "int") == 0 ||
+                         strcmp(type, "float") == 0 ||
+                         strcmp(type, "char") == 0);
+
+            if (!valid) {
+                char *msg = NULL;
+                asprintf(&msg, "Cannot %s value of type '%s'", word,
+                        type == NULL ? "unknown" : type);
+                sema_report_error(sema, node->token, msg);
+                free(msg);
+                return 0;
+            }
+
+            node->resolved_type = type;
+            node->pointer_level = operand->pointer_level;
             break;
         }
         case AST_STRING: {

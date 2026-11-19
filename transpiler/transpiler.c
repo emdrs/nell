@@ -199,6 +199,17 @@ char * generate_code(ASTNode *node, int level)
             free(factor);
             break;
         }
+        case AST_INCREMENT: {
+            char *operand = generate_code(node->left, level);
+
+            if (node->is_prefix)
+                asprintf(&result, "%s%s", node->token->text, operand);
+            else
+                asprintf(&result, "%s%s", operand, node->token->text);
+
+            free(operand);
+            break;
+        }
         case AST_IDENTIFIER: {
             asprintf(&result, "%s", node->token->text);
             break;

@@ -89,6 +89,7 @@ typedef struct ASTNode {
     char *method_owner;
     int take_address;
     int auto_arrow;
+    int is_prefix;
 
     int is_builtin;
     char *builtin_c_name;

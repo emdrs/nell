@@ -55,6 +55,13 @@ void show_ast_node(ASTNode *node, int indent)
             show_ast_node(node->right, indent + 1);
             break;
         }
+        case AST_INCREMENT: {
+            printf("%s%s\n",
+                    node->is_prefix ? "PREFIX_" : "POSTFIX_",
+                    node->token->type == TOKEN_INCREMENT ? "INCREMENT" : "DECREMENT");
+            show_ast_node(node->left, indent + 1);
+            break;
+        }
         case AST_EXPRESSION: {
             if (node->token != NULL) {
                 printf("EXPRESSION(%s)\n", node->token->text);
@@ -321,9 +328,30 @@ ASTNode * parse_address_of(Parser *p)
     return node;
 }
 
+ASTNode * parse_prefix_increment(Parser *p)
+{
+    Token *token = parser_peek(p, 0);
+    if (token->type != TOKEN_INCREMENT && token->type != TOKEN_DECREMENT)
+        return NULL;
+
+    parser_advance(p, 1); // ++ or --
+
+    ASTNode *node = create_ast_node(AST_INCREMENT);
+    node->token = token;
+    node->is_prefix = 1;
+    node->left = parse_factor(p);
+
+    if (node->left == NULL)
+        parser_set_error_and_abort(p, 1.0/2.0,
+                "Operand needed after increment/decrement", token);
+
+    return node;
+}
+
 ASTNode * parse_unary(Parser *p)
 {
     ParseFunction parses[] = {
+        parse_prefix_increment,
         parse_dereference,
         parse_address_of
     };
@@ -390,6 +418,18 @@ ASTNode * parse_expression(Parser *p)
     if (factor == NULL) {
         parser_set_error(p, 0, "Factor needed on expression", token, 0);
         return NULL;
+    }
+
+    while (parser_peek(p, 0)->type == TOKEN_INCREMENT ||
+           parser_peek(p, 0)->type == TOKEN_DECREMENT) {
+        Token *op = parser_peek(p, 0);
+        parser_advance(p, 1); // ++ or --
+
+        ASTNode *increment = create_ast_node(AST_INCREMENT);
+        increment->token = op;
+        increment->is_prefix = 0;
+        increment->left = factor;
+        factor = increment;
     }
 
     token = parser_peek(p, 0);

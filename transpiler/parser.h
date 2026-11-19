@@ -35,6 +35,7 @@ typedef enum {
     AST_RETURN,
     AST_DEREFERENCE,
     AST_ADDRESS_OF,
+    AST_INCREMENT,
     AST_IMPORT,
 
     AST_EMPTY, // for empty statements
@@ -53,6 +54,7 @@ ASTNode * parse_cast(Parser *p);
 
 int is_factor(Token *token);
 ASTNode * parse_factor(Parser *p);
+ASTNode * parse_prefix_increment(Parser *p);
 
 int is_assign(Token *token);
 

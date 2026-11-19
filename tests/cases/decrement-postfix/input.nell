@@ -1,0 +1,5 @@
+func main() -> int {
+    var i: int = 10;
+    i--;
+    return i;
+}
