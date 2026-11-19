@@ -663,7 +663,7 @@ ASTNode * parse_return(Parser *p)
 
 ASTNode * parse_parameter(Parser *p)
 {
-    // Formato da linguagem: nome: tipo
+    // Formato da linguagem: nome: tipo [= valor]
     Token *name = parser_peek(p, 0);
     if(!is_identifier(name))
         parser_set_error_and_abort(p, 0, "Name needed on parameter", name);
@@ -682,6 +682,17 @@ ASTNode * parse_parameter(Parser *p)
     ASTNode *node = create_ast_node(AST_PARAMETER);
     node->left = type;
     node->token = name;
+
+    if (parser_peek(p, 0)->type == TOKEN_ASSIGN) {
+        parser_advance(p, 1); // =
+
+        ASTNode *default_val = parse_expression(p);
+        if (default_val == NULL)
+            parser_set_error_and_abort(p, 3.0f/3.0f,
+                    "Value needed after '=' on parameter", parser_peek(p, 0));
+
+        node->right = default_val;
+    }
 
     return node;
 }

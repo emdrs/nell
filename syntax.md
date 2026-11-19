@@ -99,6 +99,10 @@ func nome(parametros) -> retorno { }
 func nome(parametros) { } // Sem retorno (void)
 func soma(a: int, b: int) -> int { return a + b; }
 
+// Parâmetros com valor padrão em funções
+func soma(a: int, b: int = 20) -> int { return a + b; }
+soma(10) // vira soma(10, 20)
+
 ## Execução
 
 soma(10, 5)

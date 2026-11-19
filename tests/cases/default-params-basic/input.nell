@@ -1,0 +1,9 @@
+func soma(a: int, b: int = 20) -> int {
+    return a + b;
+}
+
+func main() -> int {
+    var x: int = soma(10);
+    var y: int = soma(10, 5);
+    return 0;
+}

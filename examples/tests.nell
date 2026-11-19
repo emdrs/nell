@@ -1,21 +1,16 @@
 import math
 import stdio
 
-struct Vector2 {
-    x: float;
-    y: float;
+struct A {
+    a: int;
 
-    func magnitude() -> float {
-        return sqrt(self.x * self.x + self.y * self.y);
+    func soma(b: int = 20) -> int {
+        return self.a + b;
     }
 }
 
 func main() -> int {
-    var position: Vector2;
-    var i := 0;
-    do {
-        print(position.magnitude());
-        i++;
-    } while i < 3;
+    var a: A;
+    print(a.soma(10));
     return 0;
 }

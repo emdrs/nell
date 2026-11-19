@@ -1,0 +1,9 @@
+func f(a: int, b: int) -> int {
+    return a + b;
+}
+
+func main() -> int {
+    var x: int = f(1);
+    var y: int = f(1, 2, 3);
+    return 0;
+}

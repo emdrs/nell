@@ -1,0 +1,15 @@
+func calc(a: int, b: int = 2, c: int = 3) -> int {
+    return a + b + c;
+}
+
+func escala(v: float, fator: float = 2) -> float {
+    return v * fator;
+}
+
+func main() -> int {
+    var x: int = calc(1);
+    var y: int = calc(1, 10);
+    var z: int = calc(1, 10, 20);
+    var w: float = escala(3.5);
+    return 0;
+}

@@ -1,0 +1,7 @@
+func f(a: int = 1.5) {
+    var x: int = a;
+}
+
+func main() -> int {
+    return 0;
+}

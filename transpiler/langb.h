@@ -139,9 +139,10 @@ typedef struct Symbol {
     int kind;
     char *type_name;
     int pointer_level;
-    
+
     struct SymbolTable *nested_scope;
-    
+    struct ASTNode *function_node;
+
     struct Symbol *next;
 } Symbol;
 
@@ -580,6 +581,8 @@ Symbol * sema_define(SemanticAnalyzer *sema, char *name, int kind, char *type,
     symbol->kind = kind;
     symbol->type_name = strdup(type);
     symbol->pointer_level = pointer_level;
+    symbol->nested_scope = NULL;
+    symbol->function_node = NULL;
 
     symbol->next = sema->current_scope->buckets[h];
     sema->current_scope->buckets[h] = symbol;

@@ -177,8 +177,127 @@ int sema_arg_accepts(char *param_type, ASTNode *arg)
 
     if (strcmp(param_type, "void*") == 0)
         return sema_is_pointer(arg);
-
+    
     return arg->resolved_type != NULL && strcmp(param_type, arg->resolved_type) == 0;
+}
+
+ASTNode * sema_clone_ast(ASTNode *node)
+{
+    if (node == NULL) return NULL;
+
+    ASTNode *copy = malloc(sizeof(ASTNode));
+    memcpy(copy, node, sizeof(ASTNode));
+
+    copy->left = sema_clone_ast(node->left);
+    copy->right = sema_clone_ast(node->right);
+
+    if (node->children != NULL) {
+        copy->children = array_list_create(sizeof(ASTNode),
+                node->children->size > 0 ? node->children->size : 1);
+        for (int i = 0; i < node->children->size; i++) {
+            ASTNode *child = array_list_get(node->children, i);
+            array_list_add(copy->children, sema_clone_ast(child));
+        }
+    }
+
+    return copy;
+}
+
+int sema_value_accepts_type(ASTNode *type, ASTNode *value)
+{
+    if (type == NULL || value == NULL) return 0;
+    if (type->resolved_type == NULL || value->resolved_type == NULL) return 0;
+
+    if (type->pointer_level == value->pointer_level &&
+            strcmp(type->resolved_type, value->resolved_type) == 0)
+        return 1;
+
+    if (type->pointer_level == 0 && value->pointer_level == 0 &&
+            strcmp(type->resolved_type, "float") == 0 &&
+            strcmp(value->resolved_type, "int") == 0)
+        return 1;
+
+    return 0;
+}
+
+int sema_is_constant_value(ASTNode *node)
+{
+    if (node == NULL) return 0;
+
+    if (node->type == AST_NUMBER || node->type == AST_STRING) return 1;
+
+    if (node->type == AST_GROUP)
+        return sema_is_constant_value(node->left);
+
+    if (node->type == AST_EXPRESSION)
+        return sema_is_constant_value(node->left) &&
+               sema_is_constant_value(node->right);
+
+    if (node->type == AST_CAST)
+        return node->left != NULL && sema_is_constant_value(node->right);
+
+    return 0;
+}
+
+int sema_check_default_value(SemanticAnalyzer *sema, ASTNode *parameter)
+{
+    if (!sema_is_constant_value(parameter->right)) {
+        sema_report_error(sema, parameter->right->token,
+                "Default value must be constant");
+        return 0;
+    }
+
+    if (!sema_analize_node(sema, parameter->right)) return 0;
+
+    if (!sema_value_accepts_type(parameter->left, parameter->right)) {
+        char *msg = NULL;
+        asprintf(&msg, "Incompatible default value for parameter '%s'",
+                parameter->token->text);
+        sema_report_error(sema, parameter->right->token, msg);
+        free(msg);
+        return 0;
+    }
+
+    return 1;
+}
+
+int sema_fill_default_arguments(SemanticAnalyzer *sema, ASTNode *call,
+        ASTNode *function, Token *token)
+{
+    int provided = call->children == NULL ? 0 : call->children->size;
+    int expected = function->children == NULL ? 0 : function->children->size;
+
+    if (provided > expected) {
+        char *msg = NULL;
+        asprintf(&msg, "Too many arguments to '%s'", token->text);
+        sema_report_error(sema, token, msg);
+        free(msg);
+        return 0;
+    }
+
+    if (call->children == NULL)
+        call->children = array_list_create(sizeof(ASTNode),
+                expected > 0 ? expected : 1);
+
+    for (int i = provided; i < expected; i++) {
+        ASTNode *parameter = array_list_get(function->children, i);
+
+        if (parameter == NULL || parameter->right == NULL) {
+            char *msg = NULL;
+            asprintf(&msg, "Too few arguments to '%s'", token->text);
+            sema_report_error(sema, token, msg);
+            free(msg);
+            return 0;
+        }
+
+        ASTNode *argument = calloc(1, sizeof(ASTNode));
+        argument->type = AST_ARGUMENT;
+        argument->token = parameter->token;
+        argument->right = sema_clone_ast(parameter->right);
+        array_list_add(call->children, argument);
+    }
+
+    return 1;
 }
 
 int sema_is_printable(ASTNode *arg)
@@ -724,17 +843,41 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
         case AST_PARAMETER: {
             if(!sema_analize_node(sema, node->left)) return 0; // Undefined return type
 
+            if (node->right != NULL && !sema_check_default_value(sema, node)) return 0;
+
             sema_define(sema, node->token->text, SK_VARIABLE,
                         node->left->resolved_type, node->left->pointer_level,
                         node->token);
             break;
         }
         case AST_FUNCTION: {
+            Symbol *function_symbol = NULL;
+
             if (node->method_owner == NULL) {
                 if(!sema_analize_node(sema, node->left)) return 0; // Undefined type
 
-                sema_define(sema, node->token->text, SK_FUNCTION, node->left->resolved_type,
-                            node->left->pointer_level, node->token);
+                function_symbol = sema_define(sema, node->token->text, SK_FUNCTION,
+                        node->left->resolved_type, node->left->pointer_level,
+                        node->token);
+                if (function_symbol == NULL) return 0;
+                function_symbol->function_node = node;
+            }
+
+            int seen_default = 0;
+            for (int i = 0; i < node->children->size; i++) {
+                ASTNode *parameter = array_list_get(node->children, i);
+
+
+                if (parameter->right != NULL) {
+                    seen_default = 1;
+                } else if (seen_default) {
+                    char *msg = NULL;
+                    asprintf(&msg, "Parameter '%s' must have a default value",
+                            parameter->token->text);
+                    sema_report_error(sema, parameter->token, msg);
+                    free(msg);
+                    return 0;
+                }
             }
 
             sema_scope_push(sema, node->token->text);
@@ -744,7 +887,10 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                             node->token);
 
             for (int i = 0; i < node->children->size; i++)
-                sema_analize_node(sema, array_list_get(node->children, i));
+                if (!sema_analize_node(sema, array_list_get(node->children, i))) {
+                    sema_scope_pop(sema);
+                    return 0;
+                }
 
             sema->current_return_type = node->left->resolved_type;
             sema->current_return_pointer_level = node->left->pointer_level;
@@ -833,20 +979,18 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                 break;
             }
 
-            if (symbol->kind == SK_METHOD) {
-                char *msg = NULL;
-                asprintf(&msg, "Cannot call method '%s' directly",
-                        node->token->text);
-                sema_report_error(sema, node->token, msg);
-                free(msg);
-                return 0;
-            }
 
             node->pointer_level = symbol->pointer_level;
             node->resolved_type = symbol->type_name;
 
+            if (symbol->kind == SK_FUNCTION && symbol->function_node != NULL &&
+                    !sema_fill_default_arguments(sema, node,
+                        symbol->function_node, node->token))
+                return 0;
+
             for (int i = 0; i < node->children->size; i++)
-                sema_analize_node(sema, array_list_get(node->children, i));
+                if (!sema_analize_node(sema, array_list_get(node->children, i)))
+                    return 0;
 
             break;
         }
