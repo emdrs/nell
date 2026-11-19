@@ -2,9 +2,236 @@
 #include "langb.h"
 #include "lexer.h"
 #include "parser.h"
+#include "libs.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+int sema_is_void_pointer(ASTNode *node)
+{
+    return node->pointer_level > 0 && node->resolved_type != NULL &&
+           strcmp(node->resolved_type, "void") == 0;
+}
+
+int sema_is_pointer(ASTNode *node)
+{
+    return node->pointer_level > 0 ||
+           (node->resolved_type != NULL && strcmp(node->resolved_type, "str") == 0);
+}
+
+char * sema_cast_type(char *type_name, int pointer_level, int is_struct)
+{
+    char *base;
+    if (type_name == NULL) {
+        base = strdup("void");
+    } else if (strcmp(type_name, "str") == 0) {
+        base = strdup("char");
+    } else if (is_struct) {
+        asprintf(&base, "struct %s", type_name);
+    } else {
+        base = strdup(type_name);
+    }
+
+    int stars = pointer_level;
+    if (type_name != NULL && strcmp(type_name, "str") == 0) stars++;
+
+    char *result;
+    if (stars == 0) {
+        asprintf(&result, "%s", base);
+    } else {
+        asprintf(&result, "%s ", base);
+        for (int i = 0; i < stars; i++) {
+            char *old = result;
+            asprintf(&result, "%s*", result);
+            free(old);
+        }
+    }
+
+    free(base);
+    return result;
+}
+
+char * sema_type_to_c(ASTNode *type)
+{
+    return sema_cast_type(type->resolved_type, type->pointer_level, type->is_struct);
+}
+
+char * sema_node_to_c(SemanticAnalyzer *sema, ASTNode *node)
+{
+    int is_struct = node->is_struct;
+    if (!is_struct && node->resolved_type != NULL) {
+        Symbol *sym = sema_lookup(sema, node->resolved_type);
+        is_struct = sym != NULL && sym->kind == SK_STRUCT;
+    }
+
+    return sema_cast_type(node->resolved_type, node->pointer_level, is_struct);
+}
+
+int sema_is_imported(SemanticAnalyzer *sema, char *module)
+{
+    if (sema->imports == NULL) return 0;
+
+    for (int i = 0; i < sema->imports->size; i++) {
+        ImportEntry *entry = array_list_get(sema->imports, i);
+        if (strcmp(entry->module, module) == 0) return 1;
+    }
+
+    return 0;
+}
+
+ImportEntry * sema_find_import_by_qualifier(SemanticAnalyzer *sema, char *name)
+{
+    if (sema->imports == NULL) return NULL;
+
+    for (int i = 0; i < sema->imports->size; i++) {
+        ImportEntry *entry = array_list_get(sema->imports, i);
+        char *qualifier = entry->alias != NULL ? entry->alias : entry->module;
+        if (strcmp(qualifier, name) == 0) return entry;
+    }
+
+    return NULL;
+}
+
+LibFunction * sema_lookup_imported_function(SemanticAnalyzer *sema, char *name,
+        char *qualifier)
+{
+    if (sema->imports == NULL) return NULL;
+
+    for (int i = 0; i < sema->imports->size; i++) {
+        ImportEntry *entry = array_list_get(sema->imports, i);
+
+        if (qualifier != NULL) {
+            char *q = entry->alias != NULL ? entry->alias : entry->module;
+            if (strcmp(q, qualifier) != 0) continue;
+        } else if (entry->alias != NULL) {
+            continue; // com alias, só por nome qualificado
+        }
+
+        LibFunction *fn = libs_find_function(libs_find_module(entry->module), name);
+        if (fn != NULL) return fn;
+    }
+
+    return NULL;
+}
+
+void sema_process_import(SemanticAnalyzer *sema, ASTNode *node)
+{
+    char *module_name = node->token->text;
+    LibModule *module = libs_find_module(module_name);
+
+    if (module == NULL) {
+        char *msg = NULL;
+        asprintf(&msg, "Unknown module '%s'", module_name);
+        sema_report_error(sema, node->token, msg);
+        free(msg);
+        return;
+    }
+
+    if (sema_is_imported(sema, module_name)) return;
+
+    ImportEntry entry;
+    entry.module = strdup(module->name);
+    entry.alias = node->right != NULL ? strdup(node->right->token->text) : NULL;
+    array_list_add(sema->imports, &entry);
+
+    for (int i = 0; i < module->type_count; i++) {
+        LibType *type = &module->types[i];
+        if (sema_lookup(sema, type->name) == NULL)
+            sema_define(sema, type->name, SK_BUILTIN, type->name, 0, node->token);
+    }
+}
+
+int sema_arg_accepts(char *param_type, ASTNode *arg)
+{
+    if (param_type == NULL) return 1;
+
+    if (strcmp(param_type, "float") == 0)
+        return arg->resolved_type != NULL &&
+               (strcmp(arg->resolved_type, "float") == 0 ||
+                strcmp(arg->resolved_type, "int") == 0);
+
+    if (strcmp(param_type, "int") == 0)
+        return arg->resolved_type != NULL &&
+               strcmp(arg->resolved_type, "int") == 0;
+
+    if (strcmp(param_type, "void*") == 0)
+        return sema_is_pointer(arg);
+
+    return arg->resolved_type != NULL && strcmp(param_type, arg->resolved_type) == 0;
+}
+
+int sema_is_printable(ASTNode *arg)
+{
+    if (arg->pointer_level > 0 || arg->resolved_type == NULL) return 0;
+
+    return strcmp(arg->resolved_type, "int") == 0 ||
+           strcmp(arg->resolved_type, "float") == 0 ||
+           strcmp(arg->resolved_type, "char") == 0 ||
+           strcmp(arg->resolved_type, "str") == 0;
+}
+
+Token * sema_call_token(ASTNode *node)
+{
+    if (node->type == AST_METHOD_CALL && node->right != NULL)
+        return node->right->token;
+
+    return node->token;
+}
+
+int sema_check_builtin_call(SemanticAnalyzer *sema, ASTNode *node, LibFunction *fn)
+{
+    int count = node->children->size;
+    Token *token = sema_call_token(node);
+
+    if (fn->max_args != -1 && count > fn->max_args) {
+        char *msg = NULL;
+        asprintf(&msg, "Too many arguments to '%s'", fn->name);
+        sema_report_error(sema, token, msg);
+        free(msg);
+        return 0;
+    }
+
+    if (count < fn->min_args) {
+        char *msg = NULL;
+        asprintf(&msg, "Too few arguments to '%s'", fn->name);
+        sema_report_error(sema, token, msg);
+        free(msg);
+        return 0;
+    }
+
+    for (int i = 0; i < count; i++) {
+        ASTNode *arg = array_list_get(node->children, i);
+        ASTNode *expr = arg->right;
+
+        if (fn->kind == LIB_FUNC_PRINT) {
+            if (!sema_is_printable(expr)) {
+                char *msg = NULL;
+                asprintf(&msg, "Cannot print value of type '%s'",
+                        expr->resolved_type == NULL ? "unknown" : expr->resolved_type);
+                sema_report_error(sema, expr->token, msg);
+                free(msg);
+                return 0;
+            }
+            continue;
+        }
+
+        if (i < MAX_LIB_PARAMS && !sema_arg_accepts(fn->param_types[i], expr)) {
+            char *msg = NULL;
+            asprintf(&msg, "Incompatible argument type for '%s'", fn->name);
+            sema_report_error(sema, expr->token, msg);
+            free(msg);
+            return 0;
+        }
+    }
+
+    node->is_builtin = 1;
+    node->builtin_c_name = fn->c_name;
+    node->builtin_kind = fn->kind;
+    node->resolved_type = fn->return_type;
+    node->pointer_level = fn->return_pointer_level;
+
+    return 1;
+}
 
 Symbol * sema_lookup_member(SymbolTable *scope, char *name)
 {
@@ -103,6 +330,13 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             break;
         }
         case AST_STRING: {
+            if (sema_lookup(sema, "str") == NULL) {
+                sema_report_error(sema, node->token,
+                        "Undefined type 'str' (did you forget import string?)");
+                return 0;
+            }
+
+            node->resolved_type = "str";
             break;
         }
         case AST_IDENTIFIER: {
@@ -322,8 +556,12 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                     t->column = node->token->column;
                     node->left->token = t;
                 } else if (!compare_nodes_types(node->left, node->right)) {
-                    sema_report_error(sema, node->right->token, "Incompatible types");
-                    return 0;
+                    if (sema_is_void_pointer(node->right) && node->left->pointer_level > 0) {
+                        node->right->auto_cast_type = sema_type_to_c(node->left);
+                    } else {
+                        sema_report_error(sema, node->right->token, "Incompatible types");
+                        return 0;
+                    }
                 }
             }
 
@@ -338,9 +576,13 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             if(!sema_analize_node(sema, node->right)) return 0; // Undefined type
 
             if (!compare_nodes_types(node->left, node->right)) {
-                sema_report_error(sema, node->token,
-                        "Incompatible types on assignment");
-                return 0;
+                if (sema_is_void_pointer(node->right) && node->left->pointer_level > 0) {
+                    node->right->auto_cast_type = sema_node_to_c(sema, node->left);
+                } else {
+                    sema_report_error(sema, node->token,
+                            "Incompatible types on assignment");
+                    return 0;
+                }
             }
 
             break;
@@ -370,8 +612,12 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                     t->column = node->token->column;
                     node->left->token = t;
                 } else if (!compare_nodes_types(node->left, node->right)) {
-                    sema_report_error(sema, node->right->token, "Incompatible types");
-                    return 0;
+                    if (sema_is_void_pointer(node->right) && node->left->pointer_level > 0) {
+                        node->right->auto_cast_type = sema_type_to_c(node->left);
+                    } else {
+                        sema_report_error(sema, node->right->token, "Incompatible types");
+                        return 0;
+                    }
                 }
             }
 
@@ -407,8 +653,10 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                 sema_analize_node(sema, array_list_get(node->children, i));
 
             sema->current_return_type = node->left->resolved_type;
+            sema->current_return_pointer_level = node->left->pointer_level;
             sema_analize_node(sema, node->right);
             sema->current_return_type = NULL;
+            sema->current_return_pointer_level = 0;
 
             sema_scope_pop(sema);
 
@@ -453,8 +701,16 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             if (node->right != NULL) {
                 if (!sema_analize_node(sema, node->right)) return 0;
                 if (strcmp(return_type, node->right->resolved_type) != 0) {
-                    sema_report_error(sema, node->token, "Incompatible return type");
-                    return 0;
+                    if (sema_is_void_pointer(node->right) &&
+                            sema->current_return_pointer_level > 0) {
+                        Symbol *type_sym = sema_lookup(sema, return_type);
+                        int is_struct = type_sym != NULL && type_sym->kind == SK_STRUCT;
+                        node->right->auto_cast_type = sema_cast_type(return_type,
+                                sema->current_return_pointer_level, is_struct);
+                    } else {
+                        sema_report_error(sema, node->token, "Incompatible return type");
+                        return 0;
+                    }
                 }
             }
             break;
@@ -467,8 +723,20 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             Symbol *symbol = sema_lookup(sema, node->token->text);
 
             if (symbol == NULL) {
-                sema_report_error(sema, node->token, "Undefined symbol");
-                return 0;
+                LibFunction *fn = sema_lookup_imported_function(sema,
+                        node->token->text, NULL);
+
+                if (fn == NULL) {
+                    sema_report_error(sema, node->token, "Undefined symbol");
+                    return 0;
+                }
+
+                for (int i = 0; i < node->children->size; i++)
+                    if (!sema_analize_node(sema, array_list_get(node->children, i)))
+                        return 0;
+
+                if (!sema_check_builtin_call(sema, node, fn)) return 0;
+                break;
             }
 
             if (symbol->kind == SK_METHOD) {
@@ -490,6 +758,33 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
         }
 
         case AST_METHOD_CALL: {
+            if (node->left->type == AST_IDENTIFIER) {
+                ImportEntry *import = sema_find_import_by_qualifier(sema,
+                        node->left->token->text);
+
+                if (import != NULL) {
+                    LibModule *module = libs_find_module(import->module);
+                    LibFunction *fn = libs_find_function(module,
+                            node->right->token->text);
+
+                    if (fn == NULL) {
+                        char *msg = NULL;
+                        asprintf(&msg, "Undefined function '%s' in module '%s'",
+                                node->right->token->text, import->module);
+                        sema_report_error(sema, node->right->token, msg);
+                        free(msg);
+                        return 0;
+                    }
+
+                    for (int i = 0; i < node->children->size; i++)
+                        if (!sema_analize_node(sema, array_list_get(node->children, i)))
+                            return 0;
+
+                    if (!sema_check_builtin_call(sema, node, fn)) return 0;
+                    break;
+                }
+            }
+
             if (!sema_analize_node(sema, node->left)) return 0; // Receiver
 
             int base_pl = resolve_pointer_level(sema, node->left);
@@ -550,6 +845,9 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
         }
 
         case AST_EMPTY: {
+            break;
+        }
+        case AST_IMPORT: {
             break;
         }
         default: {

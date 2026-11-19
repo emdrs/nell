@@ -213,6 +213,13 @@ void show_ast_node(ASTNode *node, int indent)
             printf("EMPTY\n");
             break;
         }
+        case AST_IMPORT: {
+            printf("IMPORT(%s", node->token->text);
+            if (node->right != NULL)
+                printf(" as %s", node->right->token->text);
+            printf(")\n");
+            break;
+        }
         default: {
             printf("NOT IMPLEMENTED SHOW AST\n");
         }
@@ -946,6 +953,41 @@ ASTNode * parse_typedef(Parser *p)
     return node;
 }
 
+ASTNode * parse_import(Parser *p)
+{
+    if (parser_peek(p, 0)->type != TOKEN_IMPORT) return NULL;
+
+    if (p->level != 1)
+        parser_set_error_and_abort(p, 0,
+                "import is only allowed at global scope", parser_peek(p, 0));
+
+    parser_advance(p, 1); // import
+
+    ASTNode *name = parse_identifier(p);
+    if (name == NULL)
+        parser_set_error_and_abort(p, 1.0f/3.0f,
+                "Module name needed after 'import'", parser_peek(p, 0));
+
+    ASTNode *node = create_ast_node(AST_IMPORT);
+    node->token = name->token;
+
+    if (parser_peek(p, 0)->type == TOKEN_AS) {
+        parser_advance(p, 1); // as
+
+        ASTNode *alias = parse_identifier(p);
+        if (alias == NULL)
+            parser_set_error_and_abort(p, 2.0f/3.0f,
+                    "Alias name needed after 'as'", parser_peek(p, 0));
+
+        node->right = alias;
+    }
+
+    if (parser_peek(p, 0)->type == TOKEN_SEMICOLON)
+        parser_advance(p, 1); // ; (opcional)
+
+    return node;
+}
+
 ASTNode * parse_instruction(Parser *p)
 {
     ParseFunction parses[] = {
@@ -1078,6 +1120,7 @@ ASTNode * parse_member(Parser *p)
 ASTNode * parse_statement(Parser *p)
 {
     ParseFunction parses[] = {
+        parse_import,
         parse_function,
         parse_if,
         parse_else,

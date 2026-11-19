@@ -1,0 +1,10 @@
+import stdlib
+
+func main() -> int {
+    var p: int* = malloc(4);
+    var q: int*;
+    q = malloc(8);
+    free(p);
+    free(q);
+    return 0;
+}

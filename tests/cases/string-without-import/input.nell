@@ -1,0 +1,4 @@
+func main() -> int {
+    var s: str = "oi";
+    return 0;
+}

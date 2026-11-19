@@ -157,6 +157,12 @@ void token_show(Token *token)
         case TOKEN_DEFAULT:
             printf("DEFAULT");
             break;
+        case TOKEN_IMPORT:
+            printf("IMPORT");
+            break;
+        case TOKEN_AS:
+            printf("AS");
+            break;
         }
 }
 
@@ -319,6 +325,8 @@ Token get_token(Lexer *l)
     if (is_keyword(l, "continue")) return (Token){ TOKEN_CONTINUE, "continue" };
     if (is_keyword(l, "struct"))   return (Token){ TOKEN_STRUCT,     "struct" };
     if (is_keyword(l, "typedef"))  return (Token){ TOKEN_TYPEDEF,   "typedef" };
+    if (is_keyword(l, "import"))   return (Token){ TOKEN_IMPORT,     "import" };
+    if (is_keyword(l, "as"))       return (Token){ TOKEN_AS,             "as" };
 
     if (is_digit(l->ch)) return get_number(l);
     if (is_char(l->ch)) return get_identifier(l);

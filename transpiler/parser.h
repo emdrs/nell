@@ -34,6 +34,7 @@ typedef enum {
     AST_RETURN,
     AST_DEREFERENCE,
     AST_ADDRESS_OF,
+    AST_IMPORT,
 
     AST_EMPTY, // for empty statements
 } ASTType;
@@ -87,5 +88,7 @@ ASTNode * parse_for(Parser *p);
 ASTNode * parse_member(Parser *p);
 
 ASTNode * parse_typedef(Parser *p);
+
+ASTNode * parse_import(Parser *p);
 
 #endif

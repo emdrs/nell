@@ -1,6 +1,7 @@
 #include "sema.h"
 #include "lexer.h"
 #include "parser.h"
+#include "libs.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,9 +48,92 @@ void write_file(char *path, char *content)
 void compile_code(char *code_path)
 {
     char *command;
-    asprintf(&command, "gcc %s", code_path);
+    asprintf(&command, "gcc %s -lm", code_path);
     system(command);
     free(command);
+}
+
+char * generate_code(ASTNode *node, int level);
+
+char * generate_print_call(ASTNode *node, int level)
+{
+    char *format = NULL;
+    char *params = NULL;
+
+    for (int i = 0; i < node->children->size; i++) {
+        ASTNode *arg = array_list_get(node->children, i);
+        char *spec = "%d";
+
+        if (arg->right->resolved_type != NULL) {
+            if (strcmp(arg->right->resolved_type, "float") == 0)
+                spec = "%g";
+            else if (strcmp(arg->right->resolved_type, "char") == 0)
+                spec = "%c";
+            else if (strcmp(arg->right->resolved_type, "str") == 0)
+                spec = "%s";
+        }
+
+        char *old = format;
+        if (format == NULL)
+            asprintf(&format, "%s", spec);
+        else {
+            asprintf(&format, "%s%s", format, spec);
+            free(old);
+        }
+
+        char *param = generate_code(arg, level);
+        old = params;
+        if (params == NULL)
+            asprintf(&params, "%s", param);
+        else {
+            asprintf(&params, "%s, %s", params, param);
+            free(old);
+        }
+        free(param);
+    }
+
+    char *old = format;
+    if (format == NULL)
+        asprintf(&format, "\\n");
+    else {
+        asprintf(&format, "%s\\n", format);
+        free(old);
+    }
+
+    char *result;
+    if (params == NULL)
+        asprintf(&result, "printf(\"%s\")", format);
+    else
+        asprintf(&result, "printf(\"%s\", %s)", format, params);
+
+    free(format);
+    free(params);
+    return result;
+}
+
+char * generate_builtin_call(ASTNode *node, int level)
+{
+    if (node->builtin_kind == LIB_FUNC_PRINT)
+        return generate_print_call(node, level);
+
+    char *params = NULL;
+
+    for (int i = 0; i < node->children->size; i++) {
+        char *param = generate_code(array_list_get(node->children, i), level);
+        char *old = params;
+        if (params == NULL)
+            asprintf(&params, "%s", param);
+        else {
+            asprintf(&params, "%s, %s", params, param);
+            free(old);
+        }
+        free(param);
+    }
+
+    char *result;
+    asprintf(&result, "%s(%s)", node->builtin_c_name, params == NULL ? "" : params);
+    free(params);
+    return result;
 }
 
 char * generate_code(ASTNode *node, int level)
@@ -65,19 +149,27 @@ char * generate_code(ASTNode *node, int level)
             asprintf(&result, "%s", node->token->text);
             break;
         }
+        case AST_STRING: {
+            asprintf(&result, "\"%s\"", node->token->text);
+            break;
+        }
         case AST_TYPE: {
             if (node->token == NULL) break; // Type inference
 
-            char *pointers = malloc(node->explicit_pointer_level + 1);
-            for (int i = 0; i < node->explicit_pointer_level; i++)
+            int is_str = strcmp(node->token->text, "str") == 0;
+            int pointer_level = node->explicit_pointer_level + (is_str ? 1 : 0);
+            char *base = is_str ? "char" : node->token->text;
+
+            char *pointers = malloc(pointer_level + 1);
+            for (int i = 0; i < pointer_level; i++)
                 pointers[i] = '*';
-            pointers[node->explicit_pointer_level] = '\0';
+            pointers[pointer_level] = '\0';
 
             if (node->is_struct)
-                asprintf(&result, "struct %s", node->token->text);
+                asprintf(&result, "struct %s", base);
             else
-                asprintf(&result, "%s", node->token->text);
-            if (node->explicit_pointer_level > 0) {
+                asprintf(&result, "%s", base);
+            if (pointer_level > 0) {
                 old = result;
                 asprintf(&result, "%s %s", result, pointers);
                 free(old);
@@ -256,6 +348,10 @@ char * generate_code(ASTNode *node, int level)
             for (int i = 0; i < node->children->size; i++) {
                 char *statement =
                     generate_code(array_list_get(node->children, i), level+1);
+                if (statement == NULL || statement[0] == '\0') {
+                    free(statement);
+                    continue;
+                }
                 if (result == NULL)
                     asprintf(&result, "%s", statement);
                 else {
@@ -266,6 +362,8 @@ char * generate_code(ASTNode *node, int level)
 
                 free(statement);
             }
+
+            if (result == NULL) asprintf(&result, "");
 
             if (level > 0) {
                 if (node->children->size == 0) {
@@ -348,6 +446,11 @@ char * generate_code(ASTNode *node, int level)
         }
 
         case AST_METHOD_CALL: {
+            if (node->is_builtin) {
+                result = generate_builtin_call(node, level);
+                break;
+            }
+
             char *receiver = generate_code(node->left, level);
             char *params = NULL;
 
@@ -390,6 +493,11 @@ char * generate_code(ASTNode *node, int level)
             break;
         }
         case AST_CALL: {
+            if (node->is_builtin) {
+                result = generate_builtin_call(node, level);
+                break;
+            }
+
             char *params = NULL;
             for (int i = 0; i < node->children->size; i++) {
                 char *param = generate_code(array_list_get(node->children, i), level);
@@ -425,9 +533,19 @@ char * generate_code(ASTNode *node, int level)
             asprintf(&result, "");
             break;
         }
+        case AST_IMPORT: {
+            asprintf(&result, "");
+            break;
+        }
         default: {
             printf("NOT IMPLEMENTED TRANSLATION.\n");
         }
+    }
+
+    if (result != NULL && node->auto_cast_type != NULL) {
+        old = result;
+        asprintf(&result, "(%s) %s", node->auto_cast_type, old);
+        free(old);
     }
 
     return result;
@@ -467,6 +585,41 @@ int main(int argc, char *argv[])
     sema_analize(argv[1], source, ast);
     
     char *code = generate_code(ast, 0);
+
+    char *includes = NULL;
+    if (ast != NULL && ast->type == AST_BLOCK) {
+        for (int i = 0; i < ast->children->size; i++) {
+            ASTNode *child = array_list_get(ast->children, i);
+            if (child->type != AST_IMPORT) continue;
+
+            LibModule *module = libs_find_module(child->token->text);
+            if (module == NULL || module->include == NULL) continue;
+
+            char *include_line = NULL;
+            asprintf(&include_line, "#include <%s>\n", module->include);
+
+            if (includes != NULL && strstr(includes, include_line) != NULL) {
+                free(include_line);
+                continue;
+            }
+
+            char *old = includes;
+            if (includes == NULL)
+                asprintf(&includes, "%s", include_line);
+            else
+                asprintf(&includes, "%s%s", includes, include_line);
+            free(old);
+            free(include_line);
+        }
+    }
+
+    if (includes != NULL) {
+        char *full_code = NULL;
+        asprintf(&full_code, "%s\n%s", includes, code);
+        free(code);
+        free(includes);
+        code = full_code;
+    }
 
     printf("\n");
 

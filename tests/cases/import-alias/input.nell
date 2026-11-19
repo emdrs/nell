@@ -1,0 +1,6 @@
+import math as m
+
+func main() -> int {
+    var x: float = m.sqrt(25.0);
+    return 0;
+}

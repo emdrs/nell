@@ -1,16 +1,19 @@
+import math
+import stdio
+
 struct Vector2 {
     x: float;
     y: float;
 
     func magnitude() -> float {
-        return (self.x * self.x + self.y * self.y);
+        return sqrt(self.x * self.x + self.y * self.y);
     }
 }
 
 func main() -> int {
     var position: Vector2;
     var position2: Vector2 *;
-    position.magnitude();
+    print(position.magnitude());
     position2->magnitude();
     return 0;
 }

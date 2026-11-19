@@ -41,13 +41,28 @@ for dir in tests/cases/*/; do
         continue
     fi
 
-    if diff -q "$dir/expected.c" out.c >/dev/null 2>&1; then
-        echo "PASSOU: $name"
-        passed=$((passed+1))
-    else
+    if ! diff -q "$dir/expected.c" out.c >/dev/null 2>&1; then
         echo "FALHOU: $name"
         diff -u "$dir/expected.c" out.c
         failed=$((failed+1))
+    elif grep -q "int main" out.c && ! gcc -fsyntax-only out.c >/dev/null 2>&1; then
+        echo "FALHOU: $name (C gerado invalido)"
+        gcc -fsyntax-only out.c
+        failed=$((failed+1))
+    elif grep -q "int main" out.c; then
+        tmp_bin=$(mktemp)
+        if ! gcc out.c -lm -o "$tmp_bin" >/dev/null 2>&1; then
+            echo "FALHOU: $name (link falhou)"
+            gcc out.c -lm -o "$tmp_bin"
+            failed=$((failed+1))
+        else
+            echo "PASSOU: $name"
+            passed=$((passed+1))
+        fi
+        rm -f "$tmp_bin"
+    else
+        echo "PASSOU: $name"
+        passed=$((passed+1))
     fi
 
     rm -f out.c

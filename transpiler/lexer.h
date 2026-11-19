@@ -47,6 +47,8 @@ typedef enum {
     TOKEN_RETURN,         // return
     TOKEN_STRUCT,         // struct
     TOKEN_TYPEDEF,        // typedef
+    TOKEN_IMPORT,         // import
+    TOKEN_AS,             // as
     TOKEN_COMMA,          // ,
     TOKEN_DOT,            // .
     TOKEN_DOUBLE_DOT,     // ..

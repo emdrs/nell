@@ -1,0 +1,8 @@
+import stdio
+import string
+
+func main() -> int {
+    var s: str = "hi";
+    print("x=", 1, 2.5, s);
+    return 0;
+}

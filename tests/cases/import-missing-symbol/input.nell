@@ -1,0 +1,6 @@
+import math
+
+func main() -> int {
+    var x: float = nope(1.0);
+    return 0;
+}

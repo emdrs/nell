@@ -89,6 +89,11 @@ typedef struct ASTNode {
     char *method_owner;
     int take_address;
     int auto_arrow;
+
+    int is_builtin;
+    char *builtin_c_name;
+    int builtin_kind;
+    char *auto_cast_type;
     
     struct ASTNode *left;
     struct ASTNode *right;
@@ -146,10 +151,18 @@ typedef struct SymbolTable {
 } SymbolTable;
 
 typedef struct {
+    char *module;
+    char *alias; // NULL = sem alias
+} ImportEntry;
+
+typedef struct {
     SymbolTable *global_scope;
     SymbolTable *current_scope;
 
     char *current_return_type;
+    int current_return_pointer_level;
+
+    ArrayList *imports;
 
     int anonymous_block_count;
     int loop_depth;
@@ -162,6 +175,7 @@ typedef struct {
 unsigned int hash(char *name);
 
 int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node); // YOU NEED TO IMPLEMENT THIS
+void sema_process_import(SemanticAnalyzer *sema, ASTNode *node);
 
 void sema_analize(char *file_name, char *source, ASTNode *root);
 void sema_scope_push(SemanticAnalyzer *sema, char *name);
@@ -591,13 +605,21 @@ void sema_analize(char *file_name, char *source, ASTNode *root) {
     SemanticAnalyzer sema = {0};
     sema.file_name = file_name;
     sema.source = source;
+    sema.imports = array_list_create(sizeof(ImportEntry), 2);
     sema_scope_push(&sema, "global");
 
     sema_define(&sema, "void", SK_BUILTIN, "void", 0, NULL);
     sema_define(&sema, "int", SK_BUILTIN, "int", 0, NULL);
     sema_define(&sema, "float", SK_BUILTIN, "float", 0, NULL);
     sema_define(&sema, "char", SK_BUILTIN, "char", 0, NULL);
-    
+
+    if (root != NULL && root->type == AST_BLOCK) {
+        for (int i = 0; i < root->children->size; i++) {
+            ASTNode *child = array_list_get(root->children, i);
+            if (child->type == AST_IMPORT) sema_process_import(&sema, child);
+        }
+    }
+
     sema_analize_node(&sema, root);
 
     if (sema.error_count > 0) {

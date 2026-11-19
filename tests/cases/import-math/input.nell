@@ -1,0 +1,8 @@
+import math
+
+func main() -> int {
+    var x: float = sqrt(9.0);
+    var y: float = pow(2.0, 3.0);
+    var z: float = math.sqrt(16);
+    return 0;
+}
