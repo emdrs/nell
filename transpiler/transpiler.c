@@ -12,7 +12,6 @@ char * read_all_file(char *path)
     FILE *f = fopen(path, "rb");
 
     if (!f) {
-        printf("Error opening file\n");
         return NULL;
     }
 
@@ -598,7 +597,11 @@ char * generate_code(ASTNode *node, int level)
             break;
         }
         case AST_IMPORT: {
-            asprintf(&result, "");
+            if (node->left != NULL) {
+                result = generate_code(node->left, 0);
+            } else {
+                asprintf(&result, "");
+            }
             break;
         }
         default: {
@@ -616,6 +619,41 @@ char * generate_code(ASTNode *node, int level)
 }
 
 int verbose = 0;
+
+static void collect_includes(ASTNode *block, char **includes)
+{
+    if (block == NULL || block->type != AST_BLOCK) return;
+
+    for (int i = 0; i < block->children->size; i++) {
+        ASTNode *child = array_list_get(block->children, i);
+        if (child->type != AST_IMPORT) continue;
+
+        LibModule *module = libs_find_module(child->token->text);
+
+        if (module != NULL) {
+            if (module->include == NULL) continue;
+
+            char *include_line = NULL;
+            asprintf(&include_line, "#include <%s>\n", module->include);
+
+            if (*includes != NULL && strstr(*includes, include_line) != NULL) {
+                free(include_line);
+                continue;
+            }
+
+            char *old = *includes;
+            if (*includes == NULL)
+                asprintf(includes, "%s", include_line);
+            else
+                asprintf(includes, "%s%s", *includes, include_line);
+            free(old);
+            free(include_line);
+            continue;
+        }
+
+        collect_includes(child->left, includes);
+    }
+}
 
 int main(int argc, char *argv[])
 {
@@ -651,31 +689,7 @@ int main(int argc, char *argv[])
     char *code = generate_code(ast, 0);
 
     char *includes = NULL;
-    if (ast != NULL && ast->type == AST_BLOCK) {
-        for (int i = 0; i < ast->children->size; i++) {
-            ASTNode *child = array_list_get(ast->children, i);
-            if (child->type != AST_IMPORT) continue;
-
-            LibModule *module = libs_find_module(child->token->text);
-            if (module == NULL || module->include == NULL) continue;
-
-            char *include_line = NULL;
-            asprintf(&include_line, "#include <%s>\n", module->include);
-
-            if (includes != NULL && strstr(includes, include_line) != NULL) {
-                free(include_line);
-                continue;
-            }
-
-            char *old = includes;
-            if (includes == NULL)
-                asprintf(&includes, "%s", include_line);
-            else
-                asprintf(&includes, "%s%s", includes, include_line);
-            free(old);
-            free(include_line);
-        }
-    }
+    collect_includes(ast, &includes);
 
     if (includes != NULL) {
         char *full_code = NULL;

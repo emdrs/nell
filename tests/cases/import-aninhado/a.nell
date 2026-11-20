@@ -1,0 +1,5 @@
+import "b.nell"
+
+func hello() -> int {
+    return base();
+}

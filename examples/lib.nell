@@ -1,0 +1,13 @@
+struct Vector2 {
+    x: float;
+    y: float;
+
+    func magnitude() -> float {
+        return sqrt(self.x * self.x + self.y * self.y);
+    }
+
+}
+
+func soma(a: int, b: int) -> int {
+    return a + b;
+}

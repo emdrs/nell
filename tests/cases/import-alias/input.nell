@@ -1,6 +1,8 @@
-import math as m
+import "stdio"
+import "math" as m
 
 func main() -> int {
-    var x: float = m.sqrt(25.0);
+    var x: float = m.sqrt(4.0);
+    print(x);
     return 0;
 }

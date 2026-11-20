@@ -1,0 +1,10 @@
+import "stdio"
+import "lib.nell"
+
+func main() -> int {
+    var x: int = add(10, 5);
+    var y: int = multiply(4, 3);
+    print(x);
+    print(y);
+    return 0;
+}

@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+char * read_all_file(char *path);
+
 int sema_is_void_pointer(ASTNode *node)
 {
     return node->pointer_level > 0 && node->resolved_type != NULL &&
@@ -140,7 +142,51 @@ void sema_process_import(SemanticAnalyzer *sema, ASTNode *node)
     char *module_name = node->token->text;
     LibModule *module = libs_find_module(module_name);
 
-    if (module == NULL) {
+    if (module != NULL) {
+        if (sema_is_imported(sema, module_name)) return;
+
+        ImportEntry entry;
+        entry.module = strdup(module->name);
+        entry.alias = node->right != NULL ? strdup(node->right->token->text) : NULL;
+        entry.ast = NULL;
+        entry.path = NULL;
+        array_list_add(sema->imports, &entry);
+
+        for (int i = 0; i < module->type_count; i++) {
+            LibType *type = &module->types[i];
+            if (sema_lookup(sema, type->name) == NULL)
+                sema_define(sema, type->name, SK_BUILTIN, type->name, 0, node->token);
+        }
+        return;
+    }
+
+    if (sema_is_imported(sema, module_name)) return;
+
+    char *path = NULL;
+    char *current_dir = sema->file_name;
+    if (current_dir != NULL) {
+        char *slash = strrchr(current_dir, '/');
+        if (slash != NULL) {
+            size_t dir_len = slash - current_dir + 1;
+            path = malloc(dir_len + strlen(module_name) + 1);
+            memcpy(path, current_dir, dir_len);
+            strcpy(path + dir_len, module_name);
+        }
+    }
+
+    if (path == NULL) {
+        path = strdup(module_name);
+    }
+
+    char *source = read_all_file(path);
+    if (source == NULL) {
+        ImportEntry entry;
+        entry.module = strdup(module_name);
+        entry.alias = node->right != NULL ? strdup(node->right->token->text) : NULL;
+        entry.ast = NULL;
+        entry.path = path;
+        array_list_add(sema->imports, &entry);
+
         char *msg = NULL;
         asprintf(&msg, "Unknown module '%s'", module_name);
         sema_report_error(sema, node->token, msg);
@@ -148,17 +194,31 @@ void sema_process_import(SemanticAnalyzer *sema, ASTNode *node)
         return;
     }
 
-    if (sema_is_imported(sema, module_name)) return;
+    ArrayList *tokens = tokenize(source);
+    ASTNode *ast = parse(tokens, source, path);
 
     ImportEntry entry;
-    entry.module = strdup(module->name);
+    entry.module = strdup(module_name);
     entry.alias = node->right != NULL ? strdup(node->right->token->text) : NULL;
+    entry.ast = ast;
+    entry.path = path;
     array_list_add(sema->imports, &entry);
 
-    for (int i = 0; i < module->type_count; i++) {
-        LibType *type = &module->types[i];
-        if (sema_lookup(sema, type->name) == NULL)
-            sema_define(sema, type->name, SK_BUILTIN, type->name, 0, node->token);
+    node->left = ast;
+
+    if (ast != NULL && ast->type == AST_BLOCK) {
+        char *old_file = sema->file_name;
+        char *old_source = sema->source;
+        sema->file_name = path;
+        sema->source = source;
+
+        for (int i = 0; i < ast->children->size; i++) {
+            ASTNode *child = array_list_get(ast->children, i);
+            sema_analize_node(sema, child);
+        }
+
+        sema->file_name = old_file;
+        sema->source = old_source;
     }
 }
 
@@ -1262,6 +1322,7 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             break;
         }
         case AST_IMPORT: {
+            sema_process_import(sema, node);
             break;
         }
         default: {

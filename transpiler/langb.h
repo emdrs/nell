@@ -157,6 +157,8 @@ typedef struct SymbolTable {
 typedef struct {
     char *module;
     char *alias; // NULL = sem alias
+    struct ASTNode *ast;
+    char *path;
 } ImportEntry;
 
 typedef struct {

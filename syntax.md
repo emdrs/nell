@@ -189,9 +189,17 @@ metodo: HTTPMethods = .GET
 
 # Imports
 
-#import "Biblioteca"
+import "stdio"            // biblioteca nativa (libs embutidas)
+import "math"             // math, stdlib, string também
+import "pasta/lib.nell"   // arquivo .nell (caminho relativo ao arquivo atual)
 
-// Caso tenha conflito:
-Biblioteca = #import "Biblioteca"
+// Caso tenha conflito de nomes:
+import "math" as m
 
-Biblioteca.funcao()
+m.sqrt(4.0)
+stdio.print("oi")
+
+// Observações:
+// - import só é permitido no escopo global (nível 1)
+// - imports duplicados são ignorados
+// - imports circulares são permitidos

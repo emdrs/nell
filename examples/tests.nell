@@ -1,16 +1,11 @@
 import math
 import stdio
+import "lib.nell" as l
 
-struct A {
-    a: int = 15;
-
-    func soma(b: int = 20) -> int {
-        return self.a + b;
-    }
-}
 
 func main() -> int {
-    var a: A;
-    print(a.soma(10));
+    l.soma(10, 5);
+    var position: Vector2;
+    print(position.magnitude());
     return 0;
 }

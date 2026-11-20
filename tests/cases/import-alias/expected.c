@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <math.h>
 
-int main() { float x = sqrt(25.0); return 0; }
+int main() { float x = sqrt(4.0); printf("%g\n", x); return 0; }

@@ -371,3 +371,23 @@ void left_stick_func1(Axis axis)
 gamepad_connect(GAMEPAD_LEFT_STICK, left_stick_func1);
 
 =======================================================================================
+
+=======================================================================================
+
+// Imports
+import "stdio"           // native lib (stdio, math, stdlib, string)
+import "math" as m       // alias
+import "folder/lib.nell" // another .nell file (path relative to current file)
+
+// Possible translation
+#include <stdio.h>
+#include <math.h>
+// + the code of lib.nell pasted before the current file code
+
+// Rules
+// - only allowed at global scope (level 1)
+// - duplicate imports are ignored
+// - circular imports are allowed
+// - unknown module => error: Unknown module 'x'
+
+=======================================================================================

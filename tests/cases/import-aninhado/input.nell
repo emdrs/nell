@@ -1,0 +1,7 @@
+import "stdio"
+import "a.nell"
+
+func main() -> int {
+    print(hello());
+    return 0;
+}

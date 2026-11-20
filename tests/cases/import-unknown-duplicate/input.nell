@@ -1,0 +1,6 @@
+import "nao_existe.nell"
+import "nao_existe.nell"
+
+func main() -> int {
+    return 0;
+}
