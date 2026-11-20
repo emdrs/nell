@@ -1,0 +1,10 @@
+import "math"
+
+struct Point {
+    x: float;
+    y: float;
+
+    func magnitude() -> float {
+        return sqrt(self.x * self.x + self.y * self.y);
+    }
+}

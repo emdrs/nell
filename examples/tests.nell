@@ -1,10 +1,12 @@
 import "math"
 import "stdio"
 import "lib.nell" as l
+import "lib2.nell" as l2
 
 
 func main() -> int {
     l.soma(10, 5);
+    l2.soma(10.0, 5.0);
     var position: Vector2;
     print(position.magnitude());
     return 0;

@@ -95,6 +95,7 @@ typedef struct ASTNode {
     char *builtin_c_name;
     int builtin_kind;
     char *auto_cast_type;
+    char *c_name;
     
     struct ASTNode *left;
     struct ASTNode *right;
@@ -159,6 +160,7 @@ typedef struct {
     char *alias; // NULL = sem alias
     struct ASTNode *ast;
     char *path;
+    struct SymbolTable *scope;
 } ImportEntry;
 
 typedef struct {

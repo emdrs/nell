@@ -492,7 +492,7 @@ char * generate_code(ASTNode *node, int level)
 
             char *block = generate_code(node->right, level);
 
-            char *name = node->token->text;
+            char *name = node->c_name != NULL ? node->c_name : node->token->text;
             if (node->method_owner != NULL)
                 asprintf(&name, "%s_%s", node->method_owner, node->token->text);
 
@@ -573,7 +573,8 @@ char * generate_code(ASTNode *node, int level)
                 free(old);
             }
 
-            asprintf(&result, "%s(%s)", node->token->text,
+            asprintf(&result, "%s(%s)",
+                    node->c_name != NULL ? node->c_name : node->token->text,
                     params == NULL ? "" : params);
             break;
         }

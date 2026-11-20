@@ -1,3 +1,3 @@
 #include <stdio.h>
 
-int base() { return 7; } int hello() { return base(); } int main() { printf("%d\n", hello()); return 0; }
+int nell_module_3_base() { return 7; } int nell_module_2_hello() { return nell_module_3_base(); } int main() { printf("%d\n", nell_module_2_hello()); return 0; }

@@ -1,0 +1,10 @@
+import "stdio"
+import "model.nell" as model
+
+func main() -> int {
+    var point: Point;
+    point.x = 3.0;
+    point.y = 4.0;
+    print(point.magnitude());
+    return 0;
+}

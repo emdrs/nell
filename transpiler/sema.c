@@ -124,6 +124,39 @@ ImportEntry * sema_find_import_by_qualifier(SemanticAnalyzer *sema, char *name)
     return NULL;
 }
 
+static Symbol * sema_lookup_in_scope(SemanticAnalyzer *sema,
+        SymbolTable *scope, char *name)
+{
+    (void)sema;
+    if (scope == NULL) return NULL;
+    Symbol *symbol = scope->buckets[hash(name)];
+    while (symbol != NULL) {
+        if (strcmp(symbol->name, name) == 0) return symbol;
+        symbol = symbol->next;
+    }
+    return NULL;
+}
+
+static Symbol * sema_lookup_imported_file_function(SemanticAnalyzer *sema,
+        char *name, ImportEntry *only_import, int *ambiguous)
+{
+    Symbol *found = NULL;
+    *ambiguous = 0;
+    for (int i = 0; sema->imports != NULL && i < sema->imports->size; i++) {
+        ImportEntry *entry = array_list_get(sema->imports, i);
+        if (entry->path == NULL || entry->scope == NULL) continue;
+        if (only_import != NULL && entry != only_import) continue;
+        Symbol *symbol = sema_lookup_in_scope(sema, entry->scope, name);
+        if (symbol == NULL || symbol->kind != SK_FUNCTION) continue;
+        if (found != NULL && found != symbol) {
+            *ambiguous = 1;
+            return NULL;
+        }
+        found = symbol;
+    }
+    return found;
+}
+
 LibFunction * sema_lookup_imported_function(SemanticAnalyzer *sema, char *name,
         char *qualifier)
 {
@@ -159,6 +192,7 @@ void sema_process_import(SemanticAnalyzer *sema, ASTNode *node)
         entry.alias = node->right != NULL ? strdup(node->right->token->text) : NULL;
         entry.ast = NULL;
         entry.path = NULL;
+        entry.scope = NULL;
         array_list_add(sema->imports, &entry);
 
         for (int i = 0; i < module->type_count; i++) {
@@ -168,8 +202,6 @@ void sema_process_import(SemanticAnalyzer *sema, ASTNode *node)
         }
         return;
     }
-
-    if (sema_is_imported(sema, module_name)) return;
 
     char *path = NULL;
     char *current_dir = sema->file_name;
@@ -202,6 +234,13 @@ void sema_process_import(SemanticAnalyzer *sema, ASTNode *node)
         alias_entry.module = strdup(module_name);
         alias_entry.alias = node->right != NULL ? strdup(node->right->token->text) : NULL;
         alias_entry.path = strdup(path);
+        for (int i = 0; i < sema->imports->size; i++) {
+            ImportEntry *existing = array_list_get(sema->imports, i);
+            if (existing->path != NULL && strcmp(existing->path, path) == 0) {
+                alias_entry.scope = existing->scope;
+                break;
+            }
+        }
         array_list_add(sema->imports, &alias_entry);
         return;
     }
@@ -213,6 +252,7 @@ void sema_process_import(SemanticAnalyzer *sema, ASTNode *node)
         entry.alias = node->right != NULL ? strdup(node->right->token->text) : NULL;
         entry.ast = NULL;
         entry.path = path;
+        entry.scope = NULL;
         array_list_add(sema->imports, &entry);
 
         char *msg = NULL;
@@ -230,6 +270,7 @@ void sema_process_import(SemanticAnalyzer *sema, ASTNode *node)
     entry.alias = node->right != NULL ? strdup(node->right->token->text) : NULL;
     entry.ast = ast;
     entry.path = path;
+    entry.scope = NULL;
     array_list_add(sema->imports, &entry);
 
     node->left = ast;
@@ -237,6 +278,27 @@ void sema_process_import(SemanticAnalyzer *sema, ASTNode *node)
     if (ast != NULL && ast->type == AST_BLOCK) {
         char *old_file = sema->file_name;
         char *old_source = sema->source;
+        SymbolTable *old_scope = sema->current_scope;
+        sema->current_scope = sema->global_scope;
+        char *scope_name = NULL;
+        asprintf(&scope_name, "module:%s", path);
+        sema_scope_push(sema, scope_name);
+        free(scope_name);
+        entry.scope = sema->current_scope;
+        // array_list stores entries by value, so update the stored copy too.
+        ImportEntry *stored_entry = array_list_get(sema->imports,
+                sema->imports->size - 1);
+        stored_entry->scope = sema->current_scope;
+
+        unsigned int module_id = (unsigned int)sema->imports->size;
+        for (int i = 0; i < ast->children->size; i++) {
+            ASTNode *child = array_list_get(ast->children, i);
+            if (child->type == AST_FUNCTION && child->method_owner == NULL) {
+                asprintf(&child->c_name, "nell_module_%u_%s", module_id,
+                        child->token->text);
+            }
+        }
+
         sema->file_name = path;
         sema->source = source;
 
@@ -247,6 +309,7 @@ void sema_process_import(SemanticAnalyzer *sema, ASTNode *node)
 
         sema->file_name = old_file;
         sema->source = old_source;
+        sema->current_scope = old_scope;
     }
 }
 
@@ -546,6 +609,40 @@ int resolve_pointer_level(SemanticAnalyzer *sema, ASTNode *node) {
 Symbol * sema_check_type(SemanticAnalyzer *sema, Token *token)
 {
     Symbol *symbol = sema_lookup(sema, token->text);
+
+    if (symbol == NULL) {
+        Symbol *imported = NULL;
+        for (int i = 0; sema->imports != NULL && i < sema->imports->size; i++) {
+            ImportEntry *entry = array_list_get(sema->imports, i);
+            if (entry->path == NULL || entry->scope == NULL) continue;
+            Symbol *candidate = sema_lookup_member(entry->scope, token->text);
+            if (candidate == NULL || (candidate->kind != SK_STRUCT &&
+                        candidate->kind != SK_TYPEDEF)) continue;
+            if (imported != NULL && imported != candidate) {
+                char *msg = NULL;
+                asprintf(&msg, "Ambiguous imported type '%s'; use an import alias",
+                        token->text);
+                sema_report_error(sema, token, msg);
+                free(msg);
+                return NULL;
+            }
+            imported = candidate;
+        }
+
+        if (imported != NULL) {
+            SymbolTable *saved_scope = sema->current_scope;
+            sema->current_scope = sema->global_scope;
+            symbol = sema_define(sema, imported->name, imported->kind,
+                    imported->type_name, imported->pointer_level, token);
+            sema->current_scope = saved_scope;
+            if (symbol != NULL) {
+                symbol->nested_scope = imported->nested_scope;
+                symbol->struct_node = imported->struct_node;
+                symbol->function_node = imported->function_node;
+            }
+            if (symbol != NULL) return symbol;
+        }
+    }
 
     if (symbol == NULL) {
         char *msg = NULL;
@@ -1221,6 +1318,20 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             Symbol *symbol = sema_lookup(sema, node->token->text);
 
             if (symbol == NULL) {
+                int ambiguous = 0;
+                symbol = sema_lookup_imported_file_function(sema,
+                        node->token->text, NULL, &ambiguous);
+                if (ambiguous) {
+                    char *msg = NULL;
+                    asprintf(&msg, "Ambiguous imported function '%s'; use an import alias",
+                            node->token->text);
+                    sema_report_error(sema, node->token, msg);
+                    free(msg);
+                    return 0;
+                }
+            }
+
+            if (symbol == NULL) {
                 LibFunction *fn = sema_lookup_imported_function(sema,
                         node->token->text, NULL);
 
@@ -1240,6 +1351,8 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
 
             node->pointer_level = symbol->pointer_level;
             node->resolved_type = symbol->type_name;
+            if (symbol->kind == SK_FUNCTION && symbol->function_node != NULL)
+                node->c_name = symbol->function_node->c_name;
 
             if (symbol->kind == SK_FUNCTION && symbol->function_node != NULL &&
                     !sema_fill_default_arguments(sema, node,
@@ -1264,8 +1377,10 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                             node->right->token->text);
 
                     if (import->path != NULL) {
-                        Symbol *symbol = sema_lookup(sema, node->right->token->text);
-                        if (symbol == NULL || symbol->kind != SK_FUNCTION) {
+                        int ambiguous = 0;
+                        Symbol *symbol = sema_lookup_imported_file_function(sema,
+                                node->right->token->text, import, &ambiguous);
+                        if (symbol == NULL || ambiguous) {
                             char *msg = NULL;
                             asprintf(&msg, "Undefined function '%s' in module '%s'",
                                     node->right->token->text, import->module);
@@ -1273,12 +1388,22 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                             free(msg);
                             return 0;
                         }
-
+                        Token *function_token = node->right->token;
                         node->type = AST_CALL;
-                        node->token = node->right->token;
+                        node->token = function_token;
                         node->left = NULL;
                         node->right = NULL;
-                        return sema_analize_node(sema, node);
+                        node->c_name = symbol->function_node->c_name;
+                        node->resolved_type = symbol->type_name;
+                        node->pointer_level = symbol->pointer_level;
+                        if (!sema_fill_default_arguments(sema, node,
+                                    symbol->function_node, function_token))
+                            return 0;
+                        for (int i = 0; i < node->children->size; i++)
+                            if (!sema_analize_node(sema,
+                                        array_list_get(node->children, i)))
+                                return 0;
+                        break;
                     }
 
                     if (fn == NULL) {
