@@ -1,5 +1,5 @@
-import stdlib
-import string
+import "stdlib"
+import "string"
 
 func main() -> int {
     var s: str = "oi";

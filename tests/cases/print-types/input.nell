@@ -1,5 +1,5 @@
-import stdio
-import string
+import "stdio"
+import "string"
 
 func main() -> int {
     var s: str = "hi";

@@ -1,4 +1,4 @@
-import stdio
+import "stdio"
 
 struct Ponto {
     x: int = 10;

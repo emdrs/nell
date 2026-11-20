@@ -1073,12 +1073,7 @@ ASTNode * parse_import(Parser *p)
 
     parser_advance(p, 1); // import
 
-    ASTNode *name;
-    if (parser_peek(p, 0)->type == TOKEN_STRING) {
-        name = parse_string(p);
-    } else {
-        name = parse_identifier(p);
-    }
+    ASTNode *name = parse_string(p);
 
     if (name == NULL)
         parser_set_error_and_abort(p, 1.0f/3.0f,

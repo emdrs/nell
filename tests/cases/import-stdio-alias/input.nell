@@ -1,5 +1,5 @@
-import stdio as out
-import string
+import "stdio" as out
+import "string"
 
 func main() -> int {
     out.print("oi");

@@ -1,4 +1,4 @@
-import string as s
+import "string" as s
 
 func main() -> int {
     var x: str = "oi";

@@ -175,6 +175,7 @@ typedef struct {
 
     int error_count;
     char *file_name;
+    char *root_file_name;
     char *source;
 } SemanticAnalyzer;
 
@@ -613,6 +614,8 @@ Symbol * sema_lookup(SemanticAnalyzer *sema, char *name)
 void sema_analize(char *file_name, char *source, ASTNode *root) {
     SemanticAnalyzer sema = {0};
     sema.file_name = file_name;
+    sema.root_file_name = realpath(file_name, NULL);
+    if (sema.root_file_name == NULL) sema.root_file_name = strdup(file_name);
     sema.source = source;
     sema.imports = array_list_create(sizeof(ImportEntry), 2);
     sema_scope_push(&sema, "global");

@@ -102,6 +102,15 @@ int sema_is_imported(SemanticAnalyzer *sema, char *module)
     return 0;
 }
 
+static int sema_path_is_imported(SemanticAnalyzer *sema, char *path)
+{
+    for (int i = 0; sema->imports != NULL && i < sema->imports->size; i++) {
+        ImportEntry *entry = array_list_get(sema->imports, i);
+        if (entry->path != NULL && strcmp(entry->path, path) == 0) return 1;
+    }
+    return 0;
+}
+
 ImportEntry * sema_find_import_by_qualifier(SemanticAnalyzer *sema, char *name)
 {
     if (sema->imports == NULL) return NULL;
@@ -176,6 +185,25 @@ void sema_process_import(SemanticAnalyzer *sema, ASTNode *node)
 
     if (path == NULL) {
         path = strdup(module_name);
+    }
+
+    char *canonical_path = realpath(path, NULL);
+    if (canonical_path != NULL) {
+        free(path);
+        path = canonical_path;
+    }
+
+    // The root file is already being emitted by the compiler. Stopping here
+    // also closes cycles that return to the root through a different spelling.
+    if (sema->root_file_name != NULL && strcmp(path, sema->root_file_name) == 0)
+        return;
+    if (sema_path_is_imported(sema, path)) {
+        ImportEntry alias_entry = {0};
+        alias_entry.module = strdup(module_name);
+        alias_entry.alias = node->right != NULL ? strdup(node->right->token->text) : NULL;
+        alias_entry.path = strdup(path);
+        array_list_add(sema->imports, &alias_entry);
+        return;
     }
 
     char *source = read_all_file(path);
@@ -1234,6 +1262,24 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                     LibModule *module = libs_find_module(import->module);
                     LibFunction *fn = libs_find_function(module,
                             node->right->token->text);
+
+                    if (import->path != NULL) {
+                        Symbol *symbol = sema_lookup(sema, node->right->token->text);
+                        if (symbol == NULL || symbol->kind != SK_FUNCTION) {
+                            char *msg = NULL;
+                            asprintf(&msg, "Undefined function '%s' in module '%s'",
+                                    node->right->token->text, import->module);
+                            sema_report_error(sema, node->right->token, msg);
+                            free(msg);
+                            return 0;
+                        }
+
+                        node->type = AST_CALL;
+                        node->token = node->right->token;
+                        node->left = NULL;
+                        node->right = NULL;
+                        return sema_analize_node(sema, node);
+                    }
 
                     if (fn == NULL) {
                         char *msg = NULL;
