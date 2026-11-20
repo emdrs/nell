@@ -1,0 +1,9 @@
+import "model.nell" as model
+
+struct Vector2 {
+    x: float;
+}
+
+func main() -> int {
+    return 0;
+}

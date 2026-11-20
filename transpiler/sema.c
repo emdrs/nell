@@ -1000,6 +1000,28 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
         case AST_STRUCT: {
             char *scope_name;
             asprintf(&scope_name, "%s", node->left->token->text);
+
+            if (sema->current_scope == sema->global_scope ||
+                    sema->current_scope->parent == sema->global_scope) {
+                for (int i = 0; sema->imports != NULL &&
+                        i < sema->imports->size; i++) {
+                    ImportEntry *entry = array_list_get(sema->imports, i);
+                    if (entry->path == NULL || entry->scope == NULL) continue;
+                    Symbol *imported_type = sema_lookup_member(entry->scope,
+                            scope_name);
+                    if (imported_type == NULL ||
+                            imported_type->kind != SK_STRUCT) continue;
+
+                    char *msg = NULL;
+                    asprintf(&msg, "Redefinition of imported type '%s'",
+                            scope_name);
+                    sema_report_error(sema, node->left->token, msg);
+                    free(msg);
+                    free(scope_name);
+                    return 0;
+                }
+            }
+
             Symbol *struct_symbol = sema_define(sema, scope_name, SK_STRUCT,
                                                 scope_name, 0, node->left->token);
             sema_scope_push(sema, scope_name);
