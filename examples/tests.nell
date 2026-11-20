@@ -3,11 +3,31 @@ import "stdio"
 import "lib.nell" as l
 import "lib2.nell" as l2
 
+struct Vector2 {
+    x: float;
+    y: float;
+}
+
+func * (Vector2 v, int value) -> Vector2 {
+    var res: Vector2;
+    res.x = v.x * value;
+    res.y = v.y * value;
+    return res;
+}
+
+func + (Vector2 left, Vector2 right) -> Vector2 {
+    var res: Vector2;
+    res.x = left.x + right.x;
+    res.y = left.y + right.y;
+    return res;
+}
+
 
 func main() -> int {
-    l.soma(10, 5);
-    l2.soma(10.0, 5.0);
     var position: Vector2;
+    var position2: Vector2;
+    position += position2;
+    position *= 2;
     print(position.magnitude());
     return 0;
 }

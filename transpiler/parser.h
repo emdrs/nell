@@ -77,6 +77,7 @@ ASTNode * parse_statement(Parser *p);
 ASTNode * parse_block(Parser *p);
 
 ASTNode * parse_function(Parser *p);
+ASTNode * parse_operator_overload(Parser *p);
 
 ASTNode * parse_call(Parser *p);
 

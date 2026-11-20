@@ -170,15 +170,9 @@ struct Character2 {
 
 =======================================================================================
 
-// collide operator
+// Collision helpers are ordinary overloaded functions, not custom infix words.
 int collide (Square a, Circle b) { }
-
-if square collide circle { }
-
-// Possible translation
-int collide1 (Square a, Circle b) { }
-
-if (collide1(square, circle)) { }
+if (collide(square, circle)) { }
 
 // Examples
 
@@ -234,13 +228,13 @@ int collide(Rectangle a, Circle b) {
 }
 
 // Operator overload
-Vector2 + (Vector2 a, Vector2 b) { return (Vector2) { a.x + b.x, a.y + b.y }; }
-Vector2 * (Vector2 a, float n)   { return (Vector2) { a.x * n, a.y * n }; }
+func + (Vector2 a, Vector2 b) -> Vector2 { return (Vector2) { a.x + b.x, a.y + b.y }; }
+func * (Vector2 a, float n)   -> Vector2 { return (Vector2) { a.x * n, a.y * n }; }
 
 // Possible translation
 Vector2 sum1  (Vector2 a, Vector2 b) { return (Vector2) { a.x + b.x, a.y + b.y }; }
 Vector2 mult1 (Vector2 a, float n)   { return (Vector2) { a.x * n, a.y * n }; }
-// And put the right parameter order in case: circle collide square
+// The parameter order remains explicit: collide(circle, square)
 
 // Also operator + assignment
 cube.position += movement * delta;

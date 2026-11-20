@@ -356,6 +356,18 @@ ASTNode * parse_prefix_increment(Parser *p)
 
 ASTNode * parse_unary(Parser *p)
 {
+    Token *token = parser_peek(p, 0);
+    if (token->type == TOKEN_MINUS || token->type == TOKEN_BANG) {
+        parser_advance(p, 1);
+        ASTNode *node = create_ast_node(AST_EXPRESSION);
+        node->token = token;
+        node->left = parse_factor(p);
+        if (node->left == NULL)
+            parser_set_error_and_abort(p, 1.0f/2.0f,
+                    "Operand needed after unary operator", token);
+        return node;
+    }
+
     ParseFunction parses[] = {
         parse_prefix_increment,
         parse_dereference,
@@ -411,6 +423,7 @@ int is_bool_operator(Token *token)
            token->type == TOKEN_LESS           ||
            token->type == TOKEN_LESS_EQUALS    ||
            token->type == TOKEN_EQUALS         ||
+           token->type == TOKEN_NOT_EQUALS     ||
            token->type == TOKEN_AND            ||
            token->type == TOKEN_OR;
 }
@@ -787,6 +800,103 @@ ASTNode * parse_function(Parser *p)
 
     return node;
 
+}
+
+static char * operator_internal_name(int type)
+{
+    switch (type) {
+        case TOKEN_PLUS: return "__operator_add";
+        case TOKEN_MINUS: return "__operator_sub";
+        case TOKEN_STAR: return "__operator_mul";
+        case TOKEN_SLASH: return "__operator_div";
+        case TOKEN_EQUALS: return "__operator_eq";
+        case TOKEN_BANG: return "__operator_not";
+        default: return NULL;
+    }
+}
+
+static ArrayList * parse_operator_parameters(Parser *p)
+{
+    if (parser_peek(p, 0)->type != TOKEN_LPAREN) return NULL;
+    parser_advance(p, 1);
+
+    ArrayList *parameters = array_list_create(sizeof(ASTNode), 2);
+    while (parser_peek(p, 0)->type != TOKEN_RPAREN) {
+        ASTNode *type = parse_type(p);
+        ASTNode *name = parse_identifier(p);
+        if (type == NULL || name == NULL)
+            parser_set_error_and_abort(p, 0.5f,
+                    "Operator parameters use 'Type name' syntax",
+                    parser_peek(p, 0));
+
+        ASTNode *parameter = create_ast_node(AST_PARAMETER);
+        parameter->left = type;
+        parameter->token = name->token;
+        array_list_add(parameters, parameter);
+
+        if (parser_peek(p, 0)->type == TOKEN_COMMA) {
+            parser_advance(p, 1);
+            continue;
+        }
+        if (parser_peek(p, 0)->type != TOKEN_RPAREN)
+            parser_set_error_and_abort(p, 0.75f,
+                    "')' needed after operator parameters", parser_peek(p, 0));
+    }
+    parser_advance(p, 1);
+    return parameters;
+}
+
+ASTNode * parse_operator_overload(Parser *p)
+{
+    if (parser_peek(p, 0)->type != TOKEN_FUNC) return NULL;
+    int start = p->pos;
+    parser_advance(p, 1);
+
+    Token *operator = parser_peek(p, 0);
+    char *internal_name = operator_internal_name(operator->type);
+    if (internal_name == NULL || parser_peek(p, 1)->type != TOKEN_LPAREN) {
+        p->pos = start;
+        return NULL;
+    }
+    parser_advance(p, 1);
+    ArrayList *parameters = parse_operator_parameters(p);
+
+    if (parameters->size == 1 && operator->type == TOKEN_MINUS)
+        internal_name = "__operator_negate";
+    else if (parameters->size == 1 && operator->type == TOKEN_PLUS)
+        internal_name = "__operator_positive";
+    else if (operator->type == TOKEN_BANG && parameters->size != 1)
+        parser_set_error_and_abort(p, 0.75f,
+                "'!' overload must have one parameter", operator);
+    else if (operator->type != TOKEN_BANG && parameters->size != 1 &&
+            parameters->size != 2)
+        parser_set_error_and_abort(p, 0.75f,
+                "Operator overload must have one or two parameters", operator);
+
+    if (parser_peek(p, 0)->type != TOKEN_ARROW)
+        parser_set_error_and_abort(p, 0.8f,
+                "'->' and a return type are required for operator overloads",
+                parser_peek(p, 0));
+    parser_advance(p, 1);
+    ASTNode *return_type = parse_type(p);
+    if (return_type == NULL)
+        parser_set_error_and_abort(p, 0.9f,
+                "Operator return type needed after '->'", parser_peek(p, 0));
+
+    ASTNode *node = create_ast_node(AST_FUNCTION);
+    node->left = return_type;
+    node->children = parameters;
+    node->is_operator_overload = 1;
+    node->token = calloc(1, sizeof(Token));
+    node->token->type = TOKEN_IDENTIFIER;
+    node->token->text = internal_name;
+    node->token->line = operator->line;
+    node->token->column = operator->column;
+    asprintf(&node->base_c_name, "nell_operator_%s",
+            internal_name + strlen("__operator_"));
+    node->c_name = node->base_c_name;
+    node->right = parse_block(p);
+    return node;
 }
 
 ASTNode * parse_argument(Parser *p)
@@ -1245,6 +1355,7 @@ ASTNode * parse_member(Parser *p)
 ASTNode * parse_statement(Parser *p)
 {
     ParseFunction parses[] = {
+        parse_operator_overload,
         parse_import,
         parse_function,
         parse_if,

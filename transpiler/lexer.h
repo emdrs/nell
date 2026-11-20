@@ -13,6 +13,7 @@ typedef enum {
     TOKEN_ASSIGN,         // =
     TOKEN_EQUALS,         // ==
     TOKEN_NOT_EQUALS,     // !=
+    TOKEN_BANG,           // !
     TOKEN_GREATER,        // >
     TOKEN_LESS,           // <
     TOKEN_GREATER_EQUALS, // >=

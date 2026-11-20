@@ -96,6 +96,8 @@ typedef struct ASTNode {
     int builtin_kind;
     char *auto_cast_type;
     char *c_name;
+    char *base_c_name;
+    int is_operator_overload;
     
     struct ASTNode *left;
     struct ASTNode *right;
@@ -147,6 +149,7 @@ typedef struct Symbol {
     struct ASTNode *struct_node;
 
     struct Symbol *next;
+    struct Symbol *overload_next;
 } Symbol;
 
 typedef struct SymbolTable {
@@ -573,6 +576,11 @@ Symbol * sema_define(SemanticAnalyzer *sema, char *name, int kind, char *type,
     Symbol *s = sema->current_scope->buckets[h];
     while (s != NULL) {
         if (strcmp(s->name, name) == 0) {
+            if ((kind == SK_FUNCTION && s->kind == SK_FUNCTION) ||
+                    (kind == SK_METHOD && s->kind == SK_METHOD)) {
+                s = s->next;
+                continue;
+            }
             char *error_msg = NULL;
             asprintf(&error_msg, "Redefinition of '%s' in %s", name,
                     sema->current_scope->scope_name);
@@ -591,8 +599,27 @@ Symbol * sema_define(SemanticAnalyzer *sema, char *name, int kind, char *type,
     symbol->nested_scope = NULL;
     symbol->function_node = NULL;
     symbol->struct_node = NULL;
+    symbol->overload_next = NULL;
 
     symbol->next = sema->current_scope->buckets[h];
+    for (Symbol *existing = symbol->next; existing != NULL;
+            existing = existing->next) {
+        if (strcmp(existing->name, name) != 0) continue;
+        if ((kind == SK_FUNCTION && existing->kind == SK_FUNCTION) ||
+                (kind == SK_METHOD && existing->kind == SK_METHOD)) {
+            symbol->overload_next = existing;
+            break;
+        }
+        char *error_msg = NULL;
+        asprintf(&error_msg, "Redefinition of '%s' in %s", name,
+                sema->current_scope->scope_name);
+        sema_report_error(sema, token, error_msg);
+        free(error_msg);
+        free(symbol->name);
+        free(symbol->type_name);
+        free(symbol);
+        return NULL;
+    }
     sema->current_scope->buckets[h] = symbol;
     return symbol;
 }

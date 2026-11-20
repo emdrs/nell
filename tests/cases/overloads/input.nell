@@ -1,0 +1,73 @@
+import "stdio"
+
+func soma(a: int, b: int) -> int {
+    return a + b;
+}
+
+func soma(a: float, b: float) -> float {
+    return a + b;
+}
+
+struct Medida {
+    valor: int;
+
+    func adicionar(n: int) -> int {
+        return self.valor + n;
+    }
+
+    func adicionar(n: float) -> float {
+        return self.valor + n;
+    }
+}
+
+struct Caixa {
+    valor: int;
+}
+
+func + (Caixa a, Caixa b) -> Caixa {
+    return a;
+}
+
+func * (Caixa a, Caixa b) -> Caixa {
+    return a;
+}
+
+func / (Caixa a, Caixa b) -> Caixa {
+    return a;
+}
+
+func == (Caixa a, Caixa b) -> int {
+    return a.valor == b.valor;
+}
+
+func - (Caixa a) -> Caixa {
+    return a;
+}
+
+func ! (Caixa a) -> Caixa {
+    return a;
+}
+
+func collide(a: Caixa, b: Caixa) -> int {
+    return a.valor == b.valor;
+}
+
+func main() -> int {
+    var medida: Medida;
+    var a: Caixa;
+    var b: Caixa;
+    var c: Caixa;
+    print(soma(1, 2));
+    print(soma(1.5, 2.5));
+    print(medida.adicionar(3));
+    print(medida.adicionar(3.5));
+    c = a + b;
+    c = a * b;
+    c = a / b;
+    c += b;
+    c = -a;
+    c = !a;
+    print(collide(a, b));
+    print(a == b);
+    return 0;
+}

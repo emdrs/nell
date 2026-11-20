@@ -103,6 +103,10 @@ func soma(a: int, b: int) -> int { return a + b; }
 func soma(a: int, b: int = 20) -> int { return a + b; }
 soma(10) // vira soma(10, 20)
 
+// Sobrecarga: a assinatura dos parâmetros seleciona a implementação
+func converter(valor: int) -> int { return valor; }
+func converter(valor: float) -> float { return valor; }
+
 ## Execução
 
 soma(10, 5)
@@ -145,6 +149,26 @@ struct Pessoa {
         print(self.nome, ": ", mensagem)
     }
 }
+
+// Métodos também podem ser sobrecarregados pelos parâmetros
+struct Valor {
+    func converter(valor: int) -> int { return valor; }
+    func converter(valor: float) -> float { return valor; }
+}
+
+# Sobrecarga de operadores
+
+// Operadores são funções com o símbolo no lugar do nome
+func + (Vector2 a, Vector2 b) -> Vector2 {
+    return a;
+}
+func * (Vector2 a, float n) -> Vector2 { return a; }
+func / (Vector2 a, float n) -> Vector2 { return a; }
+func == (Vector2 a, Vector2 b) -> int { return 0; }
+func - (Vector2 value) -> Vector2 { // menos unário
+    return value;
+}
+func ! (Vector2 value) -> Vector2 { return value; }
 
 // Supondo
 func teste(pessoa: Pessoa) { }

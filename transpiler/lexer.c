@@ -82,6 +82,9 @@ void token_show(Token *token)
         case TOKEN_NOT_EQUALS:
             printf("NOT_EQUALS");
             break;
+        case TOKEN_BANG:
+            printf("BANG");
+            break;
         case TOKEN_GREATER:
             printf("GREATER");
             break;
@@ -300,6 +303,14 @@ Token get_token(Lexer *l)
             return (Token){ TOKEN_EQUALS, "==" };
         }
         return (Token){ TOKEN_ASSIGN, "=" };
+    }
+
+    if (l->ch == '!') {
+        if (l->next_ch == '=') {
+            lexer_advance(l);
+            return (Token){ TOKEN_NOT_EQUALS, "!=" };
+        }
+        return (Token){ TOKEN_BANG, "!" };
     }
 
     if (l->ch == '.') {

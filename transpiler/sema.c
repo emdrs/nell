@@ -296,6 +296,7 @@ void sema_process_import(SemanticAnalyzer *sema, ASTNode *node)
             if (child->type == AST_FUNCTION && child->method_owner == NULL) {
                 asprintf(&child->c_name, "nell_module_%u_%s", module_id,
                         child->token->text);
+                child->base_c_name = child->c_name;
             }
         }
 
@@ -588,6 +589,136 @@ Symbol * sema_lookup_member(SymbolTable *scope, char *name)
     unsigned int h = hash(name);
     for (Symbol *s = scope->buckets[h]; s != NULL; s = s->next)
         if (strcmp(s->name, name) == 0) return s;
+    return NULL;
+}
+
+static int sema_function_signatures_equal(ASTNode *a, ASTNode *b)
+{
+    int a_count = a->children == NULL ? 0 : a->children->size;
+    int b_count = b->children == NULL ? 0 : b->children->size;
+    if (a_count != b_count) return 0;
+    for (int i = 0; i < a_count; i++) {
+        ASTNode *a_param = array_list_get(a->children, i);
+        ASTNode *b_param = array_list_get(b->children, i);
+        if (a_param->left->pointer_level != b_param->left->pointer_level ||
+                strcmp(a_param->left->resolved_type,
+                    b_param->left->resolved_type) != 0)
+            return 0;
+    }
+    return 1;
+}
+
+static void sema_refresh_overload_names(Symbol *group)
+{
+    int count = 0;
+    for (Symbol *item = group; item != NULL; item = item->overload_next)
+        count++;
+    if (count < 2) return;
+
+    int index = count;
+    for (Symbol *item = group; item != NULL; item = item->overload_next) {
+        ASTNode *function = item->function_node;
+        if (function == NULL) continue;
+        index--;
+        if (function->base_c_name == NULL) {
+            if (function->method_owner != NULL)
+                asprintf(&function->base_c_name, "%s_%s",
+                        function->method_owner, function->token->text);
+            else
+                function->base_c_name = function->token->text;
+        }
+        asprintf(&function->c_name, "%s_overload_%d",
+                function->base_c_name, index + 1);
+    }
+}
+
+static int sema_overload_candidate_score(ASTNode *function, ASTNode *call)
+{
+    int provided = call->children == NULL ? 0 : call->children->size;
+    int expected = function->children == NULL ? 0 : function->children->size;
+    if (provided > expected) return -1;
+
+    int score = 0;
+    for (int i = 0; i < expected; i++) {
+        ASTNode *parameter = array_list_get(function->children, i);
+        if (i >= provided) {
+            if (parameter->right == NULL) return -1;
+            continue;
+        }
+        ASTNode *argument = array_list_get(call->children, i);
+        ASTNode *value = argument->right;
+        ASTNode *type = parameter->left;
+        if (value->resolved_type == NULL || type->resolved_type == NULL)
+            return -1;
+        if (strcmp(value->resolved_type, type->resolved_type) == 0 &&
+                value->pointer_level == type->pointer_level)
+            continue;
+        if (type->pointer_level == 0 && value->pointer_level == 0 &&
+                strcmp(type->resolved_type, "float") == 0 &&
+                strcmp(value->resolved_type, "int") == 0) {
+            score++;
+            continue;
+        }
+        return -1;
+    }
+    return score;
+}
+
+static Symbol * sema_select_overload(SemanticAnalyzer *sema, Symbol *group,
+        ASTNode *call, Token *token)
+{
+    Symbol *best = NULL;
+    int best_score = 0x7fffffff;
+    int ambiguous = 0;
+    for (Symbol *candidate = group; candidate != NULL;
+            candidate = candidate->overload_next) {
+        if (candidate->function_node == NULL) continue;
+        int score = sema_overload_candidate_score(candidate->function_node, call);
+        if (score < 0) continue;
+        if (score < best_score) {
+            best = candidate;
+            best_score = score;
+            ambiguous = 0;
+        } else if (score == best_score) {
+            ambiguous = 1;
+        }
+    }
+    if (best == NULL && group != NULL && group->overload_next == NULL &&
+            group->function_node != NULL &&
+            sema_fill_default_arguments(sema, call, group->function_node,
+                token)) {
+        best = group;
+        best_score = sema_overload_candidate_score(group->function_node, call);
+        if (best_score < 0) best = NULL;
+    }
+    if (ambiguous || best == NULL) {
+        char *msg = NULL;
+        asprintf(&msg, ambiguous ? "Ambiguous overload for '%s'" :
+                "No matching overload for '%s'", token->text);
+        sema_report_error(sema, token, msg);
+        free(msg);
+        return NULL;
+    }
+    return best;
+}
+
+static char * sema_operator_symbol_name(Token *token)
+{
+    switch (token->type) {
+        case TOKEN_PLUS: return "__operator_add";
+        case TOKEN_MINUS: return "__operator_sub";
+        case TOKEN_STAR: return "__operator_mul";
+        case TOKEN_SLASH: return "__operator_div";
+        case TOKEN_EQUALS: return "__operator_eq";
+        default: return NULL;
+    }
+}
+
+static char * sema_unary_operator_symbol_name(Token *token)
+{
+    if (token->type == TOKEN_MINUS) return "__operator_negate";
+    if (token->type == TOKEN_PLUS) return "__operator_positive";
+    if (token->type == TOKEN_BANG) return "__operator_not";
     return NULL;
 }
 
@@ -888,11 +1019,35 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                         return 0;
                     }
 
+                        for (int p = 0; child->children != NULL &&
+                                p < child->children->size; p++) {
+                            ASTNode *parameter = array_list_get(child->children, p);
+                            if (!sema_analize_node(sema, parameter->left)) {
+                                sema_scope_pop(sema);
+                                free(scope_name);
+                                return 0;
+                            }
+                        }
+
                     Symbol *method_symbol = sema_define(sema, child->token->text,
                                 SK_METHOD, child->left->resolved_type,
                                 child->left->pointer_level, child->token);
-                    if (method_symbol != NULL)
+                    if (method_symbol != NULL) {
                         method_symbol->function_node = child;
+                        for (Symbol *other = method_symbol->overload_next;
+                                other != NULL; other = other->overload_next) {
+                            if (other->function_node != NULL &&
+                                    sema_function_signatures_equal(child,
+                                        other->function_node)) {
+                                sema_report_error(sema, child->token,
+                                        "Duplicate method overload signature");
+                                sema_scope_pop(sema);
+                                free(scope_name);
+                                return 0;
+                            }
+                        }
+                        sema_refresh_overload_names(method_symbol);
+                    }
                 } else {
                     if (!sema_analize_node(sema, child)) {
                         sema_scope_pop(sema);
@@ -1069,8 +1224,151 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
         case AST_EXPRESSION: {
             if (!sema_analize_node(sema, node->left)) return 0;
 
+            if (node->right == NULL) {
+                char *operator_name = sema_unary_operator_symbol_name(node->token);
+                Symbol *operand_type = sema_lookup(sema,
+                        node->left->resolved_type);
+                int has_struct_operand = operand_type != NULL &&
+                        operand_type->kind == SK_STRUCT;
+                Symbol *operator_group = NULL;
+                if (operator_name != NULL && has_struct_operand) {
+                    operator_group = sema_lookup(sema, operator_name);
+                    if (operator_group == NULL) {
+                        int ambiguous = 0;
+                        operator_group = sema_lookup_imported_file_function(sema,
+                                operator_name, NULL, &ambiguous);
+                        if (ambiguous) {
+                            sema_report_error(sema, node->token,
+                                    "Ambiguous imported unary operator overload");
+                            return 0;
+                        }
+                    }
+                }
+
+                if (operator_group != NULL &&
+                        operator_group->kind == SK_FUNCTION) {
+                    ASTNode argument = {0};
+                    ASTNode call = {0};
+                    argument.type = AST_ARGUMENT;
+                    argument.right = node->left;
+                    call.token = node->token;
+                    call.children = array_list_create(sizeof(ASTNode), 1);
+                    array_list_add(call.children, &argument);
+                    Symbol *selected = sema_select_overload(sema,
+                            operator_group, &call, node->token);
+                    free(call.children->data);
+                    free(call.children);
+                    if (selected == NULL) return 0;
+                    node->c_name = selected->function_node->c_name != NULL ?
+                            selected->function_node->c_name :
+                            selected->function_node->token->text;
+                    node->resolved_type = selected->type_name;
+                    node->pointer_level = selected->pointer_level;
+                    break;
+                }
+
+                if (has_struct_operand) {
+                    char *msg = NULL;
+                    asprintf(&msg, "Undefined unary operator '%s'",
+                            node->token->text);
+                    sema_report_error(sema, node->token, msg);
+                    free(msg);
+                    return 0;
+                }
+
+                if ((node->token->type == TOKEN_MINUS ||
+                            node->token->type == TOKEN_PLUS) &&
+                        node->left->pointer_level == 0 &&
+                        (strcmp(node->left->resolved_type, "int") == 0 ||
+                         strcmp(node->left->resolved_type, "float") == 0)) {
+                    node->resolved_type = node->left->resolved_type;
+                    break;
+                }
+                if (node->token->type == TOKEN_BANG &&
+                        node->left->pointer_level == 0 &&
+                        (strcmp(node->left->resolved_type, "int") == 0 ||
+                         strcmp(node->left->resolved_type, "float") == 0)) {
+                    node->resolved_type = "int";
+                    break;
+                }
+                sema_report_error(sema, node->token,
+                        "Invalid unary operator operand");
+                return 0;
+            }
+
             if (node->right != NULL) {
                 if (!sema_analize_node(sema, node->right)) return 0;
+
+                char *operator_name = sema_operator_symbol_name(node->token);
+                Symbol *left_type = sema_lookup(sema,
+                        node->left->resolved_type);
+                Symbol *right_type = sema_lookup(sema,
+                        node->right->resolved_type);
+                int has_struct_operand =
+                        (left_type != NULL && left_type->kind == SK_STRUCT) ||
+                        (right_type != NULL && right_type->kind == SK_STRUCT);
+                Symbol *operator_group = NULL;
+                if (has_struct_operand && operator_name != NULL) {
+                    operator_group = sema_lookup(sema, operator_name);
+                    if (operator_group == NULL) {
+                        int ambiguous = 0;
+                        operator_group = sema_lookup_imported_file_function(sema,
+                                operator_name, NULL, &ambiguous);
+                        if (ambiguous) {
+                            sema_report_error(sema, node->token,
+                                    "Ambiguous imported operator overload");
+                            return 0;
+                        }
+                    }
+                }
+
+                if (operator_group != NULL &&
+                        operator_group->kind == SK_FUNCTION) {
+                    ASTNode left_arg = {0};
+                    ASTNode right_arg = {0};
+                    ASTNode call = {0};
+                    left_arg.type = AST_ARGUMENT;
+                    left_arg.right = node->left;
+                    right_arg.type = AST_ARGUMENT;
+                    right_arg.right = node->right;
+                    call.token = node->token;
+                    call.children = array_list_create(sizeof(ASTNode), 2);
+                    array_list_add(call.children, &left_arg);
+                    array_list_add(call.children, &right_arg);
+                    Symbol *selected = sema_select_overload(sema,
+                            operator_group, &call, node->token);
+                    free(call.children->data);
+                    free(call.children);
+                    if (selected == NULL) return 0;
+                    node->c_name = selected->function_node->c_name != NULL ?
+                            selected->function_node->c_name :
+                            selected->function_node->token->text;
+                    node->resolved_type = selected->type_name;
+                    node->pointer_level = selected->pointer_level;
+                    break;
+                }
+
+                if (has_struct_operand) {
+                    char *msg = NULL;
+                    asprintf(&msg, "Undefined operator '%s'", node->token->text);
+                    sema_report_error(sema, node->token, msg);
+                    free(msg);
+                    return 0;
+                }
+
+                int arithmetic = node->token->type == TOKEN_PLUS ||
+                        node->token->type == TOKEN_MINUS ||
+                        node->token->type == TOKEN_STAR ||
+                        node->token->type == TOKEN_SLASH;
+                if (arithmetic && node->left->pointer_level == 0 &&
+                        node->right->pointer_level == 0 &&
+                        ((strcmp(node->left->resolved_type, "int") == 0 &&
+                          strcmp(node->right->resolved_type, "float") == 0) ||
+                         (strcmp(node->left->resolved_type, "float") == 0 &&
+                          strcmp(node->right->resolved_type, "int") == 0))) {
+                    node->resolved_type = "float";
+                    break;
+                }
 
                 if (!compare_nodes_types(node->left, node->right)) {
                     sema_report_error(sema, node->left->token, "Incompatible types");
@@ -1138,6 +1436,47 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             break;
         }
         case AST_ASSIGNMENT: {
+            int operator_type = -1;
+            if (node->token->type == TOKEN_PLUS_ASSIGN) operator_type = TOKEN_PLUS;
+            if (node->token->type == TOKEN_MINUS_ASSIGN) operator_type = TOKEN_MINUS;
+            if (node->token->type == TOKEN_STAR_ASSIGN) operator_type = TOKEN_STAR;
+            if (node->token->type == TOKEN_SLASH_ASSIGN) operator_type = TOKEN_SLASH;
+            if (operator_type >= 0) {
+                Token operator_token = *node->token;
+                operator_token.type = operator_type;
+                switch (operator_type) {
+                    case TOKEN_PLUS: operator_token.text = "+"; break;
+                    case TOKEN_MINUS: operator_token.text = "-"; break;
+                    case TOKEN_STAR: operator_token.text = "*"; break;
+                    case TOKEN_SLASH: operator_token.text = "/"; break;
+                }
+                Symbol *operator_group = sema_lookup(sema,
+                        sema_operator_symbol_name(&operator_token));
+                if (operator_group == NULL) {
+                    int ambiguous = 0;
+                    operator_group = sema_lookup_imported_file_function(sema,
+                            sema_operator_symbol_name(&operator_token), NULL,
+                            &ambiguous);
+                    if (ambiguous) {
+                        sema_report_error(sema, node->token,
+                                "Ambiguous imported operator overload");
+                        return 0;
+                    }
+                }
+                if (operator_group != NULL && operator_group->kind == SK_FUNCTION) {
+                    ASTNode *expression = create_ast_node(AST_EXPRESSION);
+                    expression->token = malloc(sizeof(Token));
+                    *expression->token = operator_token;
+                    expression->left = sema_clone_ast(node->left);
+                    expression->right = node->right;
+                    node->right = expression;
+                    node->token = malloc(sizeof(Token));
+                    *node->token = operator_token;
+                    node->token->type = TOKEN_ASSIGN;
+                    node->token->text = "=";
+                }
+            }
+
             if(!sema_analize_node(sema, node->left)) return 0; // Undefined type
             if(!sema_analize_node(sema, node->right)) return 0; // Undefined type
 
@@ -1208,6 +1547,19 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
         case AST_FUNCTION: {
             Symbol *function_symbol = NULL;
 
+            if (node->is_operator_overload) {
+                int arity = node->children == NULL ? 0 : node->children->size;
+                int unary = strcmp(node->token->text, "__operator_negate") == 0 ||
+                        strcmp(node->token->text, "__operator_positive") == 0 ||
+                        strcmp(node->token->text, "__operator_not") == 0;
+                if ((unary && arity != 1) || (!unary && arity != 2)) {
+                    sema_report_error(sema, node->token,
+                            unary ? "Unary operator overload must have one parameter" :
+                            "Binary operator overload must have two parameters");
+                    return 0;
+                }
+            }
+
             if (node->method_owner == NULL) {
                 if(!sema_analize_node(sema, node->left)) return 0; // Undefined type
 
@@ -1246,6 +1598,21 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                     sema_scope_pop(sema);
                     return 0;
                 }
+
+            if (function_symbol != NULL) {
+                for (Symbol *other = function_symbol->overload_next;
+                        other != NULL; other = other->overload_next) {
+                    if (other->function_node != NULL &&
+                            sema_function_signatures_equal(node,
+                                other->function_node)) {
+                        sema_report_error(sema, node->token,
+                                "Duplicate function overload signature");
+                        sema_scope_pop(sema);
+                        return 0;
+                    }
+                }
+                sema_refresh_overload_names(function_symbol);
+            }
 
             sema->current_return_type = node->left->resolved_type;
             sema->current_return_pointer_level = node->left->pointer_level;
@@ -1348,6 +1715,19 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                 break;
             }
 
+            if (symbol->kind != SK_FUNCTION) {
+                sema_report_error(sema, node->token, "Symbol is not callable");
+                return 0;
+            }
+
+            for (int i = 0; i < node->children->size; i++)
+                if (!sema_analize_node(sema,
+                            array_list_get(node->children, i)))
+                    return 0;
+
+            int provided = node->children->size;
+            symbol = sema_select_overload(sema, symbol, node, node->token);
+            if (symbol == NULL) return 0;
 
             node->pointer_level = symbol->pointer_level;
             node->resolved_type = symbol->type_name;
@@ -1359,8 +1739,9 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                         symbol->function_node, node->token))
                 return 0;
 
-            for (int i = 0; i < node->children->size; i++)
-                if (!sema_analize_node(sema, array_list_get(node->children, i)))
+            for (int i = provided; i < node->children->size; i++)
+                if (!sema_analize_node(sema,
+                            array_list_get(node->children, i)))
                     return 0;
 
             break;
@@ -1393,13 +1774,21 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                         node->token = function_token;
                         node->left = NULL;
                         node->right = NULL;
+                        for (int i = 0; i < node->children->size; i++)
+                            if (!sema_analize_node(sema,
+                                        array_list_get(node->children, i)))
+                                return 0;
+                        int provided = node->children->size;
+                        symbol = sema_select_overload(sema, symbol, node,
+                                function_token);
+                        if (symbol == NULL) return 0;
                         node->c_name = symbol->function_node->c_name;
                         node->resolved_type = symbol->type_name;
                         node->pointer_level = symbol->pointer_level;
                         if (!sema_fill_default_arguments(sema, node,
                                     symbol->function_node, function_token))
                             return 0;
-                        for (int i = 0; i < node->children->size; i++)
+                        for (int i = provided; i < node->children->size; i++)
                             if (!sema_analize_node(sema,
                                         array_list_get(node->children, i)))
                                 return 0;
@@ -1472,18 +1861,30 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                 }
             }
 
+            for (int i = 0; i < node->children->size; i++)
+                if (!sema_analize_node(sema,
+                            array_list_get(node->children, i)))
+                    return 0;
+            int provided = node->children->size;
+            method = sema_select_overload(sema, method, node,
+                    node->right->token);
+            if (method == NULL) return 0;
+
             node->take_address = base_pl == 0;
             node->method_owner = struct_sym->name;
             node->resolved_type = method->type_name;
             node->pointer_level = method->pointer_level;
+            if (method->function_node != NULL)
+                node->c_name = method->function_node->c_name;
 
             if (method->function_node != NULL &&
                     !sema_fill_default_arguments(sema, node,
                         method->function_node, node->right->token))
                 return 0;
 
-            for (int i = 0; i < node->children->size; i++)
-                if (!sema_analize_node(sema, array_list_get(node->children, i)))
+            for (int i = provided; i < node->children->size; i++)
+                if (!sema_analize_node(sema,
+                            array_list_get(node->children, i)))
                     return 0;
 
             break;
