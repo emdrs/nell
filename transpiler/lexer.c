@@ -145,6 +145,9 @@ void token_show(Token *token)
         case TOKEN_STRUCT:
             printf("STRUCT");
             break;
+        case TOKEN_EXTENSION:
+            printf("EXTENSION");
+            break;
         case TOKEN_TYPEDEF:
             printf("TYPEDEF");
             break;
@@ -339,6 +342,7 @@ Token get_token(Lexer *l)
     if (is_keyword(l, "break"))    return (Token){ TOKEN_BREAK,       "break" };
     if (is_keyword(l, "continue")) return (Token){ TOKEN_CONTINUE, "continue" };
     if (is_keyword(l, "struct"))   return (Token){ TOKEN_STRUCT,     "struct" };
+    if (is_keyword(l, "extension")) return (Token){ TOKEN_EXTENSION, "extension" };
     if (is_keyword(l, "typedef"))  return (Token){ TOKEN_TYPEDEF,   "typedef" };
     if (is_keyword(l, "import"))   return (Token){ TOKEN_IMPORT,     "import" };
     if (is_keyword(l, "as"))       return (Token){ TOKEN_AS,             "as" };

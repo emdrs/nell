@@ -39,7 +39,7 @@ func + (Vector2 left, Vector2 right) -> Vector2 {
 
 
 func main() -> int {
-    var n: Node3D *;
+    var n: Node3D;
     foo(n);
     var position: Vector2;
     var position2: Vector2;
@@ -47,4 +47,12 @@ func main() -> int {
     position *= 2;
     print(position.magnitude());
     return 0;
+}
+
+extension Vector2 {
+    age: int;
+
+    func show_age() {
+        print(self.age);
+    }
 }

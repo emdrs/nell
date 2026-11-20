@@ -645,6 +645,10 @@ char * generate_code(ASTNode *node, int level)
             }
             break;
         }
+        case AST_EXTENSION: {
+            asprintf(&result, "");
+            break;
+        }
         default: {
             printf("NOT IMPLEMENTED TRANSLATION.\n");
         }

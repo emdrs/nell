@@ -1199,6 +1199,87 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             free(scope_name);
             break;
         }
+        case AST_EXTENSION: {
+            ASTNode target_type = {0};
+            target_type.type = AST_TYPE;
+            target_type.token = node->left->token;
+            Symbol *target = sema_check_type(sema, target_type.token);
+            if (target == NULL) return 0;
+            if (target->kind != SK_STRUCT || target->nested_scope == NULL ||
+                    target->struct_node == NULL) {
+                sema_report_error(sema, target_type.token,
+                        "Extension target must be a defined struct");
+                return 0;
+            }
+
+            ASTNode *struct_node = target->struct_node;
+            SymbolTable *saved_scope = sema->current_scope;
+            sema->current_scope = target->nested_scope;
+
+            // Make all extension members available to later method bodies.
+            for (int i = 0; i < node->children->size; i++) {
+                ASTNode *child = array_list_get(node->children, i);
+                if (child->type == AST_FUNCTION)
+                    child->method_owner = strdup(target->name);
+            }
+
+            for (int i = 0; i < node->children->size; i++) {
+                ASTNode *child = array_list_get(node->children, i);
+                if (child->type == AST_FUNCTION) {
+                    if (!sema_analize_node(sema, child->left)) {
+                        sema->current_scope = saved_scope;
+                        return 0;
+                    }
+                    for (int p = 0; child->children != NULL &&
+                            p < child->children->size; p++) {
+                        ASTNode *parameter = array_list_get(child->children, p);
+                        if (!sema_analize_node(sema, parameter->left)) {
+                            sema->current_scope = saved_scope;
+                            return 0;
+                        }
+                    }
+                    Symbol *method = sema_define(sema, child->token->text,
+                            SK_METHOD, child->left->resolved_type,
+                            child->left->pointer_level, child->token);
+                    if (method == NULL) {
+                        sema->current_scope = saved_scope;
+                        return 0;
+                    }
+                    method->function_node = child;
+                    for (Symbol *other = method->overload_next; other != NULL;
+                            other = other->overload_next) {
+                        if (other->function_node != NULL &&
+                                sema_function_signatures_equal(child,
+                                    other->function_node)) {
+                            sema_report_error(sema, child->token,
+                                    "Duplicate method overload signature");
+                            sema->current_scope = saved_scope;
+                            return 0;
+                        }
+                    }
+                    sema_refresh_overload_names(method);
+                } else if (!sema_analize_node(sema, child)) {
+                    sema->current_scope = saved_scope;
+                    return 0;
+                }
+            }
+
+            for (int i = 0; i < node->children->size; i++) {
+                ASTNode *child = array_list_get(node->children, i);
+                if (child->type == AST_FUNCTION &&
+                        !sema_analize_node(sema, child)) {
+                    sema->current_scope = saved_scope;
+                    return 0;
+                }
+            }
+            // Append after semantic analysis so resolved C names and types are
+            // present in the copy stored on the struct declaration.
+            for (int i = 0; i < node->children->size; i++)
+                array_list_add(struct_node->children,
+                        array_list_get(node->children, i));
+            sema->current_scope = saved_scope;
+            break;
+        }
         case AST_TYPEDEF: {
             if(!sema_analize_node(sema, node->left)) return 0; // Undefined type
             

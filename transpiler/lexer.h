@@ -48,6 +48,7 @@ typedef enum {
     TOKEN_DEFAULT,        // default
     TOKEN_RETURN,         // return
     TOKEN_STRUCT,         // struct
+    TOKEN_EXTENSION,      // extension
     TOKEN_TYPEDEF,        // typedef
     TOKEN_IMPORT,         // import
     TOKEN_AS,             // as

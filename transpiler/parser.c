@@ -172,6 +172,13 @@ void show_ast_node(ASTNode *node, int indent)
                 show_ast_node(array_list_get(node->children, i), indent + 2);
             break;
         }
+        case AST_EXTENSION: {
+            printf("EXTENSION\n");
+            show_ast_node(node->left, indent + 1);
+            for (int i = 0; i < node->children->size; i++)
+                show_ast_node(array_list_get(node->children, i), indent + 2);
+            break;
+        }
         case AST_MEMBER: {
             printf("MEMBER\n");
             show_ast_node(node->left, indent + 1);
@@ -1329,6 +1336,51 @@ ASTNode * parse_struct(Parser *p)
     return node;
 }
 
+ASTNode * parse_extension(Parser *p)
+{
+    Token *keyword = parser_peek(p, 0);
+    if (keyword->type != TOKEN_EXTENSION)
+        return NULL;
+
+    parser_advance(p, 1);
+    ASTNode *target = parse_identifier(p);
+    if (target == NULL)
+        parser_set_error_and_abort(p, 1.0/3.0,
+                "Struct name needed after 'extension'", parser_peek(p, 0));
+    if (parser_peek(p, 0)->type != TOKEN_LBRACE)
+        parser_set_error_and_abort(p, 2.0/3.0,
+                "'{' needed after extension target", parser_peek(p, 0));
+    parser_advance(p, 1);
+
+    ASTNode *node = create_ast_node(AST_EXTENSION);
+    node->token = keyword;
+    node->left = target;
+    node->children = array_list_create(sizeof(ASTNode), 1);
+
+    while (parser_peek(p, 0)->type != TOKEN_RBRACE) {
+        ASTNode *child = NULL;
+        if (parser_peek(p, 0)->type == TOKEN_FUNC) {
+            child = parse_function(p);
+            if (child == NULL) {
+                parser_report_error(p);
+                exit(1);
+            }
+            child->method_owner = target->token->text;
+        } else {
+            child = parse_field(p);
+            if (child == NULL) {
+                parser_report_error(p);
+                exit(1);
+            }
+        }
+        array_list_add(node->children, child);
+    }
+    parser_advance(p, 1);
+    if (parser_peek(p, 0)->type == TOKEN_SEMICOLON)
+        parser_advance(p, 1);
+    return node;
+}
+
 ASTNode * parse_member(Parser *p)
 {
     if (!is_identifier(parser_peek(p, 0))) return NULL;
@@ -1376,6 +1428,7 @@ ASTNode * parse_statement(Parser *p)
         parse_do_while,
         parse_for,
         parse_struct,
+        parse_extension,
         parse_block,
     };
 
