@@ -1276,7 +1276,8 @@ ASTNode * parse_struct(Parser *p)
         parser_set_error(p, 1.0/3.0, "struct name has to be identifier", token, 0);
         return NULL;
     }
-    if (parser_peek(p, 2)->type != TOKEN_LBRACE) {
+    if (parser_peek(p, 2)->type != TOKEN_LBRACE &&
+            parser_peek(p, 2)->type != TOKEN_COLON) {
         parser_set_error(p, 2.0/3.0, "struct need a block", token, 0);
         return NULL;
     }
@@ -1284,11 +1285,22 @@ ASTNode * parse_struct(Parser *p)
     
     ASTNode *name = parse_identifier(p);
 
-    parser_advance(p, 1); // {
-
     ASTNode *node = create_ast_node(AST_STRUCT);
     node->left = name;
     node->children = array_list_create(sizeof(ASTNode), 1);
+
+    if (parser_peek(p, 0)->type == TOKEN_COLON) {
+        parser_advance(p, 1);
+        ASTNode *base = parse_identifier(p);
+        if (base == NULL)
+            parser_set_error_and_abort(p, 1.0/2.0,
+                    "Base struct name needed after ':'", parser_peek(p, 0));
+        node->base_type = base->token->text;
+    }
+    if (parser_peek(p, 0)->type != TOKEN_LBRACE)
+        parser_set_error_and_abort(p, 1.0/2.0, "'{' needed after struct name",
+                parser_peek(p, 0));
+    parser_advance(p, 1); // {
 
     while (parser_peek(p, 0)-> type != TOKEN_RBRACE) {
         ASTNode *child = NULL;

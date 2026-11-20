@@ -97,6 +97,8 @@ typedef struct ASTNode {
     char *auto_cast_type;
     char *c_name;
     char *base_c_name;
+    char *base_type;
+    char *base_member;
     int is_operator_overload;
     
     struct ASTNode *left;
@@ -147,6 +149,7 @@ typedef struct Symbol {
     struct SymbolTable *nested_scope;
     struct ASTNode *function_node;
     struct ASTNode *struct_node;
+    char *base_type;
 
     struct Symbol *next;
     struct Symbol *overload_next;
@@ -599,6 +602,7 @@ Symbol * sema_define(SemanticAnalyzer *sema, char *name, int kind, char *type,
     symbol->nested_scope = NULL;
     symbol->function_node = NULL;
     symbol->struct_node = NULL;
+    symbol->base_type = NULL;
     symbol->overload_next = NULL;
 
     symbol->next = sema->current_scope->buckets[h];

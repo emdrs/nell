@@ -592,6 +592,65 @@ Symbol * sema_lookup_member(SymbolTable *scope, char *name)
     return NULL;
 }
 
+static Symbol *sema_struct_base(SemanticAnalyzer *sema, Symbol *type)
+{
+    if (type == NULL || type->base_type == NULL) return NULL;
+    Symbol *base = sema_lookup(sema, type->base_type);
+    return base != NULL && base->kind == SK_STRUCT ? base : NULL;
+}
+
+static Symbol *sema_lookup_inherited_member(SemanticAnalyzer *sema, Symbol *type,
+        char *name, char **path)
+{
+    if (path != NULL) *path = NULL;
+    Symbol *member = sema_lookup_member(type == NULL ? NULL : type->nested_scope,
+            name);
+    if (member != NULL) return member;
+    Symbol *base = sema_struct_base(sema, type);
+    if (base == NULL) return NULL;
+    char *inner_path = NULL;
+    member = sema_lookup_inherited_member(sema, base, name, &inner_path);
+    if (member != NULL && path != NULL) {
+        if (inner_path == NULL) asprintf(path, "base");
+        else asprintf(path, "base.%s", inner_path);
+    }
+    free(inner_path);
+    return member;
+}
+
+static int sema_inheritance_distance(SemanticAnalyzer *sema, char *derived,
+        char *base, char **path)
+{
+    if (path != NULL) *path = NULL;
+    Symbol *type = sema_lookup(sema, derived);
+    char *parts = NULL;
+    int distance = 0;
+    while (type != NULL && type->kind == SK_STRUCT && type->base_type != NULL) {
+        distance++;
+        if (parts == NULL) asprintf(&parts, "base");
+        else {
+            char *next = NULL;
+            asprintf(&next, "%s.base", parts);
+            free(parts);
+            parts = next;
+        }
+        if (strcmp(type->base_type, base) == 0) {
+            if (path != NULL) *path = parts;
+            else free(parts);
+            return distance;
+        }
+        type = sema_lookup(sema, type->base_type);
+    }
+    free(parts);
+    return 0;
+}
+
+static int sema_is_derived_from(SemanticAnalyzer *sema, char *derived,
+        char *base, char **path)
+{
+    return sema_inheritance_distance(sema, derived, base, path) > 0;
+}
+
 static int sema_function_signatures_equal(ASTNode *a, ASTNode *b)
 {
     int a_count = a->children == NULL ? 0 : a->children->size;
@@ -632,7 +691,8 @@ static void sema_refresh_overload_names(Symbol *group)
     }
 }
 
-static int sema_overload_candidate_score(ASTNode *function, ASTNode *call)
+static int sema_overload_candidate_score(SemanticAnalyzer *sema,
+        ASTNode *function, ASTNode *call)
 {
     int provided = call->children == NULL ? 0 : call->children->size;
     int expected = function->children == NULL ? 0 : function->children->size;
@@ -659,6 +719,14 @@ static int sema_overload_candidate_score(ASTNode *function, ASTNode *call)
             score++;
             continue;
         }
+        if (value->pointer_level == type->pointer_level) {
+            int distance = sema_inheritance_distance(sema,
+                    value->resolved_type, type->resolved_type, NULL);
+            if (distance > 0) {
+                score += distance;
+                continue;
+            }
+        }
         return -1;
     }
     return score;
@@ -673,7 +741,8 @@ static Symbol * sema_select_overload(SemanticAnalyzer *sema, Symbol *group,
     for (Symbol *candidate = group; candidate != NULL;
             candidate = candidate->overload_next) {
         if (candidate->function_node == NULL) continue;
-        int score = sema_overload_candidate_score(candidate->function_node, call);
+        int score = sema_overload_candidate_score(sema,
+                candidate->function_node, call);
         if (score < 0) continue;
         if (score < best_score) {
             best = candidate;
@@ -688,7 +757,8 @@ static Symbol * sema_select_overload(SemanticAnalyzer *sema, Symbol *group,
             sema_fill_default_arguments(sema, call, group->function_node,
                 token)) {
         best = group;
-        best_score = sema_overload_candidate_score(group->function_node, call);
+        best_score = sema_overload_candidate_score(sema,
+                group->function_node, call);
         if (best_score < 0) best = NULL;
     }
     if (ambiguous || best == NULL) {
@@ -698,6 +768,22 @@ static Symbol * sema_select_overload(SemanticAnalyzer *sema, Symbol *group,
         sema_report_error(sema, token, msg);
         free(msg);
         return NULL;
+    }
+    if (best->function_node != NULL) {
+        int count = call->children == NULL ? 0 : call->children->size;
+        int params = best->function_node->children == NULL ? 0 :
+                best->function_node->children->size;
+        for (int i = 0; i < count && i < params; i++) {
+            ASTNode *arg = array_list_get(call->children, i);
+            ASTNode *param = array_list_get(best->function_node->children, i);
+            char *path = NULL;
+            if (arg->right->resolved_type != NULL &&
+                    param->left->resolved_type != NULL &&
+                    arg->right->pointer_level == param->left->pointer_level &&
+                    sema_is_derived_from(sema, arg->right->resolved_type,
+                        param->left->resolved_type, &path))
+                arg->right->base_member = path;
+        }
     }
     return best;
 }
@@ -730,8 +816,8 @@ int resolve_pointer_level(SemanticAnalyzer *sema, ASTNode *node) {
     if (node->type == AST_MEMBER) {
         Symbol *struct_sym = sema_lookup(sema, node->left->resolved_type);
         if (struct_sym == NULL || struct_sym->nested_scope == NULL) return 0;
-        Symbol *field = sema_lookup_member(struct_sym->nested_scope,
-                                           node->right->token->text);
+        Symbol *field = sema_lookup_inherited_member(sema, struct_sym,
+                node->right->token->text, NULL);
         return field ? field->pointer_level : 0;
     }
     return 0;
@@ -1024,6 +1110,28 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
 
             Symbol *struct_symbol = sema_define(sema, scope_name, SK_STRUCT,
                                                 scope_name, 0, node->left->token);
+            if (node->base_type != NULL) {
+                Symbol *base = sema_lookup(sema, node->base_type);
+                if (base == NULL || base->kind != SK_STRUCT) {
+                    char *msg = NULL;
+                    asprintf(&msg, "Undefined base struct '%s'",
+                            node->base_type);
+                    sema_report_error(sema, node->left->token, msg);
+                    free(msg);
+                    free(scope_name);
+                    return 0;
+                }
+                if (strcmp(scope_name, node->base_type) == 0 ||
+                        sema_is_derived_from(sema, node->base_type, scope_name,
+                            NULL)) {
+                    sema_report_error(sema, node->left->token,
+                            "Circular struct inheritance");
+                    free(scope_name);
+                    return 0;
+                }
+                if (struct_symbol != NULL)
+                    struct_symbol->base_type = node->base_type;
+            }
             sema_scope_push(sema, scope_name);
             if (struct_symbol != NULL) {
                 struct_symbol->nested_scope = sema->current_scope;
@@ -1116,8 +1224,9 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                 return 0;
             }
 
-            Symbol *field = sema_lookup_member(struct_sym->nested_scope,
-                                               node->right->token->text);
+            char *base_path = NULL;
+            Symbol *field = sema_lookup_inherited_member(sema, struct_sym,
+                    node->right->token->text, &base_path);
 
             if (field == NULL) {
                 char *msg = NULL;
@@ -1158,6 +1267,7 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
 
             node->pointer_level = field->pointer_level;
             node->resolved_type = field->type_name;
+            node->base_member = base_path;
             break;
         }
         case AST_BLOCK: {
@@ -1851,8 +1961,9 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                 return 0;
             }
 
-            Symbol *method = sema_lookup_member(struct_sym->nested_scope,
-                                                node->right->token->text);
+            char *base_path = NULL;
+            Symbol *method = sema_lookup_inherited_member(sema, struct_sym,
+                    node->right->token->text, &base_path);
 
             if (method == NULL) {
                 char *msg = NULL;
@@ -1893,7 +2004,10 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
             if (method == NULL) return 0;
 
             node->take_address = base_pl == 0;
-            node->method_owner = struct_sym->name;
+            node->method_owner = strdup(method->function_node != NULL &&
+                    method->function_node->method_owner != NULL ?
+                    method->function_node->method_owner : struct_sym->name);
+            node->base_member = base_path;
             node->resolved_type = method->type_name;
             node->pointer_level = method->pointer_level;
             if (method->function_node != NULL)

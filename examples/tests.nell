@@ -3,9 +3,24 @@ import "stdio"
 import "lib.nell" as l
 import "lib2.nell" as l2
 
-struct Vector2 {
-    x: float;
-    y: float;
+struct Node {
+    name: int;
+}
+
+struct Node2D: Node {
+    position: Vector2;
+}
+
+struct Node3D: Node2D {
+    position: Vector2;
+}
+
+struct Node4D: Node3D {
+    position: Vector2;
+}
+
+func foo(node: Node) {
+    print(node.name);
 }
 
 func * (Vector2 v, int value) -> Vector2 {
@@ -24,6 +39,8 @@ func + (Vector2 left, Vector2 right) -> Vector2 {
 
 
 func main() -> int {
+    var n: Node3D *;
+    foo(n);
     var position: Vector2;
     var position2: Vector2;
     position += position2;

@@ -352,6 +352,8 @@ char * generate_code(ASTNode *node, int level)
 
             char *fields = NULL;
             char *methods = NULL;
+            if (node->base_type != NULL)
+                asprintf(&fields, "struct %s base;", node->base_type);
             for (int i = 0; i < node->children->size; i++) {
                 ASTNode *child = array_list_get(node->children, i);
                 char *code = generate_code(child, level);
@@ -395,7 +397,11 @@ char * generate_code(ASTNode *node, int level)
             char *member = generate_code(node->right, level);
             char *sep = node->auto_arrow ? "->" : node->token->text;
 
-            asprintf(&result, "%s%s%s", base, sep, member);
+            if (node->base_member != NULL)
+                asprintf(&result, "%s%s%s.%s", base, sep,
+                        node->base_member, member);
+            else
+                asprintf(&result, "%s%s%s", base, sep, member);
 
             free(base);
             free(member);
@@ -531,6 +537,14 @@ char * generate_code(ASTNode *node, int level)
             }
 
             char *receiver = generate_code(node->left, level);
+            if (node->base_member != NULL) {
+                char *converted = NULL;
+                asprintf(&converted, "(%s%s%s)", receiver,
+                        node->left->pointer_level > 0 ? "->" : ".",
+                        node->base_member);
+                free(receiver);
+                receiver = converted;
+            }
             char *params = NULL;
 
             if (node->take_address) {
@@ -569,7 +583,15 @@ char * generate_code(ASTNode *node, int level)
         }
         case AST_ARGUMENT: {
             char *code = generate_code(node->right, level);
-            asprintf(&result, "%s", code);
+            if (node->right->base_member != NULL) {
+                char *converted = NULL;
+                char *separator = node->right->pointer_level > 0 ? "->" : ".";
+                asprintf(&converted, "(%s%s%s)", code, separator,
+                        node->right->base_member);
+                result = converted;
+            } else {
+                asprintf(&result, "%s", code);
+            }
             free(code);
             break;
         }

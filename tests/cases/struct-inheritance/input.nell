@@ -1,0 +1,37 @@
+struct Base {
+    x: int;
+
+    func value() -> int {
+        return self.x;
+    }
+}
+
+struct Middle: Base {
+    middle: int;
+}
+
+struct Derived: Middle {
+    y: int;
+}
+
+func read_base(value: Base) -> int {
+    return value.value();
+}
+
+func depth(value: Base) -> int {
+    return 1;
+}
+
+func depth(value: Middle) -> int {
+    return 2;
+}
+
+func main() -> int {
+    var derived: Derived;
+    derived.x = 7;
+    derived.y = 3;
+    var inherited: int = derived.value();
+    var passed: int = read_base(derived);
+    var preferred: int = depth(derived);
+    return inherited + passed + preferred - 16;
+}
