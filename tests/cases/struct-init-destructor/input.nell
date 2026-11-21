@@ -15,7 +15,7 @@ struct Ponto {
 }
 
 func main() -> int {
-    var p: Ponto;
+    var p: Ponto = Ponto();
     print(p.x);
     print(p.y);
     return 0;

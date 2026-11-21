@@ -100,11 +100,13 @@ typedef struct ASTNode {
     char *base_type;
     char *base_member;
     int is_operator_overload;
+    int is_constructor;
     
     struct ASTNode *left;
     struct ASTNode *right;
     struct ASTNode *struct_def;
     ArrayList *children;
+    ArrayList *extensions;
     
     char *resolved_type;
 } ASTNode;
@@ -395,9 +397,9 @@ ArrayList * tokenize(char *source)
         tk.column = l.column;
 
         array_list_add(list, &tk);
-
+        if (tk.type == TOKEN_EOF) break;
         lexer_advance(&l);
-    } while(tk.type != TOKEN_EOF);
+    } while (1);
 
     return list;
 }

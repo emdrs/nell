@@ -6,6 +6,58 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+char * generate_code(ASTNode *node, int level);
+
+static int struct_member_count(ASTNode *struct_node)
+{
+    int count = struct_node == NULL || struct_node->children == NULL ? 0 :
+            struct_node->children->size;
+    for (int i = 0; struct_node != NULL && struct_node->extensions != NULL &&
+            i < struct_node->extensions->size; i++) {
+        ASTNode *extension = *(ASTNode **)array_list_get(struct_node->extensions, i);
+        if (extension != NULL && extension->children != NULL)
+            count += extension->children->size;
+    }
+    return count;
+}
+
+static ASTNode *struct_member_at(ASTNode *struct_node, int index)
+{
+    int base_count = struct_node == NULL || struct_node->children == NULL ? 0 :
+            struct_node->children->size;
+    if (index < base_count) return array_list_get(struct_node->children, index);
+    index -= base_count;
+    for (int i = 0; struct_node->extensions != NULL &&
+            i < struct_node->extensions->size; i++) {
+        ASTNode *extension = *(ASTNode **)array_list_get(struct_node->extensions, i);
+        int count = extension == NULL || extension->children == NULL ? 0 :
+                extension->children->size;
+        if (index < count) return array_list_get(extension->children, index);
+        index -= count;
+    }
+    return NULL;
+}
+
+static char *generate_struct_default_values(ASTNode *struct_node, int level)
+{
+    char *values = NULL;
+    for (int i = 0; i < struct_member_count(struct_node); i++) {
+        ASTNode *field = struct_member_at(struct_node, i);
+        if (field->type != AST_FIELD || field->children == NULL ||
+                field->children->size == 0)
+            continue;
+        char *value = generate_code(array_list_get(field->children, 0), level);
+        char *old = values;
+        if (values == NULL)
+            asprintf(&values, ".%s = %s", field->right->token->text, value);
+        else
+            asprintf(&values, "%s, .%s = %s", values,
+                    field->right->token->text, value);
+        free(old);
+        free(value);
+    }
+    return values;
+}
 
 char * read_all_file(char *path)
 {
@@ -222,8 +274,8 @@ char * generate_code(ASTNode *node, int level)
             if (value == NULL && node->left->pointer_level == 0 &&
                     node->left->is_struct && node->left->struct_def != NULL) {
                 ASTNode *struct_def = node->left->struct_def;
-                for (int i = 0; i < struct_def->children->size; i++) {
-                    ASTNode *field = array_list_get(struct_def->children, i);
+                for (int i = 0; i < struct_member_count(struct_def); i++) {
+                    ASTNode *field = struct_member_at(struct_def, i);
                     if (field->type != AST_FIELD || field->children == NULL ||
                             field->children->size == 0)
                         continue;
@@ -354,8 +406,8 @@ char * generate_code(ASTNode *node, int level)
             char *methods = NULL;
             if (node->base_type != NULL)
                 asprintf(&fields, "struct %s base;", node->base_type);
-            for (int i = 0; i < node->children->size; i++) {
-                ASTNode *child = array_list_get(node->children, i);
+            for (int i = 0; i < struct_member_count(node); i++) {
+                ASTNode *child = struct_member_at(node, i);
                 char *code = generate_code(child, level);
                 char **target = child->type == AST_FUNCTION ? &methods : &fields;
 
@@ -367,6 +419,63 @@ char * generate_code(ASTNode *node, int level)
                     free(old);
                 }
                 free(code);
+            }
+
+            for (int i = 0; i < struct_member_count(node); i++) {
+                ASTNode *initializer = struct_member_at(node, i);
+                if (initializer->type != AST_FUNCTION ||
+                        strcmp(initializer->token->text, "init") != 0)
+                    continue;
+
+                char *method_name = initializer->c_name;
+                int owns_method_name = method_name == NULL;
+                if (owns_method_name)
+                    asprintf(&method_name, "%s_init", name);
+                char *constructor_name = NULL;
+                asprintf(&constructor_name, "nell_construct_%s_%s", name,
+                        method_name);
+                char *params = NULL;
+                char *arguments = NULL;
+                for (int p = 0; initializer->children != NULL &&
+                        p < initializer->children->size; p++) {
+                    ASTNode *parameter = array_list_get(initializer->children, p);
+                    char *param_code = generate_code(parameter, level);
+                    char *param_old = params;
+                    if (params == NULL) asprintf(&params, "%s", param_code);
+                    else asprintf(&params, "%s, %s", params, param_code);
+                    free(param_old);
+                    free(param_code);
+
+                    char *arg_old = arguments;
+                    if (arguments == NULL)
+                        asprintf(&arguments, "%s", parameter->token->text);
+                    else asprintf(&arguments, "%s, %s", arguments,
+                            parameter->token->text);
+                    free(arg_old);
+                }
+                char *defaults = generate_struct_default_values(node, level);
+                char *call = NULL;
+                if (arguments == NULL)
+                    asprintf(&call, "%s(&value)", method_name);
+                else
+                    asprintf(&call, "%s(&value, %s)", method_name, arguments);
+                char *helper = NULL;
+                asprintf(&helper,
+                        "struct %s %s(%s) { struct %s value = { %s }; %s; return value; }",
+                        name, constructor_name,
+                        params == NULL ? "void" : params, name,
+                        defaults == NULL ? "0" : defaults, call);
+                char *old_methods = methods;
+                if (methods == NULL) asprintf(&methods, "%s", helper);
+                else asprintf(&methods, "%s %s", methods, helper);
+                free(old_methods);
+                if (owns_method_name) free(method_name);
+                free(constructor_name);
+                free(params);
+                free(arguments);
+                free(defaults);
+                free(call);
+                free(helper);
             }
 
             if (methods == NULL)
@@ -596,6 +705,14 @@ char * generate_code(ASTNode *node, int level)
             break;
         }
         case AST_CALL: {
+            if (node->is_constructor && node->c_name == NULL) {
+                char *defaults = generate_struct_default_values(
+                        node->struct_def, level);
+                asprintf(&result, "((struct %s){ %s })", node->resolved_type,
+                        defaults == NULL ? "0" : defaults);
+                free(defaults);
+                break;
+            }
             if (node->is_builtin) {
                 result = generate_builtin_call(node, level);
                 break;

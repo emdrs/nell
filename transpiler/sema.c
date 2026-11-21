@@ -1272,11 +1272,10 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                     return 0;
                 }
             }
-            // Append after semantic analysis so resolved C names and types are
-            // present in the copy stored on the struct declaration.
-            for (int i = 0; i < node->children->size; i++)
-                array_list_add(struct_node->children,
-                        array_list_get(node->children, i));
+            if (struct_node->extensions == NULL)
+                struct_node->extensions = array_list_create(sizeof(ASTNode *), 2);
+            ASTNode *extension = node;
+            array_list_add(struct_node->extensions, &extension);
             sema->current_scope = saved_scope;
             break;
         }
@@ -1632,20 +1631,6 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                         node->left->resolved_type, node->left->pointer_level,
                         node->token);
 
-            if (node->right == NULL && sema->current_return_type != NULL &&
-                    node->left->is_struct && node->left->pointer_level == 0) {
-                Symbol *init_method = sema_find_struct_method(sema,
-                        node->left->resolved_type, "init");
-                if (init_method == NULL)
-                    init_method = sema_find_struct_method(sema,
-                            node->left->resolved_type, "novo");
-
-                if (init_method != NULL &&
-                        !sema_add_auto_method_call(sema, node,
-                            node->token->text, init_method->name, node->token))
-                    return 0;
-            }
-
             break;
         }
         case AST_ASSIGNMENT: {
@@ -1896,6 +1881,98 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
         }
         case AST_CALL: {
             Symbol *symbol = sema_lookup(sema, node->token->text);
+
+            if (symbol == NULL) {
+                Symbol *imported_type = NULL;
+                for (int i = 0; sema->imports != NULL &&
+                        i < sema->imports->size; i++) {
+                    ImportEntry *entry = array_list_get(sema->imports, i);
+                    if (entry->path == NULL || entry->scope == NULL) continue;
+                    Symbol *candidate = sema_lookup_member(entry->scope,
+                            node->token->text);
+                    if (candidate == NULL || candidate->kind != SK_STRUCT)
+                        continue;
+                    if (imported_type != NULL && imported_type != candidate) {
+                        sema_report_error(sema, node->token,
+                                "Ambiguous imported type; use an import alias");
+                        return 0;
+                    }
+                    imported_type = candidate;
+                }
+                if (imported_type != NULL) {
+                    SymbolTable *saved_scope = sema->current_scope;
+                    sema->current_scope = sema->global_scope;
+                    symbol = sema_define(sema, imported_type->name, SK_STRUCT,
+                            imported_type->type_name, imported_type->pointer_level,
+                            node->token);
+                    sema->current_scope = saved_scope;
+                    if (symbol != NULL) {
+                        symbol->nested_scope = imported_type->nested_scope;
+                        symbol->struct_node = imported_type->struct_node;
+                        symbol->base_type = imported_type->base_type;
+                    }
+                }
+            }
+
+            if (symbol != NULL && symbol->kind == SK_STRUCT) {
+                for (int i = 0; i < node->children->size; i++)
+                    if (!sema_analize_node(sema,
+                                array_list_get(node->children, i)))
+                        return 0;
+
+                Symbol *initializer = sema_lookup_member(symbol->nested_scope,
+                        "init");
+                if (initializer == NULL) {
+                    if (node->children->size > 0) {
+                        sema_report_error(sema, node->token,
+                                "Struct has no matching init constructor");
+                        return 0;
+                    }
+                    node->is_constructor = 1;
+                    node->is_struct = 1;
+                    node->struct_def = symbol->struct_node;
+                    node->resolved_type = symbol->name;
+                    node->pointer_level = 0;
+                    break;
+                }
+
+                initializer = sema_select_overload(sema, initializer, node,
+                        node->token);
+                if (initializer == NULL) return 0;
+                if (initializer->function_node == NULL ||
+                        initializer->function_node->left->resolved_type == NULL ||
+                        strcmp(initializer->function_node->left->resolved_type,
+                            "void") != 0 ||
+                        initializer->function_node->left->pointer_level != 0) {
+                    sema_report_error(sema, node->token,
+                            "init constructor must return void");
+                    return 0;
+                }
+
+                if (!sema_fill_default_arguments(sema, node,
+                            initializer->function_node, node->token))
+                    return 0;
+                for (int i = 0; i < node->children->size; i++) {
+                    ASTNode *argument = array_list_get(node->children, i);
+                    if (argument->right->resolved_type == NULL &&
+                            !sema_analize_node(sema, argument))
+                        return 0;
+                }
+
+                ASTNode *init_function = initializer->function_node;
+                char *method_name = init_function->c_name;
+                if (method_name == NULL)
+                    asprintf(&method_name, "%s_init", init_function->method_owner);
+                asprintf(&node->c_name, "nell_construct_%s_%s", symbol->name,
+                        method_name);
+                if (init_function->c_name == NULL) free(method_name);
+                node->is_constructor = 1;
+                node->is_struct = 1;
+                node->struct_def = symbol->struct_node;
+                node->resolved_type = symbol->name;
+                node->pointer_level = 0;
+                break;
+            }
 
             if (symbol == NULL) {
                 int ambiguous = 0;

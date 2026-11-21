@@ -7,6 +7,6 @@ struct S {
 }
 
 func main() -> int {
-    var s: S;
+    var s: S = S();
     return 0;
 }
