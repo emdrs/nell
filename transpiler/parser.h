@@ -38,6 +38,7 @@ typedef enum {
     AST_INCREMENT,
     AST_IMPORT,
     AST_EXTENSION,
+    AST_NEW,
 
     AST_EMPTY, // for empty statements
 } ASTType;

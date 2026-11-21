@@ -101,6 +101,8 @@ typedef struct ASTNode {
     char *base_member;
     int is_operator_overload;
     int is_constructor;
+    int has_heap_constructor;
+    int has_value_constructor;
     
     struct ASTNode *left;
     struct ASTNode *right;

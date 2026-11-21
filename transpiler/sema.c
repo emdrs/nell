@@ -1820,6 +1820,9 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                     node->struct_def = symbol->struct_node;
                     node->resolved_type = symbol->name;
                     node->pointer_level = 0;
+                    symbol->struct_node->has_value_constructor = 1;
+                    asprintf(&node->c_name,
+                            "nell_construct_%s_default", symbol->name);
                     break;
                 }
 
@@ -1921,6 +1924,41 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                             array_list_get(node->children, i)))
                     return 0;
 
+            break;
+        }
+
+        case AST_NEW: {
+            if (!sema_analize_node(sema, node->left)) return 0;
+            if (node->left->type != AST_CALL || !node->left->is_constructor) {
+                sema_report_error(sema, node->token,
+                        "'new' must construct a struct value");
+                return 0;
+            }
+            Symbol *type = sema_lookup(sema, node->left->resolved_type);
+            if (type == NULL || type->kind != SK_STRUCT ||
+                    type->struct_node == NULL) {
+                sema_report_error(sema, node->token,
+                        "'new' target must be a defined struct");
+                return 0;
+            }
+            type->struct_node->has_heap_constructor = 1;
+            if (node->left->c_name != NULL &&
+                    strncmp(node->left->c_name, "nell_construct_", 15) == 0) {
+                char *old_name = node->left->c_name;
+                const char *suffix = old_name + strlen("nell_construct_") +
+                        strlen(type->name) + 1;
+                asprintf(&node->left->c_name, "nell_new_%s_%s", type->name,
+                        suffix);
+                free(old_name);
+            } else {
+                free(node->left->c_name);
+                asprintf(&node->left->c_name, "nell_new_%s_default", type->name);
+            }
+            node->left->pointer_level = 1;
+            node->resolved_type = type->name;
+            node->pointer_level = 1;
+            node->is_struct = 1;
+            node->struct_def = type->struct_node;
             break;
         }
 

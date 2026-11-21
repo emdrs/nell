@@ -469,12 +469,67 @@ char * generate_code(ASTNode *node, int level)
                 if (methods == NULL) asprintf(&methods, "%s", helper);
                 else asprintf(&methods, "%s %s", methods, helper);
                 free(old_methods);
+
+                if (node->has_heap_constructor) {
+                    char *heap_name = NULL;
+                    asprintf(&heap_name, "nell_new_%s_%s", name, method_name);
+                    char *heap_call = NULL;
+                    if (arguments == NULL)
+                        asprintf(&heap_call, "%s(value)", method_name);
+                    else
+                        asprintf(&heap_call, "%s(value, %s)", method_name,
+                                arguments);
+                    char *heap_helper = NULL;
+                    asprintf(&heap_helper,
+                            "struct %s * %s(%s) { struct %s * value = malloc(sizeof(struct %s)); if (value == NULL) return NULL; *value = (struct %s){ %s }; %s; return value; }",
+                            name, heap_name, params == NULL ? "void" : params,
+                            name, name, name, defaults == NULL ? "0" : defaults,
+                            heap_call);
+                    old_methods = methods;
+                    asprintf(&methods, "%s %s", methods, heap_helper);
+                    free(old_methods);
+                    free(heap_name);
+                    free(heap_call);
+                    free(heap_helper);
+                }
                 if (owns_method_name) free(method_name);
                 free(constructor_name);
                 free(params);
                 free(arguments);
                 free(defaults);
                 free(call);
+                free(helper);
+            }
+
+            int has_initializer = 0;
+            for (int i = 0; i < struct_member_count(node); i++) {
+                ASTNode *member = struct_member_at(node, i);
+                if (member->type == AST_FUNCTION &&
+                        strcmp(member->token->text, "init") == 0) {
+                    has_initializer = 1;
+                    break;
+                }
+            }
+            if (node->has_heap_constructor && !has_initializer) {
+                char *helper = NULL;
+                asprintf(&helper,
+                        "struct %s * nell_new_%s_default(void) { return malloc(sizeof(struct %s)); }",
+                        name, name, name);
+                char *old_methods = methods;
+                if (methods == NULL) asprintf(&methods, "%s", helper);
+                else asprintf(&methods, "%s %s", methods, helper);
+                free(old_methods);
+                free(helper);
+            }
+            if (node->has_value_constructor && !has_initializer) {
+                char *helper = NULL;
+                asprintf(&helper,
+                        "struct %s nell_construct_%s_default(void) { struct %s value; return value; }",
+                        name, name, name);
+                char *old_methods = methods;
+                if (methods == NULL) asprintf(&methods, "%s", helper);
+                else asprintf(&methods, "%s %s", methods, helper);
+                free(old_methods);
                 free(helper);
             }
 
@@ -735,6 +790,10 @@ char * generate_code(ASTNode *node, int level)
                     params == NULL ? "" : params);
             break;
         }
+        case AST_NEW: {
+            result = generate_code(node->left, level);
+            break;
+        }
         case AST_BREAK: {
             asprintf(&result, "break");
             break;
@@ -817,6 +876,19 @@ static void collect_includes(ASTNode *block, char **includes)
     }
 }
 
+static int ast_contains_new(ASTNode *node)
+{
+    if (node == NULL) return 0;
+    if (node->type == AST_NEW) return 1;
+    if (ast_contains_new(node->left) || ast_contains_new(node->right)) return 1;
+    for (int i = 0; node->children != NULL && i < node->children->size; i++)
+        if (ast_contains_new(array_list_get(node->children, i))) return 1;
+    for (int i = 0; node->extensions != NULL && i < node->extensions->size; i++)
+        if (ast_contains_new(*(ASTNode **)array_list_get(node->extensions, i)))
+            return 1;
+    return 0;
+}
+
 int main(int argc, char *argv[])
 {
     if (argc < 2) {
@@ -852,6 +924,14 @@ int main(int argc, char *argv[])
 
     char *includes = NULL;
     collect_includes(ast, &includes);
+
+    if (ast_contains_new(ast) &&
+            (includes == NULL || strstr(includes, "#include <stdlib.h>") == NULL)) {
+        char *old_includes = includes;
+        if (includes == NULL) asprintf(&includes, "#include <stdlib.h>\n");
+        else asprintf(&includes, "%s#include <stdlib.h>\n", includes);
+        free(old_includes);
+    }
 
     if (includes != NULL) {
         char *full_code = NULL;

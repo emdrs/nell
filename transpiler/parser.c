@@ -399,9 +399,27 @@ ASTNode * parse_group(Parser *p)
 
 int is_factor(Token *token) { return is_number(token) || is_identifier(token); }
 
+static ASTNode *parse_new(Parser *p)
+{
+    Token *keyword = parser_peek(p, 0);
+    if (keyword->type != TOKEN_NEW) return NULL;
+    parser_advance(p, 1);
+    ASTNode *constructor = parse_call(p);
+    if (constructor == NULL)
+        parser_set_error_and_abort(p, 1.0/2.0,
+                "'new' must be followed by a struct constructor call",
+                parser_peek(p, 0));
+
+    ASTNode *node = create_ast_node(AST_NEW);
+    node->token = keyword;
+    node->left = constructor;
+    return node;
+}
+
 ASTNode * parse_factor(Parser *p)
 {
     ParseFunction parses[] = {
+        parse_new,
         parse_call,
         parse_string,
         parse_number,
