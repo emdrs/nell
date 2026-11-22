@@ -26,6 +26,7 @@ struct NellTranslatorAPI {
 
 void nell_named_blocks_init(void);
 int nell_named_blocks_prepare_source(char *source, const char *include_dir);
+void nell_named_blocks_set_compiler(const char *path);
 int nell_named_block_try_lex(Lexer *lexer, Token *token);
 int nell_named_block_has(const char *name);
 NellNamedLexer nell_named_block_lexer(const char *name);

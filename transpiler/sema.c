@@ -1734,7 +1734,8 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
                 return 0;
             }
 
-            int is_void = strcmp(return_type, "void") == 0;
+            int is_void = strcmp(return_type, "void") == 0 &&
+                    sema->current_return_pointer_level == 0;
 
             if(is_void && node->right != NULL) {
                 sema_report_error(sema, node->right->token,

@@ -1,7 +1,7 @@
 #ifndef LIBS_H
 #define LIBS_H
 
-#define MAX_LIB_PARAMS 4
+#define MAX_LIB_PARAMS 6
 
 enum {
     LIB_FUNC_NORMAL,

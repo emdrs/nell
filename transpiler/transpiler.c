@@ -918,6 +918,7 @@ int main(int argc, char *argv[])
     if (source == NULL) return 1;
 
     nell_named_blocks_init();
+    nell_named_blocks_set_compiler(argv[0]);
     if (!nell_named_blocks_prepare_source(source, "transpiler")) return 1;
 
     ArrayList *tokens = tokenize(source);

@@ -1,0 +1,18 @@
+#run {
+    func collision_lexer(l: void*, api: void*) -> void* {
+        return lex_raw_block(l, "run");
+    }
+    func collision_parser(p: void*, api: void*) -> void* {
+        return create_named_block_node(p);
+    }
+    func collision_sema(s: void*, n: void*, api: void*) -> int {
+        return 1;
+    }
+    func collision_codegen(n: void*, level: int, api: void*) -> str {
+        return token_payload(ast_node_token(n));
+    }
+    func run_translator() {
+        register_named_block("run", "collision_lexer", "collision_parser",
+                "collision_sema", "collision_codegen");
+    }
+}
