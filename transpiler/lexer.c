@@ -1,5 +1,6 @@
 #include "lexer.h"
 #include "langb.h"
+#include "named_block.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -201,6 +202,9 @@ Token get_token(Lexer *l)
 {
     skip_whitespaces(l);
     skip_comment(l);
+
+    Token named;
+    if (nell_named_block_try_lex(l, &named)) return named;
 
     switch (l->ch) {
         case ',':  return (Token) { TOKEN_COMMA,     "," };

@@ -62,6 +62,7 @@ typedef enum {
     TOKEN_OR,             // ||
     TOKEN_AND,            // &&
     TOKEN_AMPERSAND,      // &
+    TOKEN_NAMED_BLOCK,
 } TokenType;
 
 #endif

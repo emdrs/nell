@@ -1,8 +1,11 @@
 #include "lexer.h"
 #include "parser.h"
+#include "named_block.h"
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+
+static ASTNode *parse_named_block(Parser *p);
 
 void print_indent(int level) { for (int i = 0; i < level; i++) printf("  "); }
 
@@ -821,7 +824,12 @@ ASTNode * parse_function(Parser *p)
     node->left = type;
     node->token = name->token;
     node->children = parameters;
-    node->right = parse_block(p);
+    if (parser_peek(p, 0)->type == TOKEN_NAMED_BLOCK) {
+        node->right = parse_named_block(p);
+        node->right->is_named_function_body = 1;
+    } else {
+        node->right = parse_block(p);
+    }
 
     return node;
 
@@ -1434,9 +1442,23 @@ ASTNode * parse_member(Parser *p)
     return node;
 }
 
+static ASTNode *parse_named_block(Parser *p)
+{
+    Token *token = parser_peek(p, 0);
+    if (token->type != TOKEN_NAMED_BLOCK) return NULL;
+    NellNamedParser callback = nell_named_block_parser(token->text);
+    if (callback == NULL) {
+        parser_set_error_and_abort(p, 1.0/2.0,
+                "No parser registered for named block", token);
+        return NULL;
+    }
+    return callback(p, nell_translator_api());
+}
+
 ASTNode * parse_statement(Parser *p)
 {
     ParseFunction parses[] = {
+        parse_named_block,
         parse_operator_overload,
         parse_import,
         parse_function,

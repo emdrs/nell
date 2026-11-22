@@ -3,6 +3,7 @@
 #include "lexer.h"
 #include "parser.h"
 #include "libs.h"
+#include "named_block.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -261,6 +262,8 @@ void sema_process_import(SemanticAnalyzer *sema, ASTNode *node)
         free(msg);
         return;
     }
+
+    if (!nell_named_blocks_prepare_source(source, "transpiler")) return;
 
     ArrayList *tokens = tokenize(source);
     ASTNode *ast = parse(tokens, source, path);
@@ -2114,6 +2117,12 @@ int sema_analize_node(SemanticAnalyzer *sema, ASTNode *node)
         }
         case AST_IMPORT: {
             sema_process_import(sema, node);
+            break;
+        }
+        case AST_NAMED_BLOCK: {
+            NellNamedSema callback = nell_named_block_sema(node->token->text);
+            if (callback == NULL ||
+                    !callback(sema, node, nell_translator_api())) return 0;
             break;
         }
         default: {

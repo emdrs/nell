@@ -45,6 +45,40 @@ extension Vector2 {
     }
 }
 
+#run {
+    static Token c_lexer(Lexer *lexer, NellTranslatorAPI *api) {
+        return api->lex_raw_block(lexer, "C");
+    }
+
+    static ASTNode *c_parser(Parser *parser, NellTranslatorAPI *api) {
+        Token *token = api->parser_peek(parser, 0);
+        ASTNode *node = api->create_ast_node(AST_NAMED_BLOCK);
+        node->token = token;
+        api->parser_advance(parser, 1);
+        return node;
+    }
+
+    static int c_sema(SemanticAnalyzer *sema, ASTNode *node, NellTranslatorAPI *api) {
+        return 1;
+    }
+
+    static char *c_codegen(ASTNode *node, int level, NellTranslatorAPI *api) {
+        return strdup(node->token->payload);
+    }
+
+    void nell_run(NellTranslatorAPI *api) {
+        api->register_named_block(api->context, "C", c_lexer, c_parser,
+                c_sema, c_codegen);
+    }
+}
+
+func test() C {
+    int a = 10;
+    int b = 20;
+
+    printf("sum: %d\n", a + b);
+}
+
 func main() -> int {
     var n: Node3D;
     foo(n);
@@ -54,6 +88,9 @@ func main() -> int {
     position *= 2;
     print(position.magnitude());
     position.show_age();
+
+    test();
+
     return 0;
 }
 

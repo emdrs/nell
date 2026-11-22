@@ -30,6 +30,7 @@ typedef struct token {
     char *text;
     unsigned int line;
     unsigned int column;
+    char *payload;
 } Token;
 
 void token_show(Token *token); // YOU NEED TO IMPLEMENT THIS FUNCTION.
@@ -103,6 +104,7 @@ typedef struct ASTNode {
     int is_constructor;
     int has_heap_constructor;
     int has_value_constructor;
+    int is_named_function_body;
     
     struct ASTNode *left;
     struct ASTNode *right;

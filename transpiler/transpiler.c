@@ -2,6 +2,7 @@
 #include "lexer.h"
 #include "parser.h"
 #include "libs.h"
+#include "named_block.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -825,6 +826,18 @@ char * generate_code(ASTNode *node, int level)
             asprintf(&result, "");
             break;
         }
+        case AST_NAMED_BLOCK: {
+            NellNamedCodegen callback = nell_named_block_codegen(node->token->text);
+            char *body = callback == NULL ? strdup("") :
+                    callback(node, level, nell_translator_api());
+            if (node->is_named_function_body) {
+                asprintf(&result, "{ %s }", body);
+                free(body);
+            } else {
+                result = body;
+            }
+            break;
+        }
         default: {
             printf("NOT IMPLEMENTED TRANSLATION.\n");
         }
@@ -903,6 +916,9 @@ int main(int argc, char *argv[])
     char *source = read_all_file(argv[1]);
 
     if (source == NULL) return 1;
+
+    nell_named_blocks_init();
+    if (!nell_named_blocks_prepare_source(source, "transpiler")) return 1;
 
     ArrayList *tokens = tokenize(source);
 
