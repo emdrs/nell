@@ -1,68 +1,73 @@
 #ifndef LEXER_H
 #define LEXER_H
 
+#include <stddef.h>
+#include "utils.h"
+
 typedef enum {
-    TOKEN_IDENTIFIER,     /*NEEDED*/
-    TOKEN_INT,            /*NEEDED*/
-    TOKEN_FLOAT,          /*NEEDED*/
-    TOKEN_STRING,         /*NEEDED*/
-    TOKEN_EOF,            /*NEEDED*/
-    TOKEN_SEMICOLON,      // ;
-    TOKEN_COLON,          // :
-    TOKEN_COLON_ASSIGN,   // :=
-    TOKEN_ASSIGN,         // =
-    TOKEN_EQUALS,         // ==
-    TOKEN_NOT_EQUALS,     // !=
-    TOKEN_BANG,           // !
-    TOKEN_GREATER,        // >
-    TOKEN_LESS,           // <
-    TOKEN_GREATER_EQUALS, // >=
-    TOKEN_LESS_EQUALS,    // <=
-    TOKEN_PLUS_ASSIGN,    // +=
-    TOKEN_MINUS_ASSIGN,   // -=
-    TOKEN_STAR_ASSIGN,    // *=
-    TOKEN_SLASH_ASSIGN,   // /=
-    TOKEN_PLUS,           // +
-    TOKEN_INCREMENT,      // ++
-    TOKEN_MINUS,          // -
-    TOKEN_DECREMENT,      // --
-    TOKEN_ARROW,          // ->
-    TOKEN_STAR,           // *
-    TOKEN_SLASH,          // /
-    TOKEN_LBRACE,         // {
-    TOKEN_RBRACE,         // }
-    TOKEN_LPAREN,         // (
-    TOKEN_RPAREN,         // )
-    TOKEN_VAR,            // var
-    TOKEN_LET,            // let
-    TOKEN_FUNC,           // func
-    TOKEN_IF,             // if
-    TOKEN_ELSE,           // else
-    TOKEN_WHILE,          // while
-    TOKEN_DO,             // do
-    TOKEN_FOR,            // for
-    TOKEN_SWITCH,         // switch
-    TOKEN_BREAK,          // break
-    TOKEN_CONTINUE,       // continue
-    TOKEN_CASE,           // case
-    TOKEN_DEFAULT,        // default
-    TOKEN_RETURN,         // return
-    TOKEN_STRUCT,         // struct
-    TOKEN_EXTENSION,      // extension
-    TOKEN_NEW,            // new
-    TOKEN_TYPEDEF,        // typedef
-    TOKEN_IMPORT,         // import
-    TOKEN_AS,             // as
-    TOKEN_COMMA,          // ,
-    TOKEN_DOT,            // .
-    TOKEN_DOUBLE_DOT,     // ..
-    TOKEN_GREATER_DOT,    // >.
-    TOKEN_DOT_LESS,       // .<
-    TOKEN_GREATER_LESS,   // ><
-    TOKEN_OR,             // ||
-    TOKEN_AND,            // &&
-    TOKEN_AMPERSAND,      // &
+    TOKEN_EOF,
+    TOKEN_ERROR,
+    TOKEN_IDENTIFIER,
+    TOKEN_INT,
+    TOKEN_FLOAT,
+    TOKEN_STRING,
     TOKEN_NAMED_BLOCK,
+    TOKEN_KW_VAR
 } TokenType;
+
+/*================================== LEXER ==================================*/
+
+typedef struct {
+    const char *source;  /* Código */
+    size_t length;       /* Tamanho do código */
+    size_t pos;          /* Posição atual no código */
+    unsigned int line;   /* Linha atual */
+    unsigned int column; /* Coluna atual */
+} Lexer;
+
+typedef struct token Token;
+
+void lexer_init(Lexer *l, const char *source); /* Inicializa o Lexer */
+Token lexer_next(Lexer *l);                    /* Captura o próximo Token */
+int lexer_peek(const Lexer *l, size_t offset); /* Captura o próximo caractere do source */
+void lexer_advance(Lexer *l);                  /* Avança para o próximo caractere */
+
+/*================================== TOKEN ==================================*/
+
+struct token {
+    TokenType kind;
+
+    const char *text;    /* Ponteiro de início no source */
+    size_t length;       /* Quantidade a partir do inicio */
+    size_t offset;       /* Distância do início do source */
+    unsigned int line;   /* Linha do código */
+    unsigned int column; /* Coluna do código */
+
+    /* Named Block */
+    List token_list;     /* Lista dos tokens */
+};
+
+Token make_token(const Lexer *l, TokenType kind, size_t start, unsigned line,
+                 unsigned column);
+const char *token_kind_name(TokenType kind); /* "IDENTIFIER", "EOF"... para debug/printf */
+
+/*================================ KEYWORDS =================================*/
+
+typedef struct { const char *text; TokenType kind; } Keyword;
+TokenType lookup_keyword(const char *text, size_t length);
+
+/*================================== TOOLS ==================================*/
+
+int is_digit(int c);       /* 0-9 */
+int is_space(int c);       /* ' ' '\t' '\n' '\r' */
+int is_ident_start(int c); /* Início do identifier: a-z A-Z _ */
+int is_ident_part(int c);  /* Meio do identifier: a-z A-Z _ 0-9 */
+
+void skip_trivia(Lexer *l);
+
+/*=================================== LEX ===================================*/
+
+Token lex_number(Lexer *l, size_t start, unsigned line, unsigned col);
+Token lex_string(Lexer *l, size_t start, unsigned line, unsigned col);
 
 #endif

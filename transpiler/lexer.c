@@ -1,363 +1,196 @@
 #include "lexer.h"
-#include "langb.h"
-#include "named_block.h"
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
-void token_show(Token *token)
-{
-    switch (token->type) {
-        case TOKEN_VAR:
-            printf("VAR");
-            break;
-        case TOKEN_LET:
-            printf("LET");
-            break;
-        case TOKEN_FUNC:
-            printf("FUNC");
-            break;
-        case TOKEN_IDENTIFIER:
-            printf("IDENTIFIER(%s)", token->text);
-            break;
-        case TOKEN_INT:
-            printf("INT(%s)", token->text);
-            break;
-        case TOKEN_FLOAT:
-            printf("FLOAT(%s)", token->text);
-            break;
-        case TOKEN_STRING:
-            printf("STRING(%s)", token->text);
-            break;
-        case TOKEN_ASSIGN:
-            printf("ASSIGN");
-            break;
-        case TOKEN_PLUS_ASSIGN:
-            printf("PLUS_ASSIGN");
-            break;
-        case TOKEN_MINUS_ASSIGN:
-            printf("MINUS_ASSIGN");
-            break;
-        case TOKEN_STAR_ASSIGN:
-            printf("STAR_ASSIGN");
-            break;
-        case TOKEN_SLASH_ASSIGN:
-            printf("SLASH_ASSIGN");
-            break;
-        case TOKEN_SEMICOLON:
-            printf("SEMICOLON");
-            break;
-        case TOKEN_COLON:
-            printf("COLON");
-            break;
-        case TOKEN_EOF:
-            printf("EOF");
-            break;
-        case TOKEN_PLUS:
-            printf("PLUS");
-            break;
-        case TOKEN_MINUS:
-            printf("MINUS");
-            break;
-        case TOKEN_STAR:
-            printf("STAR");
-            break;
-        case TOKEN_SLASH:
-            printf("SLASH");
-            break;
-        case TOKEN_LBRACE:
-            printf("LBRACE");
-            break;
-        case TOKEN_RBRACE:
-            printf("RBRACE");
-            break;
-        case TOKEN_INCREMENT:
-            printf("INCREMENT");
-            break;
-        case TOKEN_DECREMENT:
-            printf("DECREMENT");
-            break;
-        case TOKEN_EQUALS:
-            printf("EQUALS");
-            break;
-        case TOKEN_NOT_EQUALS:
-            printf("NOT_EQUALS");
-            break;
-        case TOKEN_BANG:
-            printf("BANG");
-            break;
-        case TOKEN_GREATER:
-            printf("GREATER");
-            break;
-        case TOKEN_LESS:
-            printf("LESS");
-            break;
-        case TOKEN_GREATER_EQUALS:
-            printf("GREATER_EQUALS");
-            break;
-        case TOKEN_LESS_EQUALS:
-            printf("LESS_EQUALS");
-            break;
-        case TOKEN_LPAREN:
-            printf("LPAREN");
-            break;
-        case TOKEN_RPAREN:
-            printf("RPAREN");
-            break;
-        case TOKEN_IF:
-            printf("IF");
-            break;
-        case TOKEN_ELSE:
-            printf("ELSE");
-            break;
-        case TOKEN_WHILE:
-            printf("WHILE");
-            break;
-        case TOKEN_DO:
-            printf("DO");
-            break;
-        case TOKEN_FOR:
-            printf("FOR");
-            break;
-        case TOKEN_DOT:
-            printf("DOT");
-            break;
-        case TOKEN_DOUBLE_DOT:
-            printf("DOUBLE_DOT");
-            break;
-        case TOKEN_GREATER_DOT:
-            printf("GREATER_DOT");
-            break;
-        case TOKEN_DOT_LESS:
-            printf("DOT_LESS");
-            break;
-        case TOKEN_GREATER_LESS:
-            printf("GREATER_LESS");
-            break;
-        case TOKEN_OR:
-            printf("OR");
-            break;
-        case TOKEN_AND:
-            printf("AND");
-            break;
-        case TOKEN_RETURN:
-            printf("RETURN");
-            break;
-        case TOKEN_STRUCT:
-            printf("STRUCT");
-            break;
-        case TOKEN_EXTENSION:
-            printf("EXTENSION");
-            break;
-        case TOKEN_NEW:
-            printf("NEW");
-            break;
-        case TOKEN_TYPEDEF:
-            printf("TYPEDEF");
-            break;
-        case TOKEN_COMMA:
-            printf("COMMA");
-            break;
-        case TOKEN_BREAK:
-            printf("BREAK");
-            break;
-        case TOKEN_CASE:
-            printf("CASE");
-            break;
-        case TOKEN_AMPERSAND:
-            printf("AMPERSAND");
-            break;
-        case TOKEN_DEFAULT:
-            printf("DEFAULT");
-            break;
-        case TOKEN_IMPORT:
-            printf("IMPORT");
-            break;
-        case TOKEN_AS:
-            printf("AS");
+static const Keyword keywords[] = {
+    { "var", TOKEN_KW_VAR },
+};
+
+/*================================== LEXER ==================================*/
+
+void lexer_init(Lexer *l, const char *source) {
+    l->source = source;
+    l->length = strlen(source);
+    l->pos    = 0;
+    l->line   = 1;
+    l->column = 1;
+}
+
+int lexer_peek(const Lexer *l, size_t offset) {
+    size_t i = l->pos + offset;
+    if (i >= l->length) return -1;           // fim do source
+    return (unsigned char)l->source[i];
+}
+
+void lexer_advance(Lexer *l) {
+    int c = lexer_peek(l, 0);
+    if (c == -1) return;                     // não passa do fim
+    l->pos++;
+    if (c == '\n') {
+        l->line++;
+        l->column = 1;
+    } else {
+        l->column++;
+    }
+}
+
+Token lexer_next(Lexer *l) {
+    skip_trivia(l);
+
+    size_t   start = l->pos;
+    unsigned line  = l->line;
+    unsigned col   = l->column;
+    int c = lexer_peek(l, 0);
+
+    if (c == -1)
+        return make_token(l, TOKEN_EOF, start, line, col);
+
+    if (is_digit(c))
+        return lex_number(l, start, line, col);
+
+    if (c == '"')
+        return lex_string(l, start, line, col);
+
+    if (is_ident_start(c)) {
+        while (is_ident_part(lexer_peek(l, 0)))
+            lexer_advance(l);
+        Token t = make_token(l, TOKEN_IDENTIFIER, start, line, col);
+        t.kind = lookup_keyword(t.text, t.length);
+        return t;
+    }
+
+    lexer_advance(l);
+    return make_token(l, TOKEN_ERROR, start, line, col);
+}
+
+/*================================== TOKEN ==================================*/
+
+Token make_token(const Lexer *l, TokenType kind, size_t start, unsigned line,
+                 unsigned column) {
+    Token t;
+    t.kind   = kind;
+    t.text   = l->source + start;
+    t.length = l->pos - start;
+    t.offset = start;
+    t.line   = line;
+    t.column = column;
+    return t;
+}
+
+const char *token_kind_name(TokenType kind) {
+    switch (kind) {
+        case TOKEN_EOF:         return "EOF";
+        case TOKEN_ERROR:       return "ERROR";
+        case TOKEN_IDENTIFIER:  return "IDENTIFIER";
+        case TOKEN_INT:         return "INT";
+        case TOKEN_FLOAT:       return "FLOAT";
+        case TOKEN_STRING:      return "STRING";
+        case TOKEN_KW_VAR:      return "KW_VAR";
+        case TOKEN_NAMED_BLOCK: return "NAMED_BLOCK";
+    }
+    return "UNKNOWN";
+}
+
+/*================================ KEYWORDS =================================*/
+
+TokenType lookup_keyword(const char *text, size_t length) {
+    for (size_t i = 0; i < sizeof keywords / sizeof keywords[0]; i++) {
+        if (strlen(keywords[i].text) == length &&
+            memcmp(keywords[i].text, text, length) == 0)
+            return keywords[i].kind;
+    }
+    return TOKEN_IDENTIFIER;
+}
+
+/*================================== TOOLS ==================================*/
+
+int is_digit(int c) { return c >= '0' && c <= '9'; }
+int is_space(int c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+
+int is_ident_start(int c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+int is_ident_part(int c)  { return is_ident_start(c) || is_digit(c); }
+
+void skip_trivia(Lexer *l) {
+    while (1) {
+        int c = lexer_peek(l, 0);
+
+        if (is_space(c)) { // Pula espaços em branco
+            lexer_advance(l); // ' '
+        }
+        else if (c == '/' && lexer_peek(l, 1) == '/') {/* até o fim da linha */
+            while (lexer_peek(l, 0) != -1 && lexer_peek(l, 0) != '\n')
+                lexer_advance(l);
+        }
+        else if (c == '/' && lexer_peek(l, 1) == '*') { /* ... */
+            lexer_advance(l); // '/'
+            lexer_advance(l); // '*'
+            while (lexer_peek(l, 0) != -1 &&
+                   !(lexer_peek(l, 0) == '*' && lexer_peek(l, 1) == '/'))
+                lexer_advance(l);
+            if (lexer_peek(l, 0) != -1) { // consome */ final
+                lexer_advance(l); // '*'
+                lexer_advance(l); // '/'
+            }
+        }
+        else {
             break;
         }
-}
-
-void skip_whitespaces(Lexer *l)
-{
-    while (l->ch == ' ' || l->ch == '\n' || l->ch == '\t') lexer_advance(l);
-}
-
-void skip_comment(Lexer *l)
-{
-    if (l->ch == '/' && l->next_ch == '/') {
-        while (l->ch != '\n' && l->ch != '\0') lexer_advance(l);
-        skip_whitespaces(l);
-    }
-    if (l->ch == '/' && l->next_ch == '*') {
-        while (l->ch != '*' || l->next_ch != '/') lexer_advance(l);
-        lexer_advance(l); // *
-        lexer_advance(l); // /
-        skip_whitespaces(l);
     }
 }
 
-Token get_token(Lexer *l)
-{
-    skip_whitespaces(l);
-    skip_comment(l);
+/*=================================== LEX ===================================*/
 
-    Token named;
-    if (nell_named_block_try_lex(l, &named)) return named;
+Token lex_number(Lexer *l, size_t start, unsigned line, unsigned col) {
+    TokenType kind = TOKEN_INT;
 
-    switch (l->ch) {
-        case ',':  return (Token) { TOKEN_COMMA,     "," };
-        case ';':  return (Token) { TOKEN_SEMICOLON, ";" };
-        case '{':  return (Token) { TOKEN_LBRACE,    "{" };
-        case '}':  return (Token) { TOKEN_RBRACE,    "}" };
-        case '(':  return (Token) { TOKEN_LPAREN,    "(" };
-        case ')':  return (Token) { TOKEN_RPAREN,    ")" };
-        case '\0': return (Token) { TOKEN_EOF,        "" };
-    }
-
-    if (l->ch == '|' && l->next_ch == '|') {
+    while (is_digit(lexer_peek(l, 0)))
         lexer_advance(l);
-        return (Token){ TOKEN_OR, "||" };
-    }
-    if (l->ch == '&') {
-        if (l->next_ch == '&') {
-            lexer_advance(l);
-            return (Token){ TOKEN_AND, "&&" };
-        }
-        return (Token){ TOKEN_AMPERSAND, "&" };
-    }
 
-    if(l->ch == ':') {
-        if (l->next_ch == '=') {
+    // só é float se o '.' for seguido de dígito (evita "1.foo" ou "1..2")
+    if (lexer_peek(l, 0) == '.' && is_digit(lexer_peek(l, 1))) {
+        kind = TOKEN_FLOAT;
+        lexer_advance(l); // .
+        while (is_digit(lexer_peek(l, 0)))
             lexer_advance(l);
-            return (Token){ TOKEN_COLON_ASSIGN, ":=" };
-        }
-
-        return (Token) { TOKEN_COLON, ":" };
     }
 
-    if (l->ch == '+') {
-        if (l->next_ch == '+') {
-            lexer_advance(l);
-            return (Token){ TOKEN_INCREMENT, "++" };
+    // expoente opcional: e10, E-3, e+5
+    int e = lexer_peek(l, 0);
+    if (e == 'e' || e == 'E') {
+        int n = lexer_peek(l, 1);
+        int has_sign = (n == '+' || n == '-');
+        if (is_digit(has_sign ? lexer_peek(l, 2) : n)) {
+            kind = TOKEN_FLOAT;
+            lexer_advance(l); // e
+            if (has_sign) lexer_advance(l); // + ou -
+            while (is_digit(lexer_peek(l, 0)))
+                lexer_advance(l);
         }
-        if (l->next_ch == '=') {
-            lexer_advance(l);
-            return (Token){ TOKEN_PLUS_ASSIGN, "+=" };
-        }
-        return (Token){ TOKEN_PLUS, "+" };
     }
 
-    if (l->ch == '-') {
-        if (l->next_ch == '-') {
+    return make_token(l, kind, start, line, col);
+}
+
+Token lex_string(Lexer *l, size_t start, unsigned line, unsigned col) {
+    lexer_advance(l); // "
+
+    while (1) {
+        int c = lexer_peek(l, 0);
+
+        if (c == -1 || c == '\n') // não fechou
+            return make_token(l, TOKEN_ERROR, start, line, col);
+
+        if (c == '\\') { // pula o próximo char
             lexer_advance(l);
-            return (Token){ TOKEN_DECREMENT, "--" };
+            if (lexer_peek(l, 0) != -1)
+                lexer_advance(l);
+            continue;
         }
-        if (l->next_ch == '=') {
-            lexer_advance(l);
-            return (Token){ TOKEN_MINUS_ASSIGN, "-=" };
-        }
-        if (l->next_ch == '>') {
-            lexer_advance(l);
-            return (Token){ TOKEN_ARROW, "->" };
-        }
-        return (Token){ TOKEN_MINUS, "-" };
+
+        lexer_advance(l);
+        if (c == '"') break;
     }
 
-    if (l->ch == '*') {
-        if (l->next_ch == '=') {
-            lexer_advance(l);
-            return (Token){ TOKEN_STAR_ASSIGN, "*=" };
-        }
-        return (Token){ TOKEN_STAR, "*" };
-    }
-
-    if (l->ch == '/') {
-        if (l->next_ch == '=') {
-            lexer_advance(l);
-            return (Token){ TOKEN_SLASH_ASSIGN, "/=" };
-        }
-        return (Token){ TOKEN_SLASH, "/" };
-    }
-
-    if (l->ch == '"') return get_string(l);
-
-    if (l->ch == '>') {
-        if (l->next_ch == '=') {
-            lexer_advance(l);
-            return (Token){ TOKEN_GREATER_EQUALS, ">=" };
-        }
-        if (l->next_ch == '.') {
-            lexer_advance(l);
-            return (Token){ TOKEN_GREATER_DOT, ">." };
-        }
-        if (l->next_ch == '<') {
-            lexer_advance(l);
-            return (Token){ TOKEN_GREATER_LESS, "><" };
-        }
-        return (Token){ TOKEN_GREATER, ">" };
-    }
-    
-    if (l->ch == '<') {
-        if (l->next_ch == '=') {
-            lexer_advance(l);
-            return (Token){ TOKEN_LESS_EQUALS, "<=" };
-        }
-        return (Token){ TOKEN_LESS, "<" };
-    }
-
-    if (l->ch == '=') {
-        if (l->next_ch == '=') {
-            lexer_advance(l);
-            return (Token){ TOKEN_EQUALS, "==" };
-        }
-        return (Token){ TOKEN_ASSIGN, "=" };
-    }
-
-    if (l->ch == '!') {
-        if (l->next_ch == '=') {
-            lexer_advance(l);
-            return (Token){ TOKEN_NOT_EQUALS, "!=" };
-        }
-        return (Token){ TOKEN_BANG, "!" };
-    }
-
-    if (l->ch == '.') {
-        if (l->next_ch == '.') {
-            lexer_advance(l);
-            return (Token){ TOKEN_DOUBLE_DOT, ".." };
-        }
-        if (l->next_ch == '<') {
-            lexer_advance(l);
-            return (Token){ TOKEN_DOT_LESS, ".<" };
-        }
-        return (Token){ TOKEN_DOT, "." };
-    }
-
-    if (is_keyword(l, "var"))      return (Token){ TOKEN_VAR,           "var" };
-    if (is_keyword(l, "let"))      return (Token){ TOKEN_LET,           "let" };
-    if (is_keyword(l, "func"))     return (Token){ TOKEN_FUNC,         "func" };
-    if (is_keyword(l, "if"))       return (Token){ TOKEN_IF,             "if" };
-    if (is_keyword(l, "else"))     return (Token){ TOKEN_ELSE,         "else" };
-    if (is_keyword(l, "while"))    return (Token){ TOKEN_WHILE,       "while" };
-    if (is_keyword(l, "do"))       return (Token){ TOKEN_DO,             "do" };
-    if (is_keyword(l, "for"))      return (Token){ TOKEN_FOR,           "for" };
-    if (is_keyword(l, "case"))     return (Token){ TOKEN_CASE,         "case" };
-    if (is_keyword(l, "default"))  return (Token){ TOKEN_DEFAULT,   "default" };
-    if (is_keyword(l, "return"))   return (Token){ TOKEN_RETURN,     "return" };
-    if (is_keyword(l, "break"))    return (Token){ TOKEN_BREAK,       "break" };
-    if (is_keyword(l, "continue")) return (Token){ TOKEN_CONTINUE, "continue" };
-    if (is_keyword(l, "struct"))   return (Token){ TOKEN_STRUCT,     "struct" };
-    if (is_keyword(l, "extension")) return (Token){ TOKEN_EXTENSION, "extension" };
-    if (is_keyword(l, "new"))       return (Token){ TOKEN_NEW,       "new" };
-    if (is_keyword(l, "typedef"))  return (Token){ TOKEN_TYPEDEF,   "typedef" };
-    if (is_keyword(l, "import"))   return (Token){ TOKEN_IMPORT,     "import" };
-    if (is_keyword(l, "as"))       return (Token){ TOKEN_AS,             "as" };
-
-    if (is_digit(l->ch)) return get_number(l);
-    if (is_char(l->ch)) return get_identifier(l);
-
-    printf("Unexpected character: '%c'", l->ch);
-    exit(1);
+    return make_token(l, TOKEN_STRING, start, line, col);
 }
