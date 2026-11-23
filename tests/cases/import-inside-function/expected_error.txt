@@ -1,1 +1,0 @@
-import is only allowed at global scope

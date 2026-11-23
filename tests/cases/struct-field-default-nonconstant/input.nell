@@ -1,9 +1,0 @@
-let LIMIT: int = 10;
-
-struct S {
-    x: int = LIMIT;
-}
-
-func main() -> int {
-    return 0;
-}

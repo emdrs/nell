@@ -10,22 +10,21 @@
 
 # Variáveis
 
-var nome: tipo; // Sem inicialização
-var nome: tipo = valor;
+var nome: tipo;         // Sem inicialização
+var nome: tipo = valor; // Com inicialização
 var nome := valor
 
-num := 10 // Entende que é int
+num := 10     // Entende que é int
 num: i64 = 10 // Especifica que é int 64 bits
 
 # Constantes
 
 let nome: tipo = valor
-let nome := valor
+let nome := valor // Tipo inferido
 
 # Ponteiros
 
 var nome: tipo* = valor
-
 var num: int* = alloc(int, 3)
 
 # Alguns tipos
@@ -34,13 +33,11 @@ var num: int* = alloc(int, 3)
 - float
 Talvez variações: i32, f16...
 - str
-- Vector2
-- Vector3
 
 ## Arrays
 nome: tipo[tamanho]
-nome: int[3] = [10, 20, 30] // Talvez um alias para 
-nome := [10, 20, 30] // Isso define uma lista
+nome: int[3] = [10, 20, 30]
+nome := [10, 20, 30]
 
 ## Lista dinâmica
 
@@ -59,9 +56,6 @@ nome := ["a": 10, "b": 20]
 
 if condicao { } else if condicao { } else { }
 if a == 10 { } else if a == 5 { } else { }
-
-// Variáveis usadas somente no escopo
-if valor := x { } else if a == 5 { } else { }
 
 // Switch case
 
@@ -142,7 +136,7 @@ struct Pessoa {
     nome: str;
     idade: int = 10 // Valor inicializado antes do construtor
 
-    DONO :: Pessoa("Borges", 25)
+    let DONO := Pessoa("Borges", 25)
 
     // Em c injeta um parametro no início que é um ponteiro de Pessoa
     func falar(mensagem: str) {
@@ -150,7 +144,7 @@ struct Pessoa {
     }
 }
 
-// Métodos também podem ser sobrecarregados pelos parâmetros
+// Métodos podem ser sobrecarregados pelos parâmetros
 struct Valor {
     func converter(valor: int) -> int { return valor; }
     func converter(valor: float) -> float { return valor; }
@@ -165,9 +159,7 @@ func + (Vector2 a, Vector2 b) -> Vector2 {
 func * (Vector2 a, float n) -> Vector2 { return a; }
 func / (Vector2 a, float n) -> Vector2 { return a; }
 func == (Vector2 a, Vector2 b) -> int { return 0; }
-func - (Vector2 value) -> Vector2 { // menos unário
-    return value;
-}
+func - (Vector2 value) -> Vector2 { return value; }
 func ! (Vector2 value) -> Vector2 { return value; }
 
 // Supondo
@@ -195,11 +187,11 @@ pessoa3 := (*Pessoa) alloc(Pessoa, 10)
 
 # Enumeradores
 
-Nome :: enum {
+enum Nome {
     valores
 }
 
-HTTPMethods :: enum {
+enum HTTPMethods {
     GET;
     POST;
     PUT;
@@ -209,16 +201,17 @@ HTTPMethods :: enum {
 
 ## Uso
 
-metodo: HTTPMethods = .GET
+metodo: HTTPMethods = .GET // ou HTTPMethods.GET
 
 # Imports
 
 import "stdio"            // biblioteca nativa (libs embutidas)
-import "math"             // math, stdlib, string também
+import "math"             // math, stdlib, string
 import "pasta/lib.nell"   // arquivo .nell (caminho relativo ao arquivo atual)
 
 // Caso tenha conflito de nomes:
 import "math" as m
+import "stdio" as stdio
 
 m.sqrt(4.0)
 stdio.print("oi")

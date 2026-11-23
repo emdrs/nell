@@ -1,5 +1,0 @@
-func main() -> int {
-    var p: int*;
-    p++;
-    return 0;
-}

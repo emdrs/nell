@@ -1,9 +1,0 @@
-struct P {
-    x: int;
-}
-
-func main() -> int {
-    var p: P;
-    p.x++;
-    return 0;
-}

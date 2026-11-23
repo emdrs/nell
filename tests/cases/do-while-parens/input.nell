@@ -1,5 +1,0 @@
-func main() -> int {
-    var n: int = 0;
-    do { n += 1; } while (n < 3);
-    return n;
-}

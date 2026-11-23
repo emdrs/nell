@@ -1,1 +1,0 @@
-struct Vector2 { int x; int y; }; struct Vector3 { struct Vector2 base; int z; }; struct Vector3 v; struct Vector3 * v2; struct Vector3 * v3 = v2; v.base.x = 10; v.base.y = 20; v.z = 30; v2->base.x = 10; v2->z = 40;

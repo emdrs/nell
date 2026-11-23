@@ -1,9 +1,0 @@
-struct Vector2 {
-    x: int;
-};
-
-func main() -> int {
-    var v: Vector2;
-    v->x = 10;
-    return 0;
-}

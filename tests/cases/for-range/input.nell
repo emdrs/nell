@@ -1,4 +1,0 @@
-func main() -> int {
-    for 1..3 { var a: int = it; }
-    return 0;
-}

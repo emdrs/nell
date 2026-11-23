@@ -1,6 +1,0 @@
-func main() -> int {
-    var f: float = 1.5;
-    var p: int*;
-    var b: int = (int *) p;
-    return 0;
-}

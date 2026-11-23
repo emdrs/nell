@@ -1,9 +1,0 @@
-// Variaveis
-
-var variavel: tipo = valor;
-var variavel2: tipo; // Inicialização opcional, tipagem obrigatória
-var variavel3 := valor; // Tipo inferido (mesmo do valor)
-
-// Constantes
-let nome: tipo = valor; // Inicialização obrigatória
-let nome2 := valor; // Tipo inferido (mesmo do valor)

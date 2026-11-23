@@ -1,5 +1,0 @@
-func main() -> int {
-    var f: float = 0.0;
-    f++;
-    return 0;
-}

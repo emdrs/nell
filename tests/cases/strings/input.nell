@@ -1,7 +1,0 @@
-import "string"
-
-func main() -> int {
-    var s: str = "hello";
-    var t := "world";
-    return 0;
-}

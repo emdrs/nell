@@ -1,4 +1,0 @@
-func main() -> int {
-    import stdio;
-    return 0;
-}

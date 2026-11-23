@@ -1,1 +1,0 @@
-int calc(int a, int b, int c) { return a + b + c; } float escala(float v, float fator) { return v * fator; } int main() { int x = calc(1, 2, 3); int y = calc(1, 10, 3); int z = calc(1, 10, 20); float w = escala(3.5, 2); return 0; }

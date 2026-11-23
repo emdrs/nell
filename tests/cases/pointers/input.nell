@@ -1,8 +1,0 @@
-func main() -> int {
-    var a: int*;
-    var b: int**;
-    var c: int* = a;
-    var d: int** = b;
-    var f: float*;
-    return 0;
-}

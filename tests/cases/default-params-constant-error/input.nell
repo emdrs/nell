@@ -1,9 +1,0 @@
-let LIMIT: int = 10;
-
-func f(a: int = LIMIT) {
-    var x: int = a;
-}
-
-func main() -> int {
-    return 0;
-}

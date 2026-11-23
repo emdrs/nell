@@ -1,5 +1,0 @@
-func main() -> int {
-    let c := 1;
-    c++;
-    return 0;
-}

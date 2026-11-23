@@ -1,2 +1,0 @@
-var nome: tipo;
-var nome: tipo*; // Ponteiro

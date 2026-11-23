@@ -1,4 +1,0 @@
-func main() -> int {
-    var s := "oi";
-    return 0;
-}

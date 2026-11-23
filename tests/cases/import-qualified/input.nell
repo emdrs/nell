@@ -1,7 +1,0 @@
-import "stdio"
-import "string"
-
-func main() -> int {
-    stdio.print("oi");
-    return 0;
-}

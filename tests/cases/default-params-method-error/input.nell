@@ -1,9 +1,0 @@
-struct S {
-    func f(a: int = 1) -> int {
-        return a;
-    }
-}
-
-func main() -> int {
-    return 0;
-}

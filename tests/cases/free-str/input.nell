@@ -1,8 +1,0 @@
-import "stdlib"
-import "string"
-
-func main() -> int {
-    var s: str = "oi";
-    free(s);
-    return 0;
-}

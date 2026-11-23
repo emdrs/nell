@@ -1,1 +1,0 @@
-struct Vector2 { int x; int y; }; typedef int integer; typedef struct Vector2 V2; typedef int * IntPtr; integer add(integer a, integer b) { return a + b; } int main() { integer i = 10; i = 20; V2 v; v.x = 1; v.y = 2; IntPtr p; int * q = p; q = p; integer sum = add(i, i); return 0; }

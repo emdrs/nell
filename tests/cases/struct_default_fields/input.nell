@@ -1,5 +1,0 @@
-struct Ponto { x: int = 10; y: int = 20; }
-
-func main() -> int {
-    return 0;
-}

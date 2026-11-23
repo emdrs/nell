@@ -1,1 +1,0 @@
-struct Vector2 { int x; int y; }; int Vector2_magnitude(struct Vector2 * self) { return self->x + self->y; } int Vector2_add(struct Vector2 * self, int k) { return Vector2_magnitude(self) + k; } int main() { struct Vector2 v; v.x = 10; v.y = 20; struct Vector2 * p; int a = Vector2_magnitude(&v); int b = Vector2_magnitude(p); int c = Vector2_add(&v, 5); return 0; }

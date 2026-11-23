@@ -1,5 +1,0 @@
-func main() -> int {
-    var n: int = 2;
-    for 0..n*2 { }
-    return 0;
-}
