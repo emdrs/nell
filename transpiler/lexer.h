@@ -15,7 +15,12 @@ typedef enum {
     TOKEN_PLUS,
     TOKEN_MINUS,
     TOKEN_STAR,
-    TOKEN_SLASH
+    TOKEN_SLASH,
+    TOKEN_ASSIGN,
+    TOKEN_PLUS_ASSIGN,
+    TOKEN_MINUS_ASSIGN,
+    TOKEN_STAR_ASSIGN,
+    TOKEN_SLASH_ASSIGN
 } TokenType;
 
 /*================================== LEXER ==================================*/

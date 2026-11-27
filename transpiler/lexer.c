@@ -60,14 +60,45 @@ Token lexer_next(Lexer *l) {
     }
 
     TokenType operator_kind = TOKEN_ERROR;
+    size_t operator_length = 1;
     switch (c) {
-        case '+': operator_kind = TOKEN_PLUS;  break;
-        case '-': operator_kind = TOKEN_MINUS; break;
-        case '*': operator_kind = TOKEN_STAR;  break;
-        case '/': operator_kind = TOKEN_SLASH; break;
+        case '+':
+            if (lexer_peek(l, 1) == '=') {
+                operator_kind = TOKEN_PLUS_ASSIGN;
+                operator_length = 2;
+            } else {
+                operator_kind = TOKEN_PLUS;
+            }
+            break;
+        case '-':
+            if (lexer_peek(l, 1) == '=') {
+                operator_kind = TOKEN_MINUS_ASSIGN;
+                operator_length = 2;
+            } else {
+                operator_kind = TOKEN_MINUS;
+            }
+            break;
+        case '*':
+            if (lexer_peek(l, 1) == '=') {
+                operator_kind = TOKEN_STAR_ASSIGN;
+                operator_length = 2;
+            } else {
+                operator_kind = TOKEN_STAR;
+            }
+            break;
+        case '/':
+            if (lexer_peek(l, 1) == '=') {
+                operator_kind = TOKEN_SLASH_ASSIGN;
+                operator_length = 2;
+            } else {
+                operator_kind = TOKEN_SLASH;
+            }
+            break;
+        case '=': operator_kind = TOKEN_ASSIGN; break;
     }
 
-    lexer_advance(l);
+    for (size_t i = 0; i < operator_length; i++)
+        lexer_advance(l);
     return make_token(l, operator_kind, start, line, col);
 }
 
@@ -145,6 +176,11 @@ const char *token_kind_name(TokenType kind) {
         case TOKEN_MINUS:       return "MINUS";
         case TOKEN_STAR:        return "STAR";
         case TOKEN_SLASH:       return "SLASH";
+        case TOKEN_ASSIGN:      return "ASSIGN";
+        case TOKEN_PLUS_ASSIGN: return "PLUS_ASSIGN";
+        case TOKEN_MINUS_ASSIGN:return "MINUS_ASSIGN";
+        case TOKEN_STAR_ASSIGN: return "STAR_ASSIGN";
+        case TOKEN_SLASH_ASSIGN:return "SLASH_ASSIGN";
     }
     return "UNKNOWN";
 }
