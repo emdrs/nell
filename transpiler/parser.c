@@ -126,13 +126,49 @@ void ast_list_show(const ASTList *list, size_t depth) {
 
 /*================================= PARSER ==================================*/
 
-void parser_init(Parser *parser, const TokenList *tokens) {
+void parser_init(Parser *parser, const TokenList *tokens,
+                 const DiagnosticSource *source,
+                 DiagnosticList *diagnostics) {
     if (parser == NULL)
         return;
 
     parser->token_list = tokens;
+    parser->source = source;
+    parser->diagnostics = diagnostics;
     parser->pos = 0;
     parser->level = 0;
+}
+
+void parser_report_error(Parser *parser, const Token *token,
+                         const char *message) {
+    if (parser == NULL || parser->diagnostics == NULL || message == NULL)
+        return;
+
+    if (token == NULL)
+        token = parser_peek(parser);
+
+    SourceSpan span = {0};
+    if (token != NULL) {
+        span.offset = token->offset;
+        span.length = token->length;
+        span.line = token->line;
+        span.column = token->column;
+    } else if (parser->source != NULL) {
+        span.offset = parser->source->length;
+        span.line = 1;
+        span.column = 1;
+        for (size_t i = 0; i < parser->source->length; i++) {
+            if (parser->source->text[i] == '\n') {
+                span.line++;
+                span.column = 1;
+            } else {
+                span.column++;
+            }
+        }
+    }
+
+    diagnostics_add(parser->diagnostics, parser->source, DIAGNOSTIC_PARSER,
+                    DIAGNOSTIC_ERROR, span, "%s", message);
 }
 
 const Token *parser_peek(const Parser *parser) {
@@ -166,15 +202,26 @@ int parser_parse(Parser *parser, ASTList *out) {
     for (;;) {
         const Token *token = parser_peek(parser);
         if (token == NULL)
+        {
+            parser_report_error(parser, NULL,
+                                "fim inesperado da lista de tokens");
             return 0; /* A lista de tokens precisa terminar com TOKEN_EOF. */
+        }
         if (token->kind == TOKEN_EOF)
             return 1;
-        if (token->kind == TOKEN_ERROR)
+        if (token->kind == TOKEN_ERROR) {
+            parser_report_error(parser, token,
+                                "token inválido recebido pelo parser");
             return 0;
+        }
 
         ASTNode node;
-        if (!parser_parse_variable(parser, &node))
+        if (!parser_parse_variable(parser, &node)) {
+            if (token->kind != TOKEN_KW_VAR)
+                parser_report_error(parser, token,
+                                    "esperada uma declaração de variável");
             return 0;
+        }
 
         if (!ast_list_push(out, node)) {
             ast_node_clear(&node);
@@ -203,12 +250,16 @@ ASTNode *parser_parse_literal(Parser *parser) {
 }
 
 int parser_parse_variable(Parser *parser, ASTNode *out) {
-    if (!parser_match(parser, TOKEN_KW_VAR))
+    if (parser == NULL || out == NULL ||
+        !parser_match(parser, TOKEN_KW_VAR))
         return 0;
 
     const Token *name = parser_peek(parser);
-    if (name == NULL || name->kind != TOKEN_IDENTIFIER)
+    if (name == NULL || name->kind != TOKEN_IDENTIFIER) {
+        parser_report_error(parser, name,
+                            "esperado um identificador depois de 'var'");
         return 0;
+    }
 
     ast_node_init(out, AST_VARIABLE);
     out->token = *parser_advance(parser);
@@ -216,10 +267,18 @@ int parser_parse_variable(Parser *parser, ASTNode *out) {
     if (parser_match(parser, TOKEN_ASSIGN)) {
         out->left = parser_parse_literal(parser);
         if (out->left == NULL) {
+            parser_report_error(parser, NULL,
+                                "esperado um valor depois de '='");
             ast_node_clear(out);
             return 0;
         }
     }
 
-    return parser_match(parser, TOKEN_SEMICOLON);
+    if (!parser_match(parser, TOKEN_SEMICOLON)) {
+        parser_report_error(parser, NULL,
+                            "esperado ';' depois da declaração");
+        ast_node_clear(out);
+        return 0;
+    }
+    return 1;
 }

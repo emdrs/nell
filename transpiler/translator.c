@@ -3,7 +3,7 @@
 #include <string.h>
 
 int main(void) {
-    const char *code = "var idade = 20;\n@";
+    const char *code = "var = 20;";
 
     DiagnosticSource source = {
         .path = "exemplo.nell",
@@ -25,33 +25,27 @@ int main(void) {
         return 1;
     }
 
-    diagnostics_print(&diagnostics);
     if (diagnostics_has_errors(&diagnostics)) {
+        diagnostics_print(&diagnostics);
         token_list_free(&token_list);
         diagnostics_clear(&diagnostics);
         return 1;
     }
 
     Parser parser;
-    parser_init(&parser, &token_list);
+    parser_init(&parser, &token_list, &source, &diagnostics);
 
     ASTList ast;
     ast_list_init(&ast);
     if (!parser_parse(&parser, &ast)) {
-        const Token *token = parser_peek(&parser);
-        if (token != NULL) {
-            fprintf(stderr, "Erro de parse na linha %u, coluna %u: %.*s\n",
-                    token->line, token->column, (int)token->length,
-                    token->text);
-        } else {
-            fprintf(stderr, "Erro de parse: fim inesperado dos tokens.\n");
-        }
+        diagnostics_print(&diagnostics);
         ast_list_clear(&ast);
         token_list_free(&token_list);
         diagnostics_clear(&diagnostics);
         return 1;
     }
 
+    diagnostics_print(&diagnostics);
     ast_list_show(&ast, 0);
 
     ast_list_clear(&ast);

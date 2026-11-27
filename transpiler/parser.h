@@ -44,17 +44,23 @@ void ast_list_show(const ASTList *list, size_t depth);
 
 typedef struct {
     const TokenList *token_list; /* Tokens de entrada; não pertence ao parser */
+    const DiagnosticSource *source;
+    DiagnosticList *diagnostics;
     size_t pos;
     unsigned int level;          /* 0 raiz */
 } Parser;
 
-void parser_init(Parser *parser, const TokenList *tokens);
+void parser_init(Parser *parser, const TokenList *tokens,
+                 const DiagnosticSource *source,
+                 DiagnosticList *diagnostics);
 /* Analisa os tokens restantes e acrescenta nós em uma ASTList inicializada.
    Retorna 1 em sucesso ou 0 em erro. */
 const Token *parser_peek(const Parser *parser);   /* Token atual, sem avançar */
 const Token *parser_advance(Parser *parser);      /* Consome sem passar do EOF */
 int parser_match(Parser *parser, TokenType kind); /* Consome se o tipo corresponder */
 int  parser_parse(Parser *parser, ASTList *out);
+void parser_report_error(Parser *parser, const Token *token,
+                         const char *message);
 
 /*================================= RULES ===================================*/
 
