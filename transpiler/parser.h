@@ -1,0 +1,62 @@
+#ifndef PARSER_H
+#define PARSER_H
+
+#include "lexer.h"
+#include <stddef.h>
+
+/*================================== AST ====================================*/
+
+typedef enum {
+    AST_VARIABLE,
+    AST_BLOCK,
+    AST_LITERAL
+} ASTType;
+
+typedef struct ast_list ASTList;
+
+typedef struct ast_node {
+    ASTType kind;
+    Token token; /* Nome da variável ou token literal, conforme kind */
+
+    struct ast_node *left;
+    struct ast_node *right;
+    ASTList *children;
+} ASTNode;
+
+void ast_node_init(ASTNode *node, ASTType kind);
+void ast_node_clear(ASTNode *node);   /* Libera recursos, mantém o próprio nó */
+void ast_node_destroy(ASTNode *node); /* Libera recursos e nó alocado */
+
+struct ast_list {
+    ASTNode *items;  /* Valores */
+    size_t size;     /* Quantidade atual */
+    size_t capacity; /* Capacidade máxima */
+};
+
+void ast_list_init(ASTList *list);
+int  ast_list_push(ASTList *list, ASTNode node); /* 1 sucesso, 0 falha */
+void ast_list_clear(ASTList *list);   /* Libera o buffer, mantém a estrutura */
+void ast_list_destroy(ASTList *list); /* Libera o buffer e a estrutura alocada */
+
+/*================================ PARSER ===================================*/
+
+typedef struct {
+    const TokenList *token_list; /* Tokens de entrada; não pertence ao parser */
+    size_t pos;
+    unsigned int level;          /* 0 raiz */
+} Parser;
+
+void parser_init(Parser *parser, const TokenList *tokens);
+/* Analisa os tokens restantes e acrescenta nós em uma ASTList inicializada.
+   Retorna 1 em sucesso ou 0 em erro. */
+const Token *parser_peek(const Parser *parser);   /* Token atual, sem avançar */
+const Token *parser_advance(Parser *parser);      /* Consome sem passar do EOF */
+int parser_match(Parser *parser, TokenType kind); /* Consome se o tipo corresponder */
+int  parser_parse(Parser *parser, ASTList *out);
+
+/*================================= RULES ===================================*/
+
+ASTNode *parser_parse_literal(Parser *parser);
+int parser_parse_variable(Parser *parser, ASTNode *out);
+
+#endif /* ifndef PARSER_H */

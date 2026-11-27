@@ -15,6 +15,7 @@ mkdir -p "$BUILD_DIR"
 "$CC" $CFLAGS \
     "$ROOT_DIR/transpiler/translator.c" \
     "$ROOT_DIR/transpiler/lexer.c" \
+    "$ROOT_DIR/transpiler/parser.c" \
     -o "$OUTPUT"
 
 printf 'Build concluído: %s\n' "$OUTPUT"
