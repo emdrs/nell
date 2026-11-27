@@ -11,7 +11,11 @@ typedef enum {
     TOKEN_FLOAT,
     TOKEN_STRING,
     TOKEN_NAMED_BLOCK,
-    TOKEN_KW_VAR
+    TOKEN_KW_VAR,
+    TOKEN_PLUS,
+    TOKEN_MINUS,
+    TOKEN_STAR,
+    TOKEN_SLASH
 } TokenType;
 
 /*================================== LEXER ==================================*/

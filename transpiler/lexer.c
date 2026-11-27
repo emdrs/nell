@@ -59,8 +59,16 @@ Token lexer_next(Lexer *l) {
         return t;
     }
 
+    TokenType operator_kind = TOKEN_ERROR;
+    switch (c) {
+        case '+': operator_kind = TOKEN_PLUS;  break;
+        case '-': operator_kind = TOKEN_MINUS; break;
+        case '*': operator_kind = TOKEN_STAR;  break;
+        case '/': operator_kind = TOKEN_SLASH; break;
+    }
+
     lexer_advance(l);
-    return make_token(l, TOKEN_ERROR, start, line, col);
+    return make_token(l, operator_kind, start, line, col);
 }
 
 int lexer_tokenize(Lexer *l, TokenList *out) {
@@ -133,6 +141,10 @@ const char *token_kind_name(TokenType kind) {
         case TOKEN_STRING:      return "STRING";
         case TOKEN_KW_VAR:      return "KW_VAR";
         case TOKEN_NAMED_BLOCK: return "NAMED_BLOCK";
+        case TOKEN_PLUS:        return "PLUS";
+        case TOKEN_MINUS:       return "MINUS";
+        case TOKEN_STAR:        return "STAR";
+        case TOKEN_SLASH:       return "SLASH";
     }
     return "UNKNOWN";
 }
