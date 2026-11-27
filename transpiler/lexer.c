@@ -8,12 +8,15 @@ static const Keyword keywords[] = {
 
 /*================================== LEXER ==================================*/
 
-void lexer_init(Lexer *l, const char *source) {
-    l->source = source;
-    l->length = strlen(source);
+void lexer_init(Lexer *l, const DiagnosticSource *source,
+                DiagnosticList *diagnostics) {
+    l->source = source->text;
+    l->length = source->length;
     l->pos    = 0;
     l->line   = 1;
     l->column = 1;
+    l->diagnostic_source = source;
+    l->diagnostics = diagnostics;
 }
 
 int lexer_peek(const Lexer *l, size_t offset) {
@@ -109,7 +112,20 @@ Token lexer_next(Lexer *l) {
     }
 
     lexer_advance(l);
-    return make_token(l, symbol_kind, start, line, col);
+    Token token = make_token(l, symbol_kind, start, line, col);
+    if (symbol_kind == TOKEN_ERROR && l->diagnostics != NULL) {
+        SourceSpan span = {
+            .offset = token.offset,
+            .length = token.length,
+            .line = token.line,
+            .column = token.column
+        };
+        diagnostics_add(l->diagnostics, l->diagnostic_source,
+                        DIAGNOSTIC_LEXER, DIAGNOSTIC_ERROR, span,
+                        "caractere inesperado '%.*s'", (int)token.length,
+                        token.text);
+    }
+    return token;
 }
 
 int lexer_tokenize(Lexer *l, TokenList *out) {
@@ -229,6 +245,9 @@ void skip_trivia(Lexer *l) {
                 lexer_advance(l);
         }
         else if (c == '/' && lexer_peek(l, 1) == '*') { /* ... */
+            size_t start = l->pos;
+            unsigned line = l->line;
+            unsigned column = l->column;
             lexer_advance(l); // '/'
             lexer_advance(l); // '*'
             while (lexer_peek(l, 0) != -1 &&
@@ -237,6 +256,16 @@ void skip_trivia(Lexer *l) {
             if (lexer_peek(l, 0) != -1) { // consome */ final
                 lexer_advance(l); // '*'
                 lexer_advance(l); // '/'
+            } else if (l->diagnostics != NULL) {
+                SourceSpan span = {
+                    .offset = start,
+                    .length = l->pos - start,
+                    .line = line,
+                    .column = column
+                };
+                diagnostics_add(l->diagnostics, l->diagnostic_source,
+                                DIAGNOSTIC_LEXER, DIAGNOSTIC_ERROR, span,
+                                "comentario de bloco sem fechamento");
             }
         }
         else {
@@ -285,7 +314,21 @@ Token lex_string(Lexer *l, size_t start, unsigned line, unsigned col) {
         int c = lexer_peek(l, 0);
 
         if (c == -1 || c == '\n') // não fechou
-            return make_token(l, TOKEN_ERROR, start, line, col);
+        {
+            Token token = make_token(l, TOKEN_ERROR, start, line, col);
+            if (l->diagnostics != NULL) {
+                SourceSpan span = {
+                    .offset = token.offset,
+                    .length = token.length,
+                    .line = token.line,
+                    .column = token.column
+                };
+                diagnostics_add(l->diagnostics, l->diagnostic_source,
+                                DIAGNOSTIC_LEXER, DIAGNOSTIC_ERROR, span,
+                                "string sem aspas de fechamento");
+            }
+            return token;
+        }
 
         if (c == '\\') { // pula o próximo char
             lexer_advance(l);

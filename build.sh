@@ -16,6 +16,7 @@ mkdir -p "$BUILD_DIR"
     "$ROOT_DIR/transpiler/translator.c" \
     "$ROOT_DIR/transpiler/lexer.c" \
     "$ROOT_DIR/transpiler/parser.c" \
+    "$ROOT_DIR/transpiler/diagnostics.c" \
     -o "$OUTPUT"
 
 printf 'Build concluído: %s\n' "$OUTPUT"

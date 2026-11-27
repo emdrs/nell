@@ -1,17 +1,34 @@
 #include "parser.h"
 #include <stdio.h>
+#include <string.h>
 
 int main(void) {
-    const char *code = "var idade = 20; var nome = \"Opa\";";
+    const char *code = "var idade = 20;\n@";
+
+    DiagnosticSource source = {
+        .path = "exemplo.nell",
+        .text = code,
+        .length = strlen(code)
+    };
+    DiagnosticList diagnostics;
+    diagnostics_init(&diagnostics);
 
     Lexer lexer;
-    lexer_init(&lexer, code);
+    lexer_init(&lexer, &source, &diagnostics);
 
     TokenList token_list;
     token_list_init(&token_list);
     if (!lexer_tokenize(&lexer, &token_list)) {
         fprintf(stderr, "Erro: não foi possível alocar a lista de tokens.\n");
         token_list_free(&token_list);
+        diagnostics_clear(&diagnostics);
+        return 1;
+    }
+
+    diagnostics_print(&diagnostics);
+    if (diagnostics_has_errors(&diagnostics)) {
+        token_list_free(&token_list);
+        diagnostics_clear(&diagnostics);
         return 1;
     }
 
@@ -31,6 +48,7 @@ int main(void) {
         }
         ast_list_clear(&ast);
         token_list_free(&token_list);
+        diagnostics_clear(&diagnostics);
         return 1;
     }
 
@@ -38,6 +56,7 @@ int main(void) {
 
     ast_list_clear(&ast);
     token_list_free(&token_list);
+    diagnostics_clear(&diagnostics);
 
     return 0;
 }

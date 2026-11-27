@@ -2,6 +2,7 @@
 #define LEXER_H
 
 #include <stddef.h>
+#include "diagnostics.h"
 
 typedef enum {
     TOKEN_EOF,
@@ -32,12 +33,15 @@ typedef struct {
     size_t pos;          /* Posição atual no código */
     unsigned int line;   /* Linha atual */
     unsigned int column; /* Coluna atual */
+    const DiagnosticSource *diagnostic_source;
+    DiagnosticList *diagnostics;
 } Lexer;
 
 typedef struct token Token;
 typedef struct token_list TokenList;
 
-void lexer_init(Lexer *l, const char *source); /* Inicializa o Lexer */
+void lexer_init(Lexer *l, const DiagnosticSource *source,
+                DiagnosticList *diagnostics);
 Token lexer_next(Lexer *l);                    /* Captura o próximo Token */
 int lexer_tokenize(Lexer *l, TokenList *out);   /* Coleta tokens até TOKEN_EOF */
 int lexer_peek(const Lexer *l, size_t offset); /* Captura o próximo caractere do source */
