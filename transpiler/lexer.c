@@ -97,9 +97,19 @@ Token lexer_next(Lexer *l) {
         case '=': operator_kind = TOKEN_ASSIGN; break;
     }
 
-    for (size_t i = 0; i < operator_length; i++)
-        lexer_advance(l);
-    return make_token(l, operator_kind, start, line, col);
+    if (operator_kind != TOKEN_ERROR) {
+        for (size_t i = 0; i < operator_length; i++)
+            lexer_advance(l);
+        return make_token(l, operator_kind, start, line, col);
+    }
+
+    TokenType symbol_kind = TOKEN_ERROR;
+    switch (c) {
+        case ';': symbol_kind = TOKEN_SEMICOLON; break;
+    }
+
+    lexer_advance(l);
+    return make_token(l, symbol_kind, start, line, col);
 }
 
 int lexer_tokenize(Lexer *l, TokenList *out) {
@@ -181,6 +191,7 @@ const char *token_kind_name(TokenType kind) {
         case TOKEN_MINUS_ASSIGN:return "MINUS_ASSIGN";
         case TOKEN_STAR_ASSIGN: return "STAR_ASSIGN";
         case TOKEN_SLASH_ASSIGN:return "SLASH_ASSIGN";
+        case TOKEN_SEMICOLON:  return "SEMICOLON";
     }
     return "UNKNOWN";
 }

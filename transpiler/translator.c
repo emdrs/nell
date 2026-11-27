@@ -2,7 +2,7 @@
 #include <stdio.h>
 
 int main(void) {
-    const char *code = "abcd 1 0.1 \"Opa\" var + - * / = += -= *= /=";
+    const char *code = "abcd 1 0.1 \"Opa\" var idade = 20;";
 
     Lexer lexer;
     lexer_init(&lexer, code);
