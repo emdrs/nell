@@ -1,4 +1,5 @@
 #include "lexer.h"
+#include <stdlib.h>
 #include <string.h>
 
 static const Keyword keywords[] = {
@@ -62,7 +63,52 @@ Token lexer_next(Lexer *l) {
     return make_token(l, TOKEN_ERROR, start, line, col);
 }
 
+int lexer_tokenize(Lexer *l, TokenList *out) {
+    for (;;) {
+        Token token = lexer_next(l);
+        if (!token_list_push(out, token))
+            return 0;
+        if (token.kind == TOKEN_EOF)
+            return 1;
+    }
+}
+
 /*================================== TOKEN ==================================*/
+
+void token_list_init(TokenList *list) {
+    list->items = NULL;
+    list->size = 0;
+    list->capacity = 0;
+}
+
+int token_list_push(TokenList *list, Token token) {
+    if (list->size == list->capacity) {
+        size_t new_capacity = list->capacity == 0 ? 8 : list->capacity * 2;
+        if (new_capacity < list->capacity ||
+            new_capacity > (size_t)-1 / sizeof *list->items)
+            return 0;
+
+        Token *items = realloc(list->items, new_capacity * sizeof *items);
+        if (items == NULL)
+            return 0;
+
+        list->items = items;
+        list->capacity = new_capacity;
+    }
+
+    list->items[list->size++] = token;
+    return 1;
+}
+
+void token_list_free(TokenList *list) {
+    if (list == NULL) return;
+        
+    for (size_t i = 0; i < list->size; i++)
+        token_list_free(list->items[i].token_list);
+
+    free(list->items);
+    token_list_init(list);
+}
 
 Token make_token(const Lexer *l, TokenType kind, size_t start, unsigned line,
                  unsigned column) {
@@ -73,6 +119,7 @@ Token make_token(const Lexer *l, TokenType kind, size_t start, unsigned line,
     t.offset = start;
     t.line   = line;
     t.column = column;
+    t.token_list = NULL;
     return t;
 }
 

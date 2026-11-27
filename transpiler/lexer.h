@@ -2,7 +2,6 @@
 #define LEXER_H
 
 #include <stddef.h>
-#include "utils.h"
 
 typedef enum {
     TOKEN_EOF,
@@ -26,25 +25,37 @@ typedef struct {
 } Lexer;
 
 typedef struct token Token;
+typedef struct token_list TokenList;
 
 void lexer_init(Lexer *l, const char *source); /* Inicializa o Lexer */
 Token lexer_next(Lexer *l);                    /* Captura o próximo Token */
+int lexer_tokenize(Lexer *l, TokenList *out);   /* Coleta tokens até TOKEN_EOF */
 int lexer_peek(const Lexer *l, size_t offset); /* Captura o próximo caractere do source */
 void lexer_advance(Lexer *l);                  /* Avança para o próximo caractere */
 
 /*================================== TOKEN ==================================*/
 
+struct token_list {
+    Token *items;    /* Valores */
+    size_t size;     /* Quantidade atual */
+    size_t capacity; /* Capacidade máxima */
+};
+
+void token_list_init(TokenList *list);
+int token_list_push(TokenList *list, Token token); /* 1 sucesso, 0 falha */
+void token_list_free(TokenList *list);
+
 struct token {
     TokenType kind;
 
-    const char *text;    /* Ponteiro de início no source */
-    size_t length;       /* Quantidade a partir do inicio */
-    size_t offset;       /* Distância do início do source */
-    unsigned int line;   /* Linha do código */
-    unsigned int column; /* Coluna do código */
+    const char *text;      /* Ponteiro de início no source */
+    size_t length;         /* Quantidade a partir do inicio */
+    size_t offset;         /* Distância do início do source */
+    unsigned int line;     /* Linha do código */
+    unsigned int column;   /* Coluna do código */
 
     /* Named Block */
-    List token_list;     /* Lista dos tokens */
+    TokenList *token_list; /* Lista dos tokens */
 };
 
 Token make_token(const Lexer *l, TokenType kind, size_t start, unsigned line,
@@ -58,12 +69,12 @@ TokenType lookup_keyword(const char *text, size_t length);
 
 /*================================== TOOLS ==================================*/
 
-int is_digit(int c);       /* 0-9 */
-int is_space(int c);       /* ' ' '\t' '\n' '\r' */
-int is_ident_start(int c); /* Início do identifier: a-z A-Z _ */
-int is_ident_part(int c);  /* Meio do identifier: a-z A-Z _ 0-9 */
+int is_digit(int c);        /* 0-9 */
+int is_space(int c);        /* ' ' '\t' '\n' '\r' */
+int is_ident_start(int c);  /* Início do identifier: a-z A-Z _ */
+int is_ident_part(int c);   /* Meio do identifier: a-z A-Z _ 0-9 */
 
-void skip_trivia(Lexer *l);
+void skip_trivia(Lexer *l); /* Ignora espaços e comentários */
 
 /*=================================== LEX ===================================*/
 
