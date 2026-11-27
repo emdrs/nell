@@ -26,6 +26,7 @@ typedef struct ast_node {
 void ast_node_init(ASTNode *node, ASTType kind);
 void ast_node_clear(ASTNode *node);   /* Libera recursos, mantém o próprio nó */
 void ast_node_destroy(ASTNode *node); /* Libera recursos e nó alocado */
+void ast_node_show(const ASTNode *node, size_t depth);
 
 struct ast_list {
     ASTNode *items;  /* Valores */
@@ -37,6 +38,7 @@ void ast_list_init(ASTList *list);
 int  ast_list_push(ASTList *list, ASTNode node); /* 1 sucesso, 0 falha */
 void ast_list_clear(ASTList *list);   /* Libera o buffer, mantém a estrutura */
 void ast_list_destroy(ASTList *list); /* Libera o buffer e a estrutura alocada */
+void ast_list_show(const ASTList *list, size_t depth);
 
 /*================================ PARSER ===================================*/
 

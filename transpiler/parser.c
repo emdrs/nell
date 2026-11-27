@@ -1,5 +1,6 @@
 #include "parser.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 
 /*=================================== AST ===================================*/
@@ -40,6 +41,29 @@ void ast_node_destroy(ASTNode *node) {
 
     ast_node_clear(node);
     free(node);
+}
+
+void ast_node_show(const ASTNode *node, size_t depth) {
+    if (node == NULL)
+        return;
+
+    for (size_t i = 0; i < depth; i++)
+        fputs("  ", stdout);
+
+    switch (node->kind) {
+        case AST_VARIABLE: fputs("AST_VARIABLE", stdout); break;
+        case AST_BLOCK:    fputs("AST_BLOCK", stdout); break;
+        case AST_LITERAL:  fputs("AST_LITERAL", stdout); break;
+        default:           fputs("AST_UNKNOWN", stdout); break;
+    }
+
+    if (node->token.text != NULL)
+        printf(" [%.*s]", (int)node->token.length, node->token.text);
+    fputc('\n', stdout);
+
+    ast_node_show(node->left, depth + 1);
+    ast_node_show(node->right, depth + 1);
+    ast_list_show(node->children, depth + 1);
 }
 
 void ast_list_init(ASTList *list) {
@@ -90,6 +114,14 @@ void ast_list_destroy(ASTList *list) {
 
     ast_list_clear(list);
     free(list);
+}
+
+void ast_list_show(const ASTList *list, size_t depth) {
+    if (list == NULL)
+        return;
+
+    for (size_t i = 0; i < list->size; i++)
+        ast_node_show(&list->items[i], depth);
 }
 
 /*================================= PARSER ==================================*/
@@ -189,6 +221,5 @@ int parser_parse_variable(Parser *parser, ASTNode *out) {
         }
     }
 
-    parser_match(parser, TOKEN_SEMICOLON);
-    return 1;
+    return parser_match(parser, TOKEN_SEMICOLON);
 }
