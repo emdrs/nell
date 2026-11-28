@@ -21,6 +21,8 @@ var num: i64 = 10 // Especifica que é int 64 bits
 
 Inicializadores aceitam expressões com `+`, `-`, `*`, `/`, `>`, `>=`, `<`,
 `<=`, `==`, `!=` e o operador unário `!`. Parênteses agrupam operações.
+Incremento e decremento podem aparecer antes ou depois do identificador:
+`++a`, `a++`, `--a` e `a--`.
 A precedência, da maior para a menor, é: `!` e sinais unários, `*` e `/`,
 `+` e `-`, comparações e, por fim, `==` e `!=`.
 

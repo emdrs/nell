@@ -66,7 +66,10 @@ Token lexer_next(Lexer *l) {
     size_t operator_length = 1;
     switch (c) {
         case '+':
-            if (lexer_peek(l, 1) == '=') {
+            if (lexer_peek(l, 1) == '+') {
+                operator_kind = TOKEN_INCREMENT;
+                operator_length = 2;
+            } else if (lexer_peek(l, 1) == '=') {
                 operator_kind = TOKEN_PLUS_ASSIGN;
                 operator_length = 2;
             } else {
@@ -74,7 +77,10 @@ Token lexer_next(Lexer *l) {
             }
             break;
         case '-':
-            if (lexer_peek(l, 1) == '=') {
+            if (lexer_peek(l, 1) == '-') {
+                operator_kind = TOKEN_DECREMENT;
+                operator_length = 2;
+            } else if (lexer_peek(l, 1) == '=') {
                 operator_kind = TOKEN_MINUS_ASSIGN;
                 operator_length = 2;
             } else {
@@ -234,6 +240,8 @@ const char *token_kind_name(TokenType kind) {
         case TOKEN_NOT_EQUAL:     return "BANG_EQUAL";
         case TOKEN_LPAREN:    return "LEFT_PAREN";
         case TOKEN_RPAREN:   return "RIGHT_PAREN";
+        case TOKEN_INCREMENT:return "INCREMENT";
+        case TOKEN_DECREMENT:return "DECREMENT";
     }
     return "UNKNOWN";
 }

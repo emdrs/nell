@@ -344,7 +344,8 @@ int is_expression_operator(TokenType kind) {
         case TOKEN_PLUS:      case TOKEN_MINUS:      case TOKEN_STAR:
         case TOKEN_SLASH:     case TOKEN_GREATER:    case TOKEN_GREATER_EQUAL:
         case TOKEN_LESS:      case TOKEN_LESS_EQUAL: case TOKEN_EQUALS:
-        case TOKEN_NOT_EQUAL: case TOKEN_NOT: return 1;
+        case TOKEN_NOT_EQUAL: case TOKEN_NOT:        case TOKEN_INCREMENT:
+        case TOKEN_DECREMENT: return 1;
         default: return 0;
     }
 }
