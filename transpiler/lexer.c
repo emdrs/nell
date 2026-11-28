@@ -97,7 +97,22 @@ Token lexer_next(Lexer *l) {
                 operator_kind = TOKEN_SLASH;
             }
             break;
-        case '=': operator_kind = TOKEN_ASSIGN; break;
+        case '=':
+            if (lexer_peek(l, 1) == '=') { operator_kind = TOKEN_EQUALS; operator_length = 2; }
+            else operator_kind = TOKEN_ASSIGN;
+            break;
+        case '>':
+            if (lexer_peek(l, 1) == '=') { operator_kind = TOKEN_GREATER_EQUAL; operator_length = 2; }
+            else operator_kind = TOKEN_GREATER;
+            break;
+        case '<':
+            if (lexer_peek(l, 1) == '=') { operator_kind = TOKEN_LESS_EQUAL; operator_length = 2; }
+            else operator_kind = TOKEN_LESS;
+            break;
+        case '!':
+            if (lexer_peek(l, 1) == '=') { operator_kind = TOKEN_NOT_EQUAL; operator_length = 2; }
+            else operator_kind = TOKEN_NOT;
+            break;
     }
 
     if (operator_kind != TOKEN_ERROR) {
@@ -109,6 +124,8 @@ Token lexer_next(Lexer *l) {
     TokenType symbol_kind = TOKEN_ERROR;
     switch (c) {
         case ';': symbol_kind = TOKEN_SEMICOLON; break;
+        case '(': symbol_kind = TOKEN_LPAREN; break;
+        case ')': symbol_kind = TOKEN_RPAREN; break;
     }
 
     lexer_advance(l);
@@ -190,24 +207,33 @@ Token make_token(const Lexer *l, TokenType kind, size_t start, unsigned line,
 
 const char *token_kind_name(TokenType kind) {
     switch (kind) {
-        case TOKEN_EOF:         return "EOF";
-        case TOKEN_ERROR:       return "ERROR";
-        case TOKEN_IDENTIFIER:  return "IDENTIFIER";
-        case TOKEN_INT:         return "INT";
-        case TOKEN_FLOAT:       return "FLOAT";
-        case TOKEN_STRING:      return "STRING";
-        case TOKEN_KW_VAR:      return "KW_VAR";
-        case TOKEN_NAMED_BLOCK: return "NAMED_BLOCK";
-        case TOKEN_PLUS:        return "PLUS";
-        case TOKEN_MINUS:       return "MINUS";
-        case TOKEN_STAR:        return "STAR";
-        case TOKEN_SLASH:       return "SLASH";
-        case TOKEN_ASSIGN:      return "ASSIGN";
-        case TOKEN_PLUS_ASSIGN: return "PLUS_ASSIGN";
-        case TOKEN_MINUS_ASSIGN:return "MINUS_ASSIGN";
-        case TOKEN_STAR_ASSIGN: return "STAR_ASSIGN";
-        case TOKEN_SLASH_ASSIGN:return "SLASH_ASSIGN";
-        case TOKEN_SEMICOLON:  return "SEMICOLON";
+        case TOKEN_EOF:           return "EOF";
+        case TOKEN_ERROR:         return "ERROR";
+        case TOKEN_IDENTIFIER:    return "IDENTIFIER";
+        case TOKEN_INT:           return "INT";
+        case TOKEN_FLOAT:         return "FLOAT";
+        case TOKEN_STRING:        return "STRING";
+        case TOKEN_KW_VAR:        return "KW_VAR";
+        case TOKEN_NAMED_BLOCK:   return "NAMED_BLOCK";
+        case TOKEN_PLUS:          return "PLUS";
+        case TOKEN_MINUS:         return "MINUS";
+        case TOKEN_STAR:          return "STAR";
+        case TOKEN_SLASH:         return "SLASH";
+        case TOKEN_ASSIGN:        return "ASSIGN";
+        case TOKEN_PLUS_ASSIGN:   return "PLUS_ASSIGN";
+        case TOKEN_MINUS_ASSIGN:  return "MINUS_ASSIGN";
+        case TOKEN_STAR_ASSIGN:   return "STAR_ASSIGN";
+        case TOKEN_SLASH_ASSIGN:  return "SLASH_ASSIGN";
+        case TOKEN_SEMICOLON:     return "SEMICOLON";
+        case TOKEN_GREATER:       return "GREATER";
+        case TOKEN_GREATER_EQUAL: return "GREATER_EQUAL";
+        case TOKEN_LESS:          return "LESS";
+        case TOKEN_LESS_EQUAL:    return "LESS_EQUAL";
+        case TOKEN_EQUALS:        return "EQUAL_EQUAL";
+        case TOKEN_NOT:           return "BANG";
+        case TOKEN_NOT_EQUAL:     return "BANG_EQUAL";
+        case TOKEN_LPAREN:    return "LEFT_PAREN";
+        case TOKEN_RPAREN:   return "RIGHT_PAREN";
     }
     return "UNKNOWN";
 }

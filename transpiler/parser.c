@@ -51,10 +51,13 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         fputs("  ", stdout);
 
     switch (node->kind) {
-        case AST_VARIABLE: fputs("AST_VARIABLE", stdout); break;
-        case AST_BLOCK:    fputs("AST_BLOCK", stdout); break;
-        case AST_LITERAL:  fputs("AST_LITERAL", stdout); break;
-        default:           fputs("AST_UNKNOWN", stdout); break;
+        case AST_VARIABLE:   fputs("AST_VARIABLE",     stdout); break;
+        case AST_BLOCK:      fputs("AST_BLOCK",        stdout); break;
+        case AST_LITERAL:    fputs("AST_LITERAL",      stdout); break;
+        case AST_OPERATOR:   fputs("AST_OPERATOR",     stdout); break;
+        case AST_EXPRESSION: fputs("AST_EXPRESSION",   stdout); break;
+        case AST_GROUP:      fputs("AST_GROUP",        stdout); break;
+        default:             fputs("AST_UNKNOWN",      stdout); break;
     }
 
     if (node->token.text != NULL)
@@ -215,24 +218,25 @@ int parser_parse(Parser *parser, ASTList *out) {
             return 0;
         }
 
-        ASTNode node;
-        if (!parser_parse_variable(parser, &node)) {
+        ASTNode *node = parse_variable(parser);
+        if (!node) {
             if (token->kind != TOKEN_KW_VAR)
                 parser_report_error(parser, token,
                                     "esperada uma declaração de variável");
             return 0;
         }
 
-        if (!ast_list_push(out, node)) {
-            ast_node_clear(&node);
+        if (!ast_list_push(out, *node)) {
+            ast_node_destroy(node);
             return 0;
         }
+        free(node);
     }
 }
 
 /*================================= RULES ===================================*/
 
-ASTNode *parser_parse_literal(Parser *parser) {
+ASTNode *parse_literal(Parser *parser) {
     const Token *token = parser_peek(parser);
     if (token == NULL || (token->kind != TOKEN_INT &&
                           token->kind != TOKEN_FLOAT &&
@@ -249,36 +253,126 @@ ASTNode *parser_parse_literal(Parser *parser) {
     return literal;
 }
 
-int parser_parse_variable(Parser *parser, ASTNode *out) {
-    if (parser == NULL || out == NULL ||
-        !parser_match(parser, TOKEN_KW_VAR))
-        return 0;
+ASTNode *parse_variable(Parser *parser) {
+    if (parser == NULL || !parser_match(parser, TOKEN_KW_VAR))
+        return NULL;
 
     const Token *name = parser_peek(parser);
     if (name == NULL || name->kind != TOKEN_IDENTIFIER) {
         parser_report_error(parser, name,
                             "esperado um identificador depois de 'var'");
-        return 0;
+        return NULL;
     }
 
-    ast_node_init(out, AST_VARIABLE);
-    out->token = *parser_advance(parser);
+    ASTNode *variable = malloc(sizeof *variable);
+    if (variable == NULL)
+        return NULL;
+    ast_node_init(variable, AST_VARIABLE);
+    variable->token = *parser_advance(parser);
 
     if (parser_match(parser, TOKEN_ASSIGN)) {
-        out->left = parser_parse_literal(parser);
-        if (out->left == NULL) {
+        variable->left = parse_expression(parser);
+        if (variable->left == NULL) {
             parser_report_error(parser, NULL,
                                 "esperado um valor depois de '='");
-            ast_node_clear(out);
-            return 0;
+            ast_node_destroy(variable);
+            return NULL;
         }
     }
 
     if (!parser_match(parser, TOKEN_SEMICOLON)) {
         parser_report_error(parser, NULL,
                             "esperado ';' depois da declaração");
-        ast_node_clear(out);
+        ast_node_destroy(variable);
+        return NULL;
+    }
+    return variable;
+}
+
+/* A AST preserva a sequência original; grupos preservam os parênteses. */
+int is_expression_operator(TokenType kind) {
+    switch (kind) {
+        case TOKEN_PLUS:      case TOKEN_MINUS:      case TOKEN_STAR:
+        case TOKEN_SLASH:     case TOKEN_GREATER:    case TOKEN_GREATER_EQUAL:
+        case TOKEN_LESS:      case TOKEN_LESS_EQUAL: case TOKEN_EQUALS:
+        case TOKEN_NOT_EQUAL: case TOKEN_NOT: return 1;
+        default: return 0;
+    }
+}
+
+static int expression_append(ASTNode *expr, ASTNode *item) {
+    if (item == NULL) return 0;
+    if (!ast_list_push(expr->children, *item)) {
+        ast_node_destroy(item);
         return 0;
     }
+    free(item);
     return 1;
+}
+
+static int parse_expression_tail(Parser *parser, ASTNode *expr) {
+    const Token *token = parser_peek(parser);
+    if (token == NULL || token->kind == TOKEN_EOF ||
+        token->kind == TOKEN_SEMICOLON || token->kind == TOKEN_RPAREN)
+        return 1;
+
+    ASTNode *item;
+    if (token->kind == TOKEN_LPAREN) {
+        item = parse_group(parser);
+    } else if (is_expression_operator(token->kind)) {
+        item = malloc(sizeof *item);
+        if (item != NULL) {
+            ast_node_init(item, AST_OPERATOR);
+            item->token = *parser_advance(parser);
+        }
+    } else {
+        item = parse_literal(parser);
+    }
+
+    if (item == NULL) {
+        parser_report_error(parser, token, "token inesperado na expressão");
+        return 0;
+    }
+    return expression_append(expr, item) && parse_expression_tail(parser, expr);
+}
+
+ASTNode *parse_expression(Parser *parser) {
+    if (parser == NULL) return NULL;
+    ASTNode *expr = malloc(sizeof(ASTNode));
+    if (expr == NULL) return NULL;
+    ast_node_init(expr, AST_EXPRESSION);
+    expr->children = malloc(sizeof(ASTList));
+    if (expr->children == NULL) { free(expr); return NULL; }
+    ast_list_init(expr->children);
+
+    if (!parse_expression_tail(parser, expr) || expr->children->size == 0) {
+        if (expr->children->size == 0)
+            parser_report_error(parser, parser_peek(parser),
+                    "esperada uma expressão");
+        ast_node_destroy(expr);
+        return NULL;
+    }
+    return expr;
+}
+
+ASTNode *parse_group(Parser *parser) {
+    if (parser == NULL || !parser_match(parser, TOKEN_LPAREN))
+        return NULL;
+
+    ASTNode *expression = parse_expression(parser);
+    if (expression == NULL || !parser_match(parser, TOKEN_RPAREN)) {
+        parser_report_error(parser, parser_peek(parser),
+                "esperado ')' na expressão");
+        ast_node_destroy(expression);
+        return NULL;
+    }
+
+    ASTNode *group = malloc(sizeof *group);
+    if (group == NULL) {
+        ast_node_destroy(expression);
+        return NULL;
+    }
+    ast_node_init(group, AST_GROUP);
+    group->left = expression;
+    return group;
 }

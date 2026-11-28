@@ -9,7 +9,10 @@
 typedef enum {
     AST_VARIABLE,
     AST_BLOCK,
-    AST_LITERAL
+    AST_LITERAL,
+    AST_OPERATOR,
+    AST_EXPRESSION,
+    AST_GROUP
 } ASTType;
 
 typedef struct ast_list ASTList;
@@ -64,7 +67,11 @@ void parser_report_error(Parser *parser, const Token *token,
 
 /*================================= RULES ===================================*/
 
-ASTNode *parser_parse_literal(Parser *parser);
-int parser_parse_variable(Parser *parser, ASTNode *out);
+ASTNode *parse_literal(Parser *parser);
+ASTNode *parse_variable(Parser *parser);
+
+int      is_expression_operator(TokenType kind);
+ASTNode *parse_expression(Parser *parser);
+ASTNode *parse_group(Parser *parser);
 
 #endif /* ifndef PARSER_H */

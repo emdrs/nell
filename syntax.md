@@ -12,10 +12,20 @@
 
 var nome: tipo;         // Sem inicialização
 var nome: tipo = valor; // Com inicialização
-var nome := valor
+var nome := valor       // Inferência de tipo
 
-num := 10     // Entende que é int
-num: i64 = 10 // Especifica que é int 64 bits
+var num := 10     // Entende que é int
+var num: i64 = 10 // Especifica que é int 64 bits
+
+# Expressões
+
+Inicializadores aceitam expressões com `+`, `-`, `*`, `/`, `>`, `>=`, `<`,
+`<=`, `==`, `!=` e o operador unário `!`. Parênteses agrupam operações.
+A precedência, da maior para a menor, é: `!` e sinais unários, `*` e `/`,
+`+` e `-`, comparações e, por fim, `==` e `!=`.
+
+var resultado = (a + b) * 2;
+var valido = !pronto;
 
 # Constantes
 

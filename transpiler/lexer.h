@@ -22,7 +22,16 @@ typedef enum {
     TOKEN_MINUS_ASSIGN,
     TOKEN_STAR_ASSIGN,
     TOKEN_SLASH_ASSIGN,
-    TOKEN_SEMICOLON
+    TOKEN_SEMICOLON,
+    TOKEN_GREATER,
+    TOKEN_GREATER_EQUAL,
+    TOKEN_LESS,
+    TOKEN_LESS_EQUAL,
+    TOKEN_EQUALS,
+    TOKEN_NOT,
+    TOKEN_NOT_EQUAL,
+    TOKEN_LPAREN,
+    TOKEN_RPAREN
 } TokenType;
 
 /*================================== LEXER ==================================*/
