@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 /*=================================== AST ===================================*/
 
@@ -10,29 +11,34 @@ void ast_node_init(ASTNode *node, ASTType kind) {
         return;
 
     node->kind = kind;
-    node->token = (Token){0};
-    node->left = NULL;
-    node->right = NULL;
-    node->children = NULL;
+    memset(&node->as, 0, sizeof node->as);
 }
 
 void ast_node_clear(ASTNode *node) {
     if (node == NULL)
         return;
 
-    if (node->left != NULL) {
-        ast_node_destroy(node->left);
+    switch (node->kind) {
+        case AST_VARIABLE:
+            ast_node_destroy(node->as.variable.initializer);
+            node->as.variable.initializer = NULL;
+            break;
+        case AST_EXPRESSION:
+            ast_list_destroy(node->as.expression.items);
+            node->as.expression.items = NULL;
+            break;
+        case AST_GROUP:
+            ast_node_destroy(node->as.group.expression);
+            node->as.group.expression = NULL;
+            break;
+        case AST_BLOCK:
+            ast_list_destroy(node->as.block.statements);
+            node->as.block.statements = NULL;
+            break;
+        case AST_LITERAL:
+        case AST_OPERATOR:
+            break;
     }
-    if (node->right != NULL) {
-        ast_node_destroy(node->right);
-    }
-    if (node->children != NULL) {
-        ast_list_destroy(node->children);
-    }
-
-    node->left = NULL;
-    node->right = NULL;
-    node->children = NULL;
 }
 
 void ast_node_destroy(ASTNode *node) {
@@ -60,13 +66,34 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         default:             fputs("AST_UNKNOWN",      stdout); break;
     }
 
-    if (node->token.text != NULL)
-        printf(" [%.*s]", (int)node->token.length, node->token.text);
+    Token token = {0};
+    switch (node->kind) {
+        case AST_VARIABLE: token = node->as.variable.name; break;
+        case AST_LITERAL:  token = node->as.literal.value; break;
+        case AST_OPERATOR: token = node->as.operator.symbol; break;
+        default: break;
+    }
+    if (token.text != NULL)
+        printf(" [%.*s]", (int)token.length, token.text);
     fputc('\n', stdout);
 
-    ast_node_show(node->left, depth + 1);
-    ast_node_show(node->right, depth + 1);
-    ast_list_show(node->children, depth + 1);
+    switch (node->kind) {
+        case AST_VARIABLE:
+            ast_node_show(node->as.variable.initializer, depth + 1);
+            break;
+        case AST_EXPRESSION:
+            ast_list_show(node->as.expression.items, depth + 1);
+            break;
+        case AST_GROUP:
+            ast_node_show(node->as.group.expression, depth + 1);
+            break;
+        case AST_BLOCK:
+            ast_list_show(node->as.block.statements, depth + 1);
+            break;
+        case AST_LITERAL:
+        case AST_OPERATOR:
+            break;
+    }
 }
 
 void ast_list_init(ASTList *list) {
@@ -249,7 +276,7 @@ ASTNode *parse_literal(Parser *parser) {
         return NULL;
 
     ast_node_init(literal, AST_LITERAL);
-    literal->token = *parser_advance(parser);
+    literal->as.literal.value = *parser_advance(parser);
     return literal;
 }
 
@@ -267,7 +294,7 @@ ASTNode *parse_lvalue(Parser *parser) {
         return NULL;
 
     ast_node_init(identifier, AST_LITERAL);
-    identifier->token = *parser_advance(parser);
+    identifier->as.literal.value = *parser_advance(parser);
     return identifier;
 }
 
@@ -289,12 +316,12 @@ ASTNode *parse_variable(Parser *parser) {
         return NULL;
     }
     ast_node_init(variable, AST_VARIABLE);
-    variable->token = name->token;
+    variable->as.variable.name = name->as.literal.value;
     ast_node_destroy(name);
 
     if (parser_match(parser, TOKEN_ASSIGN)) {
-        variable->left = parse_rvalue(parser);
-        if (variable->left == NULL) {
+        variable->as.variable.initializer = parse_rvalue(parser);
+        if (variable->as.variable.initializer == NULL) {
             parser_report_error(parser, NULL,
                                 "esperado um valor depois de '='");
             ast_node_destroy(variable);
@@ -324,7 +351,7 @@ int is_expression_operator(TokenType kind) {
 
 static int expression_append(ASTNode *expr, ASTNode *item) {
     if (item == NULL) return 0;
-    if (!ast_list_push(expr->children, *item)) {
+    if (!ast_list_push(expr->as.expression.items, *item)) {
         ast_node_destroy(item);
         return 0;
     }
@@ -345,7 +372,7 @@ static int parse_expression_tail(Parser *parser, ASTNode *expr) {
         item = malloc(sizeof *item);
         if (item != NULL) {
             ast_node_init(item, AST_OPERATOR);
-            item->token = *parser_advance(parser);
+            item->as.operator.symbol = *parser_advance(parser);
         }
     } else {
         item = parse_lvalue(parser);
@@ -365,12 +392,12 @@ ASTNode *parse_expression(Parser *parser) {
     ASTNode *expr = malloc(sizeof(ASTNode));
     if (expr == NULL) return NULL;
     ast_node_init(expr, AST_EXPRESSION);
-    expr->children = malloc(sizeof(ASTList));
-    if (expr->children == NULL) { free(expr); return NULL; }
-    ast_list_init(expr->children);
+    expr->as.expression.items = malloc(sizeof(ASTList));
+    if (expr->as.expression.items == NULL) { free(expr); return NULL; }
+    ast_list_init(expr->as.expression.items);
 
-    if (!parse_expression_tail(parser, expr) || expr->children->size == 0) {
-        if (expr->children->size == 0)
+    if (!parse_expression_tail(parser, expr) || expr->as.expression.items->size == 0) {
+        if (expr->as.expression.items->size == 0)
             parser_report_error(parser, parser_peek(parser),
                     "esperada uma expressão");
         ast_node_destroy(expr);
@@ -397,6 +424,6 @@ ASTNode *parse_group(Parser *parser) {
         return NULL;
     }
     ast_node_init(group, AST_GROUP);
-    group->left = expression;
+    group->as.group.expression = expression;
     return group;
 }

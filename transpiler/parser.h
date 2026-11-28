@@ -19,11 +19,14 @@ typedef struct ast_list ASTList;
 
 typedef struct ast_node {
     ASTType kind;
-    Token token; /* Nome da variável ou token literal, conforme kind */
-
-    struct ast_node *left;
-    struct ast_node *right;
-    ASTList *children;
+    union {
+        struct { Token name; struct ast_node *initializer; } variable;
+        struct { Token value; }                              literal;
+        struct { Token symbol; }                             operator;
+        struct { ASTList *items; }                           expression;
+        struct { struct ast_node *expression; }              group;
+        struct { ASTList *statements; }                      block;
+    } as;
 } ASTNode;
 
 void ast_node_init(ASTNode *node, ASTType kind);
@@ -58,9 +61,9 @@ void parser_init(Parser *parser, const TokenList *tokens,
                  DiagnosticList *diagnostics);
 /* Analisa os tokens restantes e acrescenta nós em uma ASTList inicializada.
    Retorna 1 em sucesso ou 0 em erro. */
-const Token *parser_peek(const Parser *parser);   /* Token atual, sem avançar */
-const Token *parser_advance(Parser *parser);      /* Consome sem passar do EOF */
-int parser_match(Parser *parser, TokenType kind); /* Consome se o tipo corresponder */
+const Token *parser_peek(const Parser *parser);    /* Token atual, sem avançar */
+const Token *parser_advance(Parser *parser);       /* Consome sem passar do EOF */
+int  parser_match(Parser *parser, TokenType kind); /* Consome se o tipo corresponder */
 int  parser_parse(Parser *parser, ASTList *out);
 void parser_report_error(Parser *parser, const Token *token,
                          const char *message);
