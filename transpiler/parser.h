@@ -68,10 +68,12 @@ void parser_report_error(Parser *parser, const Token *token,
 /*================================= RULES ===================================*/
 
 ASTNode *parse_literal(Parser *parser);
+ASTNode *parse_rvalue(Parser *parser);
 ASTNode *parse_variable(Parser *parser);
 
 int      is_expression_operator(TokenType kind);
 ASTNode *parse_expression(Parser *parser);
+ASTNode *parse_lvalue(Parser *parser);
 ASTNode *parse_group(Parser *parser);
 
 #endif /* ifndef PARSER_H */

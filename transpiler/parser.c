@@ -253,25 +253,47 @@ ASTNode *parse_literal(Parser *parser) {
     return literal;
 }
 
+ASTNode *parse_rvalue(Parser *parser) {
+    return parse_expression(parser);
+}
+
+ASTNode *parse_lvalue(Parser *parser) {
+    const Token *token = parser_peek(parser);
+    if (token == NULL || token->kind != TOKEN_IDENTIFIER)
+        return NULL;
+
+    ASTNode *identifier = malloc(sizeof(ASTNode));
+    if (identifier == NULL)
+        return NULL;
+
+    ast_node_init(identifier, AST_LITERAL);
+    identifier->token = *parser_advance(parser);
+    return identifier;
+}
+
 ASTNode *parse_variable(Parser *parser) {
     if (parser == NULL || !parser_match(parser, TOKEN_KW_VAR))
         return NULL;
 
-    const Token *name = parser_peek(parser);
-    if (name == NULL || name->kind != TOKEN_IDENTIFIER) {
-        parser_report_error(parser, name,
+    ASTNode *name = parse_lvalue(parser);
+    if (name == NULL) {
+        parser_report_error(parser, parser_peek(parser),
                             "esperado um identificador depois de 'var'");
         return NULL;
     }
 
-    ASTNode *variable = malloc(sizeof *variable);
+    ASTNode *variable = malloc(sizeof(ASTNode));
     if (variable == NULL)
+    {
+        ast_node_destroy(name);
         return NULL;
+    }
     ast_node_init(variable, AST_VARIABLE);
-    variable->token = *parser_advance(parser);
+    variable->token = name->token;
+    ast_node_destroy(name);
 
     if (parser_match(parser, TOKEN_ASSIGN)) {
-        variable->left = parse_expression(parser);
+        variable->left = parse_rvalue(parser);
         if (variable->left == NULL) {
             parser_report_error(parser, NULL,
                                 "esperado um valor depois de '='");
@@ -326,7 +348,9 @@ static int parse_expression_tail(Parser *parser, ASTNode *expr) {
             item->token = *parser_advance(parser);
         }
     } else {
-        item = parse_literal(parser);
+        item = parse_lvalue(parser);
+        if (item == NULL)
+            item = parse_literal(parser);
     }
 
     if (item == NULL) {
