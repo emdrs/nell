@@ -11,7 +11,6 @@ typedef enum {
     AST_BLOCK,
     AST_LITERAL,
     AST_OPERATOR,
-    AST_EXPRESSION,
     AST_GROUP
 } ASTType;
 
@@ -20,12 +19,11 @@ typedef struct ast_list ASTList;
 typedef struct ast_node {
     ASTType kind;
     union {
-        struct { Token name; struct ast_node *initializer; } variable;
-        struct { Token value; }                              literal;
-        struct { Token symbol; }                             operator;
-        struct { ASTList *items; }                           expression;
-        struct { struct ast_node *expression; }              group;
-        struct { ASTList *statements; }                      block;
+        struct { Token name; struct ast_node *initializer; }                    variable;
+        struct { Token value; }                                                 literal;
+        struct { Token symbol; struct ast_node *left; struct ast_node *right; } operator;
+        struct { struct ast_node *expression; }                                 group;
+        struct { ASTList *statements; }                                         block;
     } as;
 } ASTNode;
 
@@ -71,6 +69,7 @@ void parser_report_error(Parser *parser, const Token *token,
 /*================================= RULES ===================================*/
 
 ASTNode *parse_literal(Parser *parser);
+ASTNode *parse_identifier(Parser *parser);
 ASTNode *parse_rvalue(Parser *parser);
 ASTNode *parse_variable(Parser *parser);
 

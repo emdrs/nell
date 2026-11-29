@@ -3,7 +3,8 @@
 #include <string.h>
 
 int main(void) {
-    const char *code = "var num = a++ + (--b - 5);";
+    const char *code = "var num = --a++ + ----5;";
+    int a = 10;
 
     DiagnosticSource source = {
         .path = "exemplo.nell",
