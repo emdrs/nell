@@ -19,7 +19,12 @@ typedef struct ast_list ASTList;
 typedef struct ast_node {
     ASTType kind;
     union {
-        struct { Token name; struct ast_node *initializer; }                    variable;
+        struct {
+            Token name;
+            Token declared_type;
+            struct ast_node *initializer;
+            int infer_type;
+        } variable;
         struct { Token value; }                                                 literal;
         struct { Token symbol; struct ast_node *left; struct ast_node *right; } operator;
         struct { struct ast_node *expression; }                                 group;

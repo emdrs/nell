@@ -58,23 +58,32 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         fputs("  ", stdout);
 
     switch (node->kind) {
-        case AST_VARIABLE:   fputs("AST_VARIABLE",     stdout); break;
-        case AST_BLOCK:      fputs("AST_BLOCK",        stdout); break;
-        case AST_LITERAL:    fputs("AST_LITERAL",      stdout); break;
-        case AST_OPERATOR:   fputs("AST_OPERATOR",     stdout); break;
-        case AST_GROUP:      fputs("AST_GROUP",        stdout); break;
-        default:             fputs("AST_UNKNOWN",      stdout); break;
+        case AST_VARIABLE: fputs("AST_VARIABLE", stdout); break;
+        case AST_BLOCK:    fputs("AST_BLOCK",    stdout); break;
+        case AST_LITERAL:  fputs("AST_LITERAL",  stdout); break;
+        case AST_OPERATOR: fputs("AST_OPERATOR", stdout); break;
+        case AST_GROUP:    fputs("AST_GROUP",    stdout); break;
+        default:           fputs("AST_UNKNOWN",  stdout); break;
     }
 
     Token token = {0};
     switch (node->kind) {
-        case AST_VARIABLE: token = node->as.variable.name; break;
-        case AST_LITERAL:  token = node->as.literal.value; break;
+        case AST_VARIABLE: token = node->as.variable.name;   break;
+        case AST_LITERAL:  token = node->as.literal.value;   break;
         case AST_OPERATOR: token = node->as.operator.symbol; break;
         default: break;
     }
-    if (token.text != NULL)
+    if (node->kind == AST_VARIABLE && token.text != NULL) {
+        printf(" [%.*s", (int)token.length, token.text);
+        if (node->as.variable.declared_type.text != NULL)
+            printf(": %.*s", (int)node->as.variable.declared_type.length,
+                   node->as.variable.declared_type.text);
+        else if (node->as.variable.infer_type)
+            fputs(": inferred", stdout);
+        fputc(']', stdout);
+    } else if (token.text != NULL) {
         printf(" [%.*s]", (int)token.length, token.text);
+    }
     fputc('\n', stdout);
 
     switch (node->kind) {
@@ -345,14 +354,40 @@ ASTNode *parse_variable(Parser *parser) {
     variable->as.variable.name = name->as.literal.value;
     ast_node_destroy(name);
 
-    if (parser_match(parser, TOKEN_ASSIGN)) {
+    if (parser_match(parser, TOKEN_COLON_ASSIGN)) {
+        variable->as.variable.infer_type = 1;
         variable->as.variable.initializer = parse_rvalue(parser);
         if (variable->as.variable.initializer == NULL) {
             parser_report_error(parser, NULL,
-                                "esperado um valor depois de '='");
+                                "esperado um valor depois de ':='");
             ast_node_destroy(variable);
             return NULL;
         }
+    } else if (parser_match(parser, TOKEN_COLON)) {
+        ASTNode *type = parse_identifier(parser);
+        if (type == NULL) {
+            parser_report_error(parser, parser_peek(parser),
+                                "esperado um tipo depois de ':'");
+            ast_node_destroy(variable);
+            return NULL;
+        }
+        variable->as.variable.declared_type = type->as.literal.value;
+        ast_node_destroy(type);
+
+        if (parser_match(parser, TOKEN_ASSIGN)) {
+            variable->as.variable.initializer = parse_rvalue(parser);
+            if (variable->as.variable.initializer == NULL) {
+                parser_report_error(parser, NULL,
+                                    "esperado um valor depois de '='");
+                ast_node_destroy(variable);
+                return NULL;
+            }
+        }
+    } else {
+        parser_report_error(parser, parser_peek(parser),
+                            "esperado ':' ou ':=' depois do nome da variável");
+        ast_node_destroy(variable);
+        return NULL;
     }
 
     if (!parser_match(parser, TOKEN_SEMICOLON)) {

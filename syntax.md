@@ -12,7 +12,7 @@
 
 var nome: tipo;         // Sem inicialização
 var nome: tipo = valor; // Com inicialização
-var nome := valor       // Inferência de tipo
+var nome := valor;      // Inferência de tipo (resolvida no analisador semântico)
 
 var num := 10     // Entende que é int
 var num: i64 = 10 // Especifica que é int 64 bits

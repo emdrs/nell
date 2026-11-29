@@ -119,6 +119,10 @@ Token lexer_next(Lexer *l) {
             if (lexer_peek(l, 1) == '=') { operator_kind = TOKEN_NOT_EQUAL; operator_length = 2; }
             else operator_kind = TOKEN_NOT;
             break;
+        case ':':
+            if (lexer_peek(l, 1) == '=') { operator_kind = TOKEN_COLON_ASSIGN; operator_length = 2; }
+            else operator_kind = TOKEN_COLON;
+            break;
     }
 
     if (operator_kind != TOKEN_ERROR) {
@@ -238,10 +242,12 @@ const char *token_kind_name(TokenType kind) {
         case TOKEN_EQUALS:        return "EQUAL_EQUAL";
         case TOKEN_NOT:           return "BANG";
         case TOKEN_NOT_EQUAL:     return "BANG_EQUAL";
-        case TOKEN_LPAREN:    return "LEFT_PAREN";
-        case TOKEN_RPAREN:   return "RIGHT_PAREN";
-        case TOKEN_INCREMENT:return "INCREMENT";
-        case TOKEN_DECREMENT:return "DECREMENT";
+        case TOKEN_LPAREN:        return "LEFT_PAREN";
+        case TOKEN_RPAREN:        return "RIGHT_PAREN";
+        case TOKEN_INCREMENT:     return "INCREMENT";
+        case TOKEN_DECREMENT:     return "DECREMENT";
+        case TOKEN_COLON:         return "COLON";
+        case TOKEN_COLON_ASSIGN:  return "COLON_ASSIGN";
     }
     return "UNKNOWN";
 }

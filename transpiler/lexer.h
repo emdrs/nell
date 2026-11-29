@@ -33,7 +33,9 @@ typedef enum {
     TOKEN_LPAREN,
     TOKEN_RPAREN,
     TOKEN_INCREMENT,
-    TOKEN_DECREMENT
+    TOKEN_DECREMENT,
+    TOKEN_COLON,
+    TOKEN_COLON_ASSIGN
 } TokenType;
 
 /*================================== LEXER ==================================*/
