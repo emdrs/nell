@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 
 /*=================================== AST ===================================*/
 
@@ -20,7 +21,9 @@ void ast_node_clear(ASTNode *node) {
 
     switch (node->kind) {
         case AST_VARIABLE:
+            ast_node_destroy(node->as.variable.declared_type);
             ast_node_destroy(node->as.variable.initializer);
+            node->as.variable.declared_type = NULL;
             node->as.variable.initializer = NULL;
             break;
         case AST_OPERATOR:
@@ -32,6 +35,8 @@ void ast_node_clear(ASTNode *node) {
         case AST_GROUP:
             ast_node_destroy(node->as.group.expression);
             node->as.group.expression = NULL;
+            break;
+        case AST_TYPE:
             break;
         case AST_BLOCK:
             ast_list_destroy(node->as.block.statements);
@@ -63,6 +68,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_LITERAL:  fputs("AST_LITERAL",  stdout); break;
         case AST_OPERATOR: fputs("AST_OPERATOR", stdout); break;
         case AST_GROUP:    fputs("AST_GROUP",    stdout); break;
+        case AST_TYPE:     fputs("AST_TYPE",     stdout); break;
         default:           fputs("AST_UNKNOWN",  stdout); break;
     }
 
@@ -71,23 +77,24 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_VARIABLE: token = node->as.variable.name;   break;
         case AST_LITERAL:  token = node->as.literal.value;   break;
         case AST_OPERATOR: token = node->as.operator.symbol; break;
+        case AST_TYPE:     token = node->as.type.name;       break;
         default: break;
     }
-    if (node->kind == AST_VARIABLE && token.text != NULL) {
+    if (token.text != NULL) {
         printf(" [%.*s", (int)token.length, token.text);
-        if (node->as.variable.declared_type.text != NULL)
-            printf(": %.*s", (int)node->as.variable.declared_type.length,
-                   node->as.variable.declared_type.text);
-        else if (node->as.variable.infer_type)
+        if (node->kind == AST_VARIABLE && node->as.variable.infer_type)
             fputs(": inferred", stdout);
+        if (node->kind == AST_TYPE) {
+            for (unsigned int i = 0; i < node->as.type.pointer_level; i++)
+                fputc('*', stdout);
+        }
         fputc(']', stdout);
-    } else if (token.text != NULL) {
-        printf(" [%.*s]", (int)token.length, token.text);
     }
     fputc('\n', stdout);
 
     switch (node->kind) {
         case AST_VARIABLE:
+            ast_node_show(node->as.variable.declared_type, depth + 1);
             ast_node_show(node->as.variable.initializer, depth + 1);
             break;
         case AST_OPERATOR:
@@ -101,6 +108,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
             ast_list_show(node->as.block.statements, depth + 1);
             break;
         case AST_LITERAL:
+        case AST_TYPE:
             break;
     }
 }
@@ -303,6 +311,32 @@ ASTNode *parse_identifier(Parser *parser) {
     return identifier;
 }
 
+ASTNode *parse_type(Parser *parser) {
+    ASTNode *identifier = parse_identifier(parser);
+    if (identifier == NULL)
+        return NULL;
+
+    ASTNode *type = malloc(sizeof *type);
+    if (type == NULL) {
+        ast_node_destroy(identifier);
+        return NULL;
+    }
+    ast_node_init(type, AST_TYPE);
+    type->as.type.name = identifier->as.literal.value;
+    ast_node_destroy(identifier);
+
+    while (parser_match(parser, TOKEN_STAR)) {
+        if (type->as.type.pointer_level == UINT_MAX) {
+            parser_report_error(parser, parser_peek(parser),
+                                "nível de ponteiro excede o limite suportado");
+            ast_node_destroy(type);
+            return NULL;
+        }
+        type->as.type.pointer_level++;
+    }
+    return type;
+}
+
 static int is_identifier_node(const ASTNode *node) {
     if (node == NULL)
         return 0;
@@ -364,15 +398,14 @@ ASTNode *parse_variable(Parser *parser) {
             return NULL;
         }
     } else if (parser_match(parser, TOKEN_COLON)) {
-        ASTNode *type = parse_identifier(parser);
+        ASTNode *type = parse_type(parser);
         if (type == NULL) {
             parser_report_error(parser, parser_peek(parser),
                                 "esperado um tipo depois de ':'");
             ast_node_destroy(variable);
             return NULL;
         }
-        variable->as.variable.declared_type = type->as.literal.value;
-        ast_node_destroy(type);
+        variable->as.variable.declared_type = type;
 
         if (parser_match(parser, TOKEN_ASSIGN)) {
             variable->as.variable.initializer = parse_rvalue(parser);
