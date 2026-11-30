@@ -1,3 +1,13 @@
+# Características
+
+Nome da linguagem: Nell
+Extensão de arquivo: .nell
+
+Esse projeto é uma linguagem de programação baseada em C, isso é um tradutor,
+que converte para C e depois compila para código de máquina com algum
+compilador, como o gcc. Muitas coisas podem ser delegadas para C, como ordem de
+precedência.
+
 # Comentários
 
 // Comentário de linha unica
@@ -12,22 +22,24 @@
 
 var nome: tipo;         // Sem inicialização
 var nome: tipo = valor; // Com inicialização
+
+## inferência de tipo
 var nome := valor;      // Inferência de tipo (resolvida no analisador semântico)
 
-var num := 10     // Entende que é int
-var num: i64 = 10 // Especifica que é int 64 bits
+var num := 10          // Entende que é int
+var num: double = 10.0 // Especifica que é double e não float
 
 # Expressões
 
-Inicializadores aceitam expressões com `+`, `-`, `*`, `/`, `>`, `>=`, `<`,
-`<=`, `==`, `!=` e o operador unário `!`. Parênteses agrupam operações.
+Expressões aceitam `+`, `-`, `*`, `/`, `>`, `>=`, `<`, `<=`, `==`, `!=` e o
+operador unário `!`. Parênteses agrupam operações.
 Incremento e decremento podem aparecer antes ou depois do identificador:
 `++a`, `a++`, `--a` e `a--`.
-A precedência, da maior para a menor, é: `!` e sinais unários, `*` e `/`,
-`+` e `-`, comparações e, por fim, `==` e `!=`.
 
 var resultado = (a + b) * 2;
 var valido = !pronto;
+
+Ordem de precedência será resolvida por C.
 
 # Constantes
 
@@ -37,32 +49,17 @@ let nome := valor // Tipo inferido
 # Ponteiros
 
 var nome: tipo* = valor
-var num: int* = alloc(int, 3)
+var num: int* = alloc(int, 3) // função de uma lib da linguagem
 
 # Alguns tipos
 
 - int
 - float
-Talvez variações: i32, f16...
-- str
 
 ## Arrays
 nome: tipo[tamanho]
 nome: int[3] = [10, 20, 30]
 nome := [10, 20, 30]
-
-## Lista dinâmica
-
-nome: [tipo]
-nome := [valores]
-nome := [10, 20, 30]
-
-## Dicionário
-
-nome: [tipo chave: tipo valor] = [chave: valor ...]
-nome: [str: int] = ["a": 10, "b": 20]
-nome := [chave: valor ...]
-nome := ["a": 10, "b": 20]
 
 # Condicionais
 
@@ -83,16 +80,12 @@ if num {
 
 # Repetição
 
-0 e 1 inclusivos; `it` existe no escopo do laço
 for inicio..fim { }
-for 0..1 { }
+0 e 1 inclusivos; `it` existe no escopo do laço
+for 0..1 { it }
 for i : 0..1 { } // futuro: iterador nomeado
-for i : 0..1..1 { } // futuro: step
 
 while condicao { }
-
-Variáveis usadas somente no escopo
-while playing := true { }
 
 break    // Sai do laço
 continue // Pula a iteração
