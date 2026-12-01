@@ -77,15 +77,9 @@ int main(void) {
     TokenList token_list;
     token_list_init(&token_list);
     if (!lexer_tokenize(&lexer, &token_list)) {
-        fprintf(stderr, "Erro: não foi possível alocar a lista de tokens.\n");
-        token_list_free(&token_list);
-        diagnostics_clear(&diagnostics);
-        free(code);
-        return 1;
-    }
-
-    if (diagnostics_has_errors(&diagnostics)) {
         diagnostics_print(&diagnostics);
+        if (!diagnostics_has_errors(&diagnostics))
+            fprintf(stderr, "Erro: não foi possível alocar a lista de tokens.\n");
         token_list_free(&token_list);
         diagnostics_clear(&diagnostics);
         free(code);

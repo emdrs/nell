@@ -40,7 +40,7 @@ typedef enum {
 
 /*================================== LEXER ==================================*/
 
-typedef struct {
+typedef struct lexer {
     const char *source;  /* Código */
     size_t length;       /* Tamanho do código */
     size_t pos;          /* Posição atual no código */
@@ -53,12 +53,14 @@ typedef struct {
 typedef struct token Token;
 typedef struct token_list TokenList;
 
-void lexer_init(Lexer *l, const DiagnosticSource *source,
+void  lexer_init(Lexer *l, const DiagnosticSource *source,
                 DiagnosticList *diagnostics);
 Token lexer_next(Lexer *l);                    /* Captura o próximo Token */
-int lexer_tokenize(Lexer *l, TokenList *out);   /* Coleta tokens até TOKEN_EOF */
-int lexer_peek(const Lexer *l, size_t offset); /* Captura o próximo caractere do source */
-void lexer_advance(Lexer *l);                  /* Avança para o próximo caractere */
+/* Coleta tokens até TOKEN_EOF. Retorna 1 em sucesso (ou apenas warnings)
+   e 0 em erro léxico ou falta de memória. */
+int   lexer_tokenize(Lexer *l, TokenList *out);
+int   lexer_peek(const Lexer *l, size_t offset); /* Captura o próximo caractere do source */
+void  lexer_advance(Lexer *l);                  /* Avança para o próximo caractere */
 
 /*================================== TOKEN ==================================*/
 
@@ -69,7 +71,7 @@ struct token_list {
 };
 
 void token_list_init(TokenList *list);
-int token_list_push(TokenList *list, Token token); /* 1 sucesso, 0 falha */
+int  token_list_push(TokenList *list, Token token); /* 1 sucesso, 0 falha */
 void token_list_free(TokenList *list);
 
 struct token {

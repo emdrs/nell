@@ -14,6 +14,7 @@ mkdir -p "$BUILD_DIR"
 # shellcheck disable=SC2086
 "$CC" $CFLAGS \
     "$ROOT_DIR/transpiler/translator.c" \
+    "$ROOT_DIR/transpiler/api.c" \
     "$ROOT_DIR/transpiler/lexer.c" \
     "$ROOT_DIR/transpiler/parser.c" \
     "$ROOT_DIR/transpiler/diagnostics.c" \

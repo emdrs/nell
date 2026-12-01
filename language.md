@@ -225,3 +225,15 @@ stdio.print("oi")
 // - import só é permitido no escopo global (nível 1)
 // - imports duplicados são ignorados
 // - imports circulares são permitidos
+
+# Blocos nomeados
+
+#nome { regras do bloco nome }
+
+#run {
+    func lexer_func(code: char *, tokens: TokenList \*) { }
+    func parser_func(tokens: TokenList \*) { }
+    func sema_func(nodes: NodeList \*) { }
+
+    api.add_named_block("name", lexer_func, parser_func, sema_func)
+}

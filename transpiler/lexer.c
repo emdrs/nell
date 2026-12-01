@@ -156,12 +156,21 @@ Token lexer_next(Lexer *l) {
 }
 
 int lexer_tokenize(Lexer *l, TokenList *out) {
+    if (l == NULL || out == NULL)
+        return 0;
+
+    int has_error = 0;
     for (;;) {
         Token token = lexer_next(l);
+        if (token.kind == TOKEN_ERROR)
+            has_error = 1;
         if (!token_list_push(out, token))
             return 0;
-        if (token.kind == TOKEN_EOF)
-            return 1;
+        if (token.kind == TOKEN_EOF) {
+            if (l->diagnostics != NULL && diagnostics_has_errors(l->diagnostics))
+                has_error = 1;
+            return !has_error;
+        }
     }
 }
 
