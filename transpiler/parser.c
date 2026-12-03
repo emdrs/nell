@@ -419,6 +419,11 @@ static int is_assignable_node(const ASTNode *node) {
         return 0;
     if (node->kind == AST_GROUP)
         return is_assignable_node(node->as.group.expression);
+    if (node->kind == AST_OPERATOR &&
+        node->as.operator.symbol.kind == TOKEN_STAR &&
+        node->as.operator.left == NULL &&
+        node->as.operator.right != NULL)
+        return 1;
     return node->kind == AST_IDENTIFIER;
 }
 
@@ -681,6 +686,7 @@ static int get_infix_op(TokenKind kind, int *prec, int *right_assoc) {
 
 static int is_prefix_operator(TokenKind kind) {
     return kind == TOKEN_NOT || kind == TOKEN_PLUS || kind == TOKEN_MINUS ||
+           kind == TOKEN_STAR || kind == TOKEN_AMPERSAND ||
            kind == TOKEN_INCREMENT || kind == TOKEN_DECREMENT;
 }
 
@@ -743,7 +749,13 @@ static ASTNode *parse_prefix(Parser *parser) {
              op_tok->kind == TOKEN_DECREMENT) &&
             !is_assignable_node(right)) {
             parser_report_error(parser, op_tok,
-                                "'++' e '--' prefixos exigem um identificador");
+                                "'++' e '--' prefixos exigem um operando atribuível");
+            ast_node_destroy(right);
+            return NULL;
+        }
+        if (op_tok->kind == TOKEN_AMPERSAND && !is_assignable_node(right)) {
+            parser_report_error(parser, op_tok,
+                                "'&' exige um operando endereçável");
             ast_node_destroy(right);
             return NULL;
         }
@@ -798,7 +810,7 @@ static ASTNode *parse_expression_prec(Parser *parser, int min_prec) {
         if (tok->kind == TOKEN_INCREMENT || tok->kind == TOKEN_DECREMENT) {
             if (!is_assignable_node(left)) {
                 parser_report_error(parser, tok,
-                                    "'++' e '--' pós-fixos exigem um identificador");
+                                    "'++' e '--' pós-fixos exigem um operando atribuível");
                 ast_node_destroy(left);
                 return NULL;
             }

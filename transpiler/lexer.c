@@ -125,6 +125,9 @@ Token lexer_next(Lexer *l) {
             if (lexer_peek(l, 1) == '=') { operator_kind = TOKEN_COLON_ASSIGN; operator_length = 2; }
             else operator_kind = TOKEN_COLON;
             break;
+        case '&':
+            operator_kind = TOKEN_AMPERSAND;
+            break;
     }
 
     if (operator_kind != TOKEN_ERROR) {
@@ -260,6 +263,7 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_DECREMENT:     return "DECREMENT";
         case TOKEN_COLON:         return "COLON";
         case TOKEN_COLON_ASSIGN:  return "COLON_ASSIGN";
+        case TOKEN_AMPERSAND:     return "AMPERSAND";
         default:                  return "CUSTOM";
     }
 }
