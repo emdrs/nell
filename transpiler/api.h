@@ -5,6 +5,7 @@
 
 typedef struct lexer Lexer;
 typedef struct parser Parser;
+typedef struct sema Sema;
 typedef struct token Token;
 typedef struct token_list TokenList;
 typedef struct ast_node ASTNode;
@@ -34,7 +35,10 @@ struct named_block {
     int (*parse)(const NamedBlock *self, const TokenList *tokens, NellAPI *api,
                  ASTNode **out);
 
-    // int (*sema)(const NamedBlock *self, ASTNode *node, NellAPI *api);
+    /* Retorna 1 em sucesso (nenhum DIAGNOSTIC_ERROR) e 0 em erro semântico ou
+       falta de memória. */
+    int (*sema)(const NamedBlock *self, Sema *sema, ASTNode *node);
+
     // int (*emit)(const NamedBlock *self, const ASTNode *node, NellAPI *api);
 
     /* Callbacks opcionais para inspeção e limpeza dos itens gerados pelo bloco.

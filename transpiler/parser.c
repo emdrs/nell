@@ -7,18 +7,6 @@
 
 /*=================================== SPAN ==================================*/
 
-static SourceSpan span_from_token(const Token *token) {
-    SourceSpan span = {0};
-    if (token == NULL)
-        return span;
-
-    span.offset = token->offset;
-    span.length = token->length;
-    span.line   = token->line;
-    span.column = token->column;
-    return span;
-}
-
 static SourceSpan span_merge(SourceSpan start, SourceSpan end) {
     if (end.offset + end.length >= start.offset)
         start.length = (end.offset + end.length) - start.offset;
@@ -33,6 +21,7 @@ void ast_node_init(ASTNode *node, ASTKind kind) {
 
     node->kind = kind;
     memset(&node->span, 0, sizeof node->span);
+    memset(&node->resolved_type, 0, sizeof node->resolved_type);
     memset(&node->as, 0, sizeof node->as);
 }
 
@@ -83,6 +72,30 @@ void ast_node_destroy(ASTNode *node) {
 
     ast_node_clear(node);
     free(node);
+}
+
+static void print_sema_type(SemaType type) {
+    switch (type.kind) {
+        case SEMA_TYPE_VOID:   fputs("void", stdout);   break;
+        case SEMA_TYPE_CHAR:   fputs("char", stdout);   break;
+        case SEMA_TYPE_INT:    fputs("int", stdout);    break;
+        case SEMA_TYPE_FLOAT:  fputs("float", stdout);  break;
+        case SEMA_TYPE_DOUBLE: fputs("double", stdout); break;
+        case SEMA_TYPE_STR:    fputs("str", stdout);    break;
+        case SEMA_TYPE_NAMED:
+            if (type.name.text != NULL && type.name.length > 0)
+                printf("%.*s", (int)type.name.length, type.name.text);
+            else
+                fputs("<named>", stdout);
+            break;
+        case SEMA_TYPE_UNRESOLVED:
+        case SEMA_TYPE_ERROR:
+        default:
+            return;
+    }
+
+    for (unsigned int i = 0; i < type.pointer_level; i++)
+        fputc('*', stdout);
 }
 
 void ast_node_show(const ASTNode *node, size_t depth) {
@@ -137,6 +150,12 @@ void ast_node_show(const ASTNode *node, size_t depth) {
     } else if (node->kind == AST_CUSTOM || node->kind >= AST_USER_BASE) {
         if (node->as.custom.block != NULL && node->as.custom.block->name != NULL)
             printf(" [#%s]", node->as.custom.block->name);
+    }
+    if (node->kind != AST_TYPE && node->kind != AST_BLOCK &&
+        node->resolved_type.kind != SEMA_TYPE_UNRESOLVED &&
+        node->resolved_type.kind != SEMA_TYPE_ERROR) {
+        fputs(" : ", stdout);
+        print_sema_type(node->resolved_type);
     }
     fputc('\n', stdout);
 

@@ -95,6 +95,7 @@ struct token {
 
 Token make_token(const Lexer *l, TokenKind kind, size_t start, unsigned line,
                  unsigned column);
+SourceSpan span_from_token(const Token *token); /* Span do token (zerado se NULL) */
 const char *token_kind_name(TokenKind kind); /* "IDENTIFIER", "EOF"... para debug/printf */
 void token_show(const Token *token, size_t depth);
 void token_list_show(const TokenList *list, size_t depth);

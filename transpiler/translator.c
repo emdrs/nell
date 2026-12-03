@@ -1,4 +1,4 @@
-#include "parser.h"
+#include "sema.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -107,9 +107,25 @@ int main(void) {
         return 1;
     }
 
+    Sema sema;
+    if (!sema_init(&sema, &source, &diagnostics, &api) ||
+        !sema_analyze(&sema, &ast)) {
+        diagnostics_print(&diagnostics);
+        if (!diagnostics_has_errors(&diagnostics))
+            fprintf(stderr, "Erro: falha de memória durante a análise semântica.\n");
+        sema_clear(&sema);
+        ast_list_clear(&ast);
+        token_list_free(&token_list);
+        diagnostics_clear(&diagnostics);
+        nell_clear(&api);
+        free(code);
+        return 1;
+    }
+
     diagnostics_print(&diagnostics);
     ast_list_show(&ast, 0);
 
+    sema_clear(&sema);
     ast_list_clear(&ast);
     token_list_free(&token_list);
     diagnostics_clear(&diagnostics);

@@ -230,6 +230,18 @@ Token make_token(const Lexer *l, TokenKind kind, size_t start, unsigned line,
     return t;
 }
 
+SourceSpan span_from_token(const Token *token) {
+    SourceSpan span = {0};
+    if (token == NULL)
+        return span;
+
+    span.offset = token->offset;
+    span.length = token->length;
+    span.line   = token->line;
+    span.column = token->column;
+    return span;
+}
+
 const char *token_kind_name(TokenKind kind) {
     switch (kind) {
         case TOKEN_EOF:           return "EOF";

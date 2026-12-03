@@ -23,9 +23,28 @@ enum {
 
 typedef struct ast_list ASTList;
 
+typedef enum {
+    SEMA_TYPE_UNRESOLVED = 0,
+    SEMA_TYPE_ERROR,
+    SEMA_TYPE_VOID,
+    SEMA_TYPE_CHAR,
+    SEMA_TYPE_INT,
+    SEMA_TYPE_FLOAT,
+    SEMA_TYPE_DOUBLE,
+    SEMA_TYPE_STR,
+    SEMA_TYPE_NAMED
+} SemaTypeKind;
+
+typedef struct sema_type {
+    SemaTypeKind kind;
+    Token name;
+    unsigned int pointer_level;
+} SemaType;
+
 struct ast_node {
     ASTKind kind;
     SourceSpan span;
+    SemaType resolved_type;
     union {
         struct {
             Token name;
