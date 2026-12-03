@@ -1,24 +1,31 @@
 #ifndef PARSER_H
 #define PARSER_H
 
+#include "api.h"
 #include "lexer.h"
 #include <stddef.h>
 
 /*================================== AST ====================================*/
 
-typedef enum {
-    AST_VARIABLE,
+typedef unsigned int ASTKind;
+
+enum {
+    AST_VARIABLE = 0,
     AST_BLOCK,
     AST_LITERAL,
+    AST_IDENTIFIER,
     AST_OPERATOR,
     AST_GROUP,
-    AST_TYPE
-} ASTType;
+    AST_TYPE,
+    AST_CUSTOM,
+    AST_USER_BASE = 256
+};
 
 typedef struct ast_list ASTList;
 
-typedef struct ast_node {
-    ASTType kind;
+struct ast_node {
+    ASTKind kind;
+    SourceSpan span;
     union {
         struct {
             Token name;
@@ -27,63 +34,75 @@ typedef struct ast_node {
             int infer_type;
         } variable;
         struct { Token value; }                                                 literal;
+        struct { Token name; }                                                  identifier;
         struct { Token symbol; struct ast_node *left; struct ast_node *right; } operator;
         struct { struct ast_node *expression; }                                 group;
         struct { ASTList *statements; }                                         block;
-        struct { Token name; unsigned int pointer_level; }                       type;
+        struct { Token name; unsigned int pointer_level; }                      type;
+        struct {
+            const NamedBlock *block;
+            void *data;
+        } custom;
     } as;
-} ASTNode;
+};
 
-void ast_node_init(ASTNode *node, ASTType kind);
+void ast_node_init(ASTNode *node, ASTKind kind);
 void ast_node_clear(ASTNode *node);   /* Libera recursos, mantém o próprio nó */
 void ast_node_destroy(ASTNode *node); /* Libera recursos e nó alocado */
 void ast_node_show(const ASTNode *node, size_t depth);
 
 struct ast_list {
-    ASTNode *items;  /* Valores */
+    ASTNode **items; /* Ponteiros dos nós (a lista toma posse deles) */
     size_t size;     /* Quantidade atual */
     size_t capacity; /* Capacidade máxima */
 };
 
 void ast_list_init(ASTList *list);
-int  ast_list_push(ASTList *list, ASTNode node); /* 1 sucesso, 0 falha */
-void ast_list_clear(ASTList *list);   /* Libera o buffer, mantém a estrutura */
-void ast_list_destroy(ASTList *list); /* Libera o buffer e a estrutura alocada */
+int  ast_list_push(ASTList *list, ASTNode *node); /* 1 sucesso, 0 falha */
+void ast_list_clear(ASTList *list);   /* Libera os nós e o buffer, mantém a lista */
+void ast_list_destroy(ASTList *list); /* Clear + libera a estrutura alocada */
 void ast_list_show(const ASTList *list, size_t depth);
 
 /*================================ PARSER ===================================*/
 
-typedef struct {
+typedef struct parser {
     const TokenList *token_list; /* Tokens de entrada; não pertence ao parser */
     const DiagnosticSource *source;
     DiagnosticList *diagnostics;
+    NellAPI *api;
     size_t pos;
     unsigned int level;          /* 0 raiz */
+    unsigned int group_depth;
+    int panic_mode;
+    int has_error;
 } Parser;
 
 void parser_init(Parser *parser, const TokenList *tokens,
                  const DiagnosticSource *source,
-                 DiagnosticList *diagnostics);
+                 DiagnosticList *diagnostics,
+                 NellAPI *api);
+
+const Token *parser_peek(const Parser *parser);
+const Token *parser_peek_offset(const Parser *parser, size_t offset);
+const Token *parser_advance(Parser *parser);
+int          parser_match(Parser *parser, TokenKind kind);
+const Token *parser_expect(Parser *parser, TokenKind kind, const char *message);
+int          parser_has_line_break(const Parser *parser);
+void         parser_synchronize(Parser *parser);
+
 /* Analisa os tokens restantes e acrescenta nós em uma ASTList inicializada.
-   Retorna 1 em sucesso ou 0 em erro. */
-const Token *parser_peek(const Parser *parser);    /* Token atual, sem avançar */
-const Token *parser_advance(Parser *parser);       /* Consome sem passar do EOF */
-int  parser_match(Parser *parser, TokenType kind); /* Consome se o tipo corresponder */
+   Retorna 1 em sucesso (ou apenas warnings) e 0 em erro sintático ou falta de memória. */
 int  parser_parse(Parser *parser, ASTList *out);
 void parser_report_error(Parser *parser, const Token *token,
                          const char *message);
 
 /*================================= RULES ===================================*/
 
-ASTNode *parse_literal(Parser *parser);
-ASTNode *parse_identifier(Parser *parser);
-ASTNode *parse_type(Parser *parser);
-ASTNode *parse_rvalue(Parser *parser);
+int      parse_statement(Parser *parser, ASTNode **out);
 ASTNode *parse_variable(Parser *parser);
-
-int      is_expression_operator(TokenType kind);
+ASTNode *parse_type(Parser *parser);
 ASTNode *parse_expression(Parser *parser);
-ASTNode *parse_lvalue(Parser *parser);
-ASTNode *parse_group(Parser *parser);
+ASTNode *parse_rvalue(Parser *parser);
+int      is_expression_operator(TokenKind kind);
 
 #endif /* ifndef PARSER_H */

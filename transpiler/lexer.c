@@ -1,4 +1,6 @@
 #include "lexer.h"
+#include "api.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -62,7 +64,7 @@ Token lexer_next(Lexer *l) {
         return t;
     }
 
-    TokenType operator_kind = TOKEN_ERROR;
+    TokenKind operator_kind = TOKEN_ERROR;
     size_t operator_length = 1;
     switch (c) {
         case '+':
@@ -131,7 +133,7 @@ Token lexer_next(Lexer *l) {
         return make_token(l, operator_kind, start, line, col);
     }
 
-    TokenType symbol_kind = TOKEN_ERROR;
+    TokenKind symbol_kind = TOKEN_ERROR;
     switch (c) {
         case ';': symbol_kind = TOKEN_SEMICOLON; break;
         case '(': symbol_kind = TOKEN_LPAREN; break;
@@ -211,7 +213,7 @@ void token_list_free(TokenList *list) {
     token_list_init(list);
 }
 
-Token make_token(const Lexer *l, TokenType kind, size_t start, unsigned line,
+Token make_token(const Lexer *l, TokenKind kind, size_t start, unsigned line,
                  unsigned column) {
     Token t;
     t.kind   = kind;
@@ -220,11 +222,12 @@ Token make_token(const Lexer *l, TokenType kind, size_t start, unsigned line,
     t.offset = start;
     t.line   = line;
     t.column = column;
+    t.block = NULL;
     t.token_list = NULL;
     return t;
 }
 
-const char *token_kind_name(TokenType kind) {
+const char *token_kind_name(TokenKind kind) {
     switch (kind) {
         case TOKEN_EOF:           return "EOF";
         case TOKEN_ERROR:         return "ERROR";
@@ -257,13 +260,58 @@ const char *token_kind_name(TokenType kind) {
         case TOKEN_DECREMENT:     return "DECREMENT";
         case TOKEN_COLON:         return "COLON";
         case TOKEN_COLON_ASSIGN:  return "COLON_ASSIGN";
+        default:                  return "CUSTOM";
     }
-    return "UNKNOWN";
+}
+
+void token_show(const Token *token, size_t depth) {
+    if (token == NULL)
+        return;
+
+    if (token->kind == TOKEN_NAMED_BLOCK) {
+        for (size_t i = 0; i < depth; i++)
+            fputs("  ", stdout);
+        fputs("NAMED_BLOCK", stdout);
+        if (token->block != NULL && token->block->name != NULL)
+            printf(" [#%s]", token->block->name);
+        fputc('\n', stdout);
+
+        if (token->token_list != NULL) {
+            for (size_t i = 0; i < token->token_list->size; i++) {
+                const Token *sub = &token->token_list->items[i];
+                if (token->block != NULL && token->block->show_token != NULL)
+                    token->block->show_token(token->block, sub, depth + 1);
+                else
+                    token_show(sub, depth + 1);
+            }
+        }
+        return;
+    }
+
+    if (token->block != NULL && token->block->show_token != NULL) {
+        token->block->show_token(token->block, token, depth);
+        return;
+    }
+
+    for (size_t i = 0; i < depth; i++)
+        fputs("  ", stdout);
+    fputs(token_kind_name(token->kind), stdout);
+    if (token->text != NULL && token->length > 0)
+        printf(" [%.*s]", (int)token->length, token->text);
+    fputc('\n', stdout);
+}
+
+void token_list_show(const TokenList *list, size_t depth) {
+    if (list == NULL)
+        return;
+
+    for (size_t i = 0; i < list->size; i++)
+        token_show(&list->items[i], depth);
 }
 
 /*================================ KEYWORDS =================================*/
 
-TokenType lookup_keyword(const char *text, size_t length) {
+TokenKind lookup_keyword(const char *text, size_t length) {
     for (size_t i = 0; i < sizeof keywords / sizeof keywords[0]; i++) {
         if (strlen(keywords[i].text) == length &&
             memcmp(keywords[i].text, text, length) == 0)
@@ -326,7 +374,7 @@ void skip_trivia(Lexer *l) {
 /*=================================== LEX ===================================*/
 
 Token lex_number(Lexer *l, size_t start, unsigned line, unsigned col) {
-    TokenType kind = TOKEN_INT;
+    TokenKind kind = TOKEN_INT;
 
     while (is_digit(lexer_peek(l, 0)))
         lexer_advance(l);

@@ -71,6 +71,9 @@ int main(void) {
     DiagnosticList diagnostics;
     diagnostics_init(&diagnostics);
 
+    NellAPI api;
+    nell_init(&api);
+
     Lexer lexer;
     lexer_init(&lexer, &source, &diagnostics);
 
@@ -82,20 +85,24 @@ int main(void) {
             fprintf(stderr, "Erro: não foi possível alocar a lista de tokens.\n");
         token_list_free(&token_list);
         diagnostics_clear(&diagnostics);
+        nell_clear(&api);
         free(code);
         return 1;
     }
 
     Parser parser;
-    parser_init(&parser, &token_list, &source, &diagnostics);
+    parser_init(&parser, &token_list, &source, &diagnostics, &api);
 
     ASTList ast;
     ast_list_init(&ast);
     if (!parser_parse(&parser, &ast)) {
         diagnostics_print(&diagnostics);
+        if (!diagnostics_has_errors(&diagnostics))
+            fprintf(stderr, "Erro: falha de memória durante o parsing.\n");
         ast_list_clear(&ast);
         token_list_free(&token_list);
         diagnostics_clear(&diagnostics);
+        nell_clear(&api);
         free(code);
         return 1;
     }
@@ -106,6 +113,7 @@ int main(void) {
     ast_list_clear(&ast);
     token_list_free(&token_list);
     diagnostics_clear(&diagnostics);
+    nell_clear(&api);
     free(code);
 
     return 0;

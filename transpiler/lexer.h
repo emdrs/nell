@@ -4,8 +4,10 @@
 #include <stddef.h>
 #include "diagnostics.h"
 
-typedef enum {
-    TOKEN_EOF,
+typedef unsigned int TokenKind;
+
+enum {
+    TOKEN_EOF = 0,
     TOKEN_ERROR,
     TOKEN_IDENTIFIER,
     TOKEN_INT,
@@ -35,8 +37,9 @@ typedef enum {
     TOKEN_INCREMENT,
     TOKEN_DECREMENT,
     TOKEN_COLON,
-    TOKEN_COLON_ASSIGN
-} TokenType;
+    TOKEN_COLON_ASSIGN,
+    TOKEN_USER_BASE = 256
+};
 
 /*================================== LEXER ==================================*/
 
@@ -52,6 +55,7 @@ typedef struct lexer {
 
 typedef struct token Token;
 typedef struct token_list TokenList;
+typedef struct named_block NamedBlock;
 
 void  lexer_init(Lexer *l, const DiagnosticSource *source,
                 DiagnosticList *diagnostics);
@@ -75,7 +79,7 @@ int  token_list_push(TokenList *list, Token token); /* 1 sucesso, 0 falha */
 void token_list_free(TokenList *list);
 
 struct token {
-    TokenType kind;
+    TokenKind kind;
 
     const char *text;      /* Ponteiro de início no source */
     size_t length;         /* Quantidade a partir do inicio */
@@ -84,17 +88,20 @@ struct token {
     unsigned int column;   /* Coluna do código */
 
     /* Named Block */
+    const NamedBlock *block;
     TokenList *token_list; /* Lista dos tokens */
 };
 
-Token make_token(const Lexer *l, TokenType kind, size_t start, unsigned line,
+Token make_token(const Lexer *l, TokenKind kind, size_t start, unsigned line,
                  unsigned column);
-const char *token_kind_name(TokenType kind); /* "IDENTIFIER", "EOF"... para debug/printf */
+const char *token_kind_name(TokenKind kind); /* "IDENTIFIER", "EOF"... para debug/printf */
+void token_show(const Token *token, size_t depth);
+void token_list_show(const TokenList *list, size_t depth);
 
 /*================================ KEYWORDS =================================*/
 
-typedef struct { const char *text; TokenType kind; } Keyword;
-TokenType lookup_keyword(const char *text, size_t length);
+typedef struct { const char *text; TokenKind kind; } Keyword;
+TokenKind lookup_keyword(const char *text, size_t length);
 
 /*================================== TOOLS ==================================*/
 
