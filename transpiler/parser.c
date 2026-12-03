@@ -422,6 +422,26 @@ static int is_assignable_node(const ASTNode *node) {
     return node->kind == AST_IDENTIFIER;
 }
 
+static int type_add_pointer(Parser *parser, ASTNode *type,
+                            const Token *star_tok, size_t star_length) {
+    if (type->as.type.pointer_level == UINT_MAX) {
+        Token err_tok = *star_tok;
+        err_tok.kind = TOKEN_STAR;
+        if (star_length > 0 && err_tok.length > star_length)
+            err_tok.length = star_length;
+        parser_report_error(parser, &err_tok,
+                            "nível de ponteiro excede o limite suportado");
+        return 0;
+    }
+
+    type->as.type.pointer_level++;
+    SourceSpan star_span = span_from_token(star_tok);
+    if (star_length > 0 && star_span.length > star_length)
+        star_span.length = star_length;
+    type->span = span_merge(type->span, star_span);
+    return 1;
+}
+
 ASTNode *parse_type(Parser *parser) {
     if (parser == NULL)
         return NULL;
@@ -436,18 +456,14 @@ ASTNode *parse_type(Parser *parser) {
         return NULL;
     type->as.type.name = *name_tok;
 
-    while (parser_match(parser, TOKEN_STAR)) {
-        if (type->as.type.pointer_level == UINT_MAX) {
-            parser_report_error(parser, parser_peek(parser),
-                                "nível de ponteiro excede o limite suportado");
+    while (!parser_has_line_break(parser) && parser_match(parser, TOKEN_STAR)) {
+        const Token *star_tok = &parser->token_list->items[parser->pos - 1];
+        if (!type_add_pointer(parser, type, star_tok, star_tok->length)) {
             ast_node_destroy(type);
             return NULL;
         }
-        type->as.type.pointer_level++;
     }
 
-    type->span = span_merge(type->span,
-                            span_from_token(&parser->token_list->items[parser->pos - 1]));
     return type;
 }
 
@@ -488,10 +504,33 @@ ASTNode *parse_variable(Parser *parser) {
         }
         variable->as.variable.declared_type = type;
 
+        int has_initializer = 0;
+        Token eq_tok = {0};
         if (parser_match(parser, TOKEN_ASSIGN)) {
+            eq_tok = parser->token_list->items[parser->pos - 1];
+            has_initializer = 1;
+        } else if (!parser_has_line_break(parser) &&
+                   parser_match(parser, TOKEN_STAR_ASSIGN)) {
             const Token *op_tok = &parser->token_list->items[parser->pos - 1];
+            if (!type_add_pointer(parser, type, op_tok, 1)) {
+                ast_node_destroy(variable);
+                return NULL;
+            }
+            eq_tok = *op_tok;
+            eq_tok.kind = TOKEN_ASSIGN;
+            if (eq_tok.length > 1) {
+                if (eq_tok.text != NULL)
+                    eq_tok.text += 1;
+                eq_tok.length -= 1;
+                eq_tok.offset += 1;
+                eq_tok.column += 1;
+            }
+            has_initializer = 1;
+        }
+
+        if (has_initializer) {
             if (parser_has_line_break(parser)) {
-                parser_report_error(parser, op_tok,
+                parser_report_error(parser, &eq_tok,
                                     "esperado um valor depois de '='");
                 ast_node_destroy(variable);
                 return NULL;
