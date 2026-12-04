@@ -1,0 +1,9 @@
+erro[semantica]: sobrecarga do operador '+' exige pelo menos um parâmetro do tipo struct
+erro[semantica]: operador binário '*' exige exatamente 2 parâmetros
+erro[semantica]: operador unário '!' exige exatamente 1 parâmetro
+erro[semantica]: operador '+' exige 1 ou 2 parâmetros
+erro[semantica]: parâmetro de operador '-' não pode ter valor padrão
+erro[semantica]: operador '/' já foi declarado com esta assinatura
+erro[semantica]: sobrecarga de operador '+' deve ser declarada no escopo global
+erro[semantica]: chamada ambígua para operador '*'
+erro[semantica]: tipos incompatíveis 'Vector2' e 'char*' para o operador '/'

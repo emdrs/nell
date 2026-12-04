@@ -72,7 +72,13 @@ struct ast_node {
         } variable;
         struct { Token value; }                                                 literal;
         struct { Token name; const struct ast_node *resolved_decl; int emit_as_callback; } identifier;
-        struct { Token symbol; struct ast_node *left; struct ast_node *right; } operator;
+        struct {
+            Token symbol;
+            struct ast_node *left;
+            struct ast_node *right;
+            const struct ast_node *resolved_func; /* AST_FUNC não pertencente (sobrecarga de operador) */
+            int take_left_addr;                   /* 1 quando operador composto passa &left para T* */
+        } operator;
         struct { struct ast_node *expression; }                                 group;
         struct { ASTList *statements; }                                         block;
         struct {
@@ -111,6 +117,7 @@ struct ast_node {
             int needs_prototype;
             int duplicate;
             int is_extern;
+            int is_operator;
             unsigned int overload_id;
         } func_decl;
         struct {
@@ -138,6 +145,7 @@ struct ast_node {
             ASTList *fields;  /* lista de AST_FIELD */
             ASTList *methods; /* lista de AST_FUNC */
             const char *c_prefix;
+            struct sema_scope *owner_scope;
             int duplicate;
             int is_extern;
         } struct_decl;

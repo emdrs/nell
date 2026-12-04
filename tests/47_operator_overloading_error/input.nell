@@ -1,0 +1,50 @@
+struct Vector2 {
+    x: float
+    y: float
+}
+
+func +(a: int, b: int) -> int {
+    return a + b
+}
+
+func *(a: Vector2) -> Vector2 {
+    return a
+}
+
+func !(a: Vector2, b: Vector2) -> int {
+    return 0
+}
+
+func +(a: Vector2, b: Vector2, c: Vector2) -> Vector2 {
+    return a
+}
+
+func -(a: Vector2, b: float = 1.0) -> Vector2 {
+    return a
+}
+
+struct S {
+    func +(a: Vector2, b: Vector2) -> Vector2 {
+        return a
+    }
+}
+
+func /(a: Vector2, b: float) -> Vector2 {
+    return a
+}
+
+func /(x: Vector2, y: float) -> Vector2 {
+    return x
+}
+
+func *(v: Vector2, n: float) -> Vector2 {
+    return v
+}
+
+func *(v: Vector2, n: double) -> Vector2 {
+    return v
+}
+
+var vec := Vector2(1.0, 2.0)
+var bad1 := vec * 2
+var bad2 := vec / "texto"

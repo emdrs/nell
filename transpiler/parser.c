@@ -42,6 +42,7 @@ void ast_node_clear(ASTNode *node) {
             ast_node_destroy(node->as.operator.right);
             node->as.operator.left = NULL;
             node->as.operator.right = NULL;
+            node->as.operator.resolved_func = NULL;
             break;
         case AST_GROUP:
             ast_node_destroy(node->as.group.expression);
@@ -1107,15 +1108,47 @@ static int parse_named_block_node(Parser *parser, ASTNode **out) {
     return 1;
 }
 
+static int is_overloadable_operator_token(TokenKind kind) {
+    switch (kind) {
+        case TOKEN_PLUS:
+        case TOKEN_MINUS:
+        case TOKEN_STAR:
+        case TOKEN_SLASH:
+        case TOKEN_EQUALS:
+        case TOKEN_NOT_EQUAL:
+        case TOKEN_LESS:
+        case TOKEN_LESS_EQUAL:
+        case TOKEN_GREATER:
+        case TOKEN_GREATER_EQUAL:
+        case TOKEN_PLUS_ASSIGN:
+        case TOKEN_MINUS_ASSIGN:
+        case TOKEN_STAR_ASSIGN:
+        case TOKEN_SLASH_ASSIGN:
+        case TOKEN_NOT:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 ASTNode *parse_func(Parser *parser) {
     if (parser == NULL || !parser_match(parser, TOKEN_KW_FUNC))
         return NULL;
 
     const Token *func_tok = &parser->token_list->items[parser->pos - 1];
-    const Token *name_tok = parser_expect(parser, TOKEN_IDENTIFIER,
-                                          "esperado um nome de função depois de 'func'");
-    if (name_tok == NULL)
+    const Token *name_tok = parser_peek(parser);
+    int is_operator = 0;
+    if (name_tok != NULL && name_tok->kind == TOKEN_IDENTIFIER) {
+        name_tok = parser_advance(parser);
+    } else if (name_tok != NULL &&
+               is_overloadable_operator_token(name_tok->kind)) {
+        name_tok = parser_advance(parser);
+        is_operator = 1;
+    } else {
+        parser_report_error(parser, name_tok,
+                            "esperado um nome de função depois de 'func'");
         return NULL;
+    }
 
     if (parser_expect(parser, TOKEN_LPAREN,
                       "esperado '(' após o nome da função") == NULL)
@@ -1279,6 +1312,7 @@ ASTNode *parse_func(Parser *parser) {
     func_node->as.func_decl.params = params;
     func_node->as.func_decl.return_type = return_type;
     func_node->as.func_decl.body = body;
+    func_node->as.func_decl.is_operator = is_operator;
     return func_node;
 }
 

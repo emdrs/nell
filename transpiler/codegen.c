@@ -284,10 +284,103 @@ static int emit_prefixed_token_buf(Codegen *cg, CodegenBuffer *buf,
     return emit_token_buf(cg, buf, token);
 }
 
+static const char *operator_c_slug(TokenKind kind, size_t param_count) {
+    switch (kind) {
+        case TOKEN_PLUS:          return param_count == 1 ? "pos" : "add";
+        case TOKEN_MINUS:         return param_count == 1 ? "neg" : "sub";
+        case TOKEN_STAR:          return "mul";
+        case TOKEN_SLASH:         return "div";
+        case TOKEN_EQUALS:        return "eq";
+        case TOKEN_NOT_EQUAL:     return "neq";
+        case TOKEN_LESS:          return "lt";
+        case TOKEN_LESS_EQUAL:    return "lte";
+        case TOKEN_GREATER:       return "gt";
+        case TOKEN_GREATER_EQUAL: return "gte";
+        case TOKEN_NOT:           return "not";
+        case TOKEN_PLUS_ASSIGN:   return "add_assign";
+        case TOKEN_MINUS_ASSIGN:  return "sub_assign";
+        case TOKEN_STAR_ASSIGN:   return "mul_assign";
+        case TOKEN_SLASH_ASSIGN:  return "div_assign";
+        default:                  return "op";
+    }
+}
+
+static int emit_type_mangled_buf(Codegen *cg, CodegenBuffer *buf,
+                                 SemaType type) {
+    if (cg == NULL || buf == NULL)
+        return 0;
+
+    switch (type.kind) {
+        case SEMA_TYPE_VOID:
+            if (!buf_append(cg, buf, "void")) return 0;
+            break;
+        case SEMA_TYPE_CHAR:
+            if (!buf_append(cg, buf, "char")) return 0;
+            break;
+        case SEMA_TYPE_INT:
+            if (!buf_append(cg, buf, "int")) return 0;
+            break;
+        case SEMA_TYPE_FLOAT:
+            if (!buf_append(cg, buf, "float")) return 0;
+            break;
+        case SEMA_TYPE_DOUBLE:
+            if (!buf_append(cg, buf, "double")) return 0;
+            break;
+        case SEMA_TYPE_CALLBACK:
+            if (!buf_append(cg, buf, "callback")) return 0;
+            break;
+        case SEMA_TYPE_NAMED: {
+            const char *c_prefix = NULL;
+            if (type.name.text == NULL || type.name.length == 0)
+                return 0;
+            if (type.struct_decl != NULL &&
+                type.struct_decl->kind == AST_STRUCT)
+                c_prefix = type.struct_decl->as.struct_decl.c_prefix;
+            if (!emit_prefixed_token_buf(cg, buf, c_prefix, type.name))
+                return 0;
+            break;
+        }
+        case SEMA_TYPE_UNRESOLVED:
+        case SEMA_TYPE_ERROR:
+        default:
+            return 0;
+    }
+
+    for (unsigned int i = 0; i < type.pointer_level; i++) {
+        if (!buf_append(cg, buf, "_ptr"))
+            return 0;
+    }
+    return 1;
+}
+
 static int emit_func_c_name_buf(Codegen *cg, CodegenBuffer *buf,
                                 const ASTNode *fn) {
     if (cg == NULL || buf == NULL || fn == NULL || fn->kind != AST_FUNC)
         return 0;
+
+    if (fn->as.func_decl.is_operator) {
+        const ASTList *params = fn->as.func_decl.params;
+        size_t param_count = params != NULL ? params->size : 0;
+        const char *c_prefix = fn->as.func_decl.c_prefix;
+        if (c_prefix != NULL && c_prefix[0] != '\0') {
+            if (!buf_append(cg, buf, c_prefix) || !buf_append(cg, buf, "__"))
+                return 0;
+        }
+        if (!buf_append(cg, buf, "nell_op_") ||
+            !buf_append(cg, buf,
+                        operator_c_slug(fn->as.func_decl.name.kind,
+                                        param_count)))
+            return 0;
+        for (size_t i = 0; i < param_count; i++) {
+            const ASTNode *param = params->items[i];
+            if (param == NULL || param->kind != AST_PARAM)
+                return 0;
+            if (!buf_append_char(cg, buf, '_') ||
+                !emit_type_mangled_buf(cg, buf, param->resolved_type))
+                return 0;
+        }
+        return 1;
+    }
 
     const ASTNode *owner = fn->as.func_decl.owner_struct;
     if (owner != NULL && owner->kind == AST_STRUCT) {
@@ -718,6 +811,30 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
             const ASTNode *left = node->as.operator.left;
             const ASTNode *right = node->as.operator.right;
             Token op = node->as.operator.symbol;
+
+            if (node->as.operator.resolved_func != NULL) {
+                if (!emit_func_c_name_buf(cg, &cg->body,
+                                          node->as.operator.resolved_func) ||
+                    !buf_append_char(cg, &cg->body, '('))
+                    return 0;
+                if (left == NULL && right != NULL) {
+                    if (!codegen_emit_expression(cg, right))
+                        return 0;
+                } else if (left != NULL && right != NULL) {
+                    if (node->as.operator.take_left_addr &&
+                        !buf_append_char(cg, &cg->body, '&'))
+                        return 0;
+                    if (!codegen_emit_expression(cg, left) ||
+                        !codegen_write(cg, ", ") ||
+                        !codegen_emit_expression(cg, right))
+                        return 0;
+                } else {
+                    codegen_report_error(cg, node->span,
+                                         "operador malformado na geração de código");
+                    return 0;
+                }
+                return buf_append_char(cg, &cg->body, ')');
+            }
 
             if (left == NULL && right != NULL) {
                 if (!emit_token(cg, op))

@@ -399,6 +399,8 @@ int sema_declare_func(Sema *sema, Token name, SemaType return_type,
         return 0;
 
     size_t bucket = hash_token(&name);
+    int is_op = (declaration != NULL && declaration->kind == AST_FUNC &&
+                 declaration->as.func_decl.is_operator);
     int has_overload = 0;
     for (SemaSymbol *sym = sema->current_scope->buckets[bucket]; sym != NULL;
          sym = sym->next) {
@@ -406,7 +408,8 @@ int sema_declare_func(Sema *sema, Token name, SemaType return_type,
             continue;
         if (sym->kind != SEMA_SYMBOL_FUNC) {
             sema_report_error(sema, span_from_token(&name),
-                              "função '%.*s' já foi declarada neste escopo",
+                              is_op ? "operador '%.*s' já foi declarado neste escopo"
+                                    : "função '%.*s' já foi declarada neste escopo",
                               (int)name.length, name.text);
             return 0;
         }
@@ -415,7 +418,8 @@ int sema_declare_func(Sema *sema, Token name, SemaType return_type,
              (sym->declaration->as.func_decl.is_extern &&
               declaration->as.func_decl.is_extern))) {
             sema_report_error(sema, span_from_token(&name),
-                              "função '%.*s' já foi declarada neste escopo",
+                              is_op ? "operador '%.*s' já foi declarado com esta assinatura"
+                                    : "função '%.*s' já foi declarada neste escopo",
                               (int)name.length, name.text);
             return 0;
         }
@@ -438,14 +442,15 @@ int sema_declare_func(Sema *sema, Token name, SemaType return_type,
     symbol->next = sema->current_scope->buckets[bucket];
     sema->current_scope->buckets[bucket] = symbol;
 
-    if (has_overload) {
+    if (has_overload && !is_op) {
         unsigned int max_id = 0;
         for (SemaSymbol *sym = symbol->next; sym != NULL; sym = sym->next) {
             if (sym->kind != SEMA_SYMBOL_FUNC ||
                 !token_text_equals(&sym->name, &name) ||
                 sym->declaration == NULL ||
                 sym->declaration->kind != AST_FUNC ||
-                sym->declaration->as.func_decl.is_extern)
+                sym->declaration->as.func_decl.is_extern ||
+                sym->declaration->as.func_decl.is_operator)
                 continue;
             if (sym->declaration->as.func_decl.overload_id == 0)
                 sym->declaration->as.func_decl.overload_id = 1;
@@ -517,6 +522,14 @@ static int bind_imported_symbol(Sema *sema, SemaScope *target_scope,
         if (existing->kind == src->kind &&
             existing->declaration == src->declaration)
             return 1;
+        if (src->kind == SEMA_SYMBOL_FUNC &&
+            existing->kind == SEMA_SYMBOL_FUNC &&
+            existing->declaration != NULL && src->declaration != NULL &&
+            existing->declaration->as.func_decl.is_operator &&
+            src->declaration->as.func_decl.is_operator) {
+            if (!func_signatures_equal(existing->declaration, src->declaration))
+                continue;
+        }
         if (src->kind == SEMA_SYMBOL_FUNC &&
             existing->kind == SEMA_SYMBOL_FUNC && existing->is_imported &&
             existing->declaration != NULL && src->declaration != NULL &&
@@ -1353,6 +1366,188 @@ static SemaType resolve_overload_call(Sema *sema, ASTNode *call_node,
     return res;
 }
 
+static int collect_operator_candidates_from_scope(
+    Sema *sema, const SemaScope *scope, const Token *op, size_t arity,
+    int exported_only, OverloadCandidate **out, size_t *out_count,
+    size_t *out_cap) {
+    if (sema == NULL || scope == NULL || op == NULL || op->text == NULL)
+        return 1;
+
+    size_t bucket = hash_token(op);
+    for (const SemaSymbol *sym = scope->buckets[bucket]; sym != NULL;
+         sym = sym->next) {
+        if (exported_only && sym->is_imported)
+            continue;
+        if (sym->kind != SEMA_SYMBOL_FUNC || sym->declaration == NULL ||
+            sym->declaration->kind != AST_FUNC ||
+            sym->declaration->as.func_decl.duplicate ||
+            !sym->declaration->as.func_decl.is_operator)
+            continue;
+        if (sym->declaration->as.func_decl.name.kind != op->kind ||
+            !token_text_equals(&sym->name, op))
+            continue;
+
+        const ASTList *params = sym->declaration->as.func_decl.params;
+        size_t param_count = params != NULL ? params->size : 0;
+        if (param_count != arity)
+            continue;
+
+        int seen = 0;
+        for (size_t k = 0; k < *out_count; k++) {
+            if ((*out)[k].fn == sym->declaration) {
+                seen = 1;
+                break;
+            }
+        }
+        if (seen)
+            continue;
+
+        if (!append_overload_candidate(sema, out, out_count, out_cap,
+                                       sym->declaration, 0))
+            return 0;
+    }
+    return 1;
+}
+
+static int collect_operator_overloads(Sema *sema, const Token *op, size_t arity,
+                                      SemaType t0, SemaType t1,
+                                      OverloadCandidate **out,
+                                      size_t *out_count) {
+    *out = NULL;
+    *out_count = 0;
+    if (sema == NULL || op == NULL)
+        return 1;
+
+    size_t cap = 0;
+    for (const SemaScope *scope = sema->current_scope; scope != NULL;
+         scope = scope->parent) {
+        if (!collect_operator_candidates_from_scope(sema, scope, op, arity, 0,
+                                                  out, out_count, &cap)) {
+            free(*out);
+            *out = NULL;
+            *out_count = 0;
+            return 0;
+        }
+    }
+
+    if (t0.kind == SEMA_TYPE_NAMED && t0.struct_decl != NULL &&
+        t0.struct_decl->kind == AST_STRUCT &&
+        t0.struct_decl->as.struct_decl.owner_scope != NULL) {
+        if (!collect_operator_candidates_from_scope(
+                sema, t0.struct_decl->as.struct_decl.owner_scope, op, arity,
+                1, out, out_count, &cap)) {
+            free(*out);
+            *out = NULL;
+            *out_count = 0;
+            return 0;
+        }
+    }
+
+    if (arity == 2 && t1.kind == SEMA_TYPE_NAMED && t1.struct_decl != NULL &&
+        t1.struct_decl->kind == AST_STRUCT &&
+        t1.struct_decl->as.struct_decl.owner_scope != NULL) {
+        if (!collect_operator_candidates_from_scope(
+                sema, t1.struct_decl->as.struct_decl.owner_scope, op, arity,
+                1, out, out_count, &cap)) {
+            free(*out);
+            *out = NULL;
+            *out_count = 0;
+            return 0;
+        }
+    }
+
+    return 1;
+}
+
+static SemaType resolve_operator_overload(Sema *sema, ASTNode *op_node,
+                                          const Token *op, ASTNode *arg0,
+                                          SemaType t0, ASTNode *arg1,
+                                          SemaType t1, int allow_left_addr,
+                                          int *out_found) {
+    *out_found = 0;
+    size_t arity = (arg1 != NULL) ? 2 : 1;
+
+    OverloadCandidate *cands = NULL;
+    size_t cand_count = 0;
+    if (!collect_operator_overloads(sema, op, arity, t0, t1, &cands,
+                                    &cand_count)) {
+        *out_found = 1;
+        return set_resolved(op_node, sema_type_error());
+    }
+    if (cand_count == 0) {
+        free(cands);
+        return sema_type_error();
+    }
+
+    size_t best_idx = 0;
+    size_t best_ties = 0;
+    size_t best_conv = 0;
+    int best_addr = 0;
+
+    for (size_t k = 0; k < cand_count; k++) {
+        ASTNode *fn = cands[k].fn;
+        ASTList *params = fn->as.func_decl.params;
+        SemaType p0 = params->items[0]->resolved_type;
+        if (type_is_error(p0))
+            continue;
+
+        size_t conv0 = 0;
+        int addr0 = 0;
+        if (type_is_assignable_expr(p0, t0, arg0)) {
+            conv0 = type_equals(p0, t0) ? 0 : 1;
+        } else if (allow_left_addr && t0.kind == SEMA_TYPE_NAMED &&
+                   t0.pointer_level == 0 && p0.kind == SEMA_TYPE_NAMED &&
+                   p0.pointer_level == 1 && p0.struct_decl == t0.struct_decl &&
+                   is_addressable_receiver(arg0)) {
+            conv0 = 0;
+            addr0 = 1;
+        } else {
+            continue;
+        }
+
+        size_t conv1 = 0;
+        if (arity == 2) {
+            SemaType p1 = params->items[1]->resolved_type;
+            if (type_is_error(p1) || !type_is_assignable_expr(p1, t1, arg1))
+                continue;
+            conv1 = type_equals(p1, t1) ? 0 : 1;
+        }
+
+        size_t conv = conv0 + conv1;
+        if (best_ties == 0 || conv < best_conv ||
+            (conv == best_conv && addr0 < best_addr)) {
+            best_idx = k;
+            best_ties = 1;
+            best_conv = conv;
+            best_addr = addr0;
+        } else if (conv == best_conv && addr0 == best_addr) {
+            best_ties++;
+        }
+    }
+
+    if (best_ties == 0) {
+        free(cands);
+        return sema_type_error();
+    }
+
+    *out_found = 1;
+    if (best_ties > 1) {
+        sema_report_error(sema, op_node->span,
+                          "chamada ambígua para operador '%.*s'",
+                          (int)op->length, op->text != NULL ? op->text : "");
+        free(cands);
+        return set_resolved(op_node, sema_type_error());
+    }
+
+    ASTNode *chosen = cands[best_idx].fn;
+    if (!chosen->as.func_decl.defined || sema->in_default_param)
+        chosen->as.func_decl.needs_prototype = 1;
+    op_node->as.operator.resolved_func = chosen;
+    op_node->as.operator.take_left_addr = best_addr;
+    free(cands);
+    return set_resolved(op_node, chosen->as.func_decl.resolved_return_type);
+}
+
 static SemaType analyze_prefix_operator(Sema *sema, ASTNode *node) {
     const Token *op = &node->as.operator.symbol;
     SemaType right = analyze_node(sema, node->as.operator.right);
@@ -1362,21 +1557,35 @@ static SemaType analyze_prefix_operator(Sema *sema, ASTNode *node) {
     switch (op->kind) {
         case TOKEN_PLUS:
         case TOKEN_MINUS:
-            if (!type_is_numeric(right)) {
-                sema_report_error(sema, node->span,
-                                  "operador unário '%.*s' exige operando numérico",
-                                  (int)op->length, op->text);
-                return set_resolved(node, sema_type_error());
+            if (type_is_numeric(right))
+                return set_resolved(node, right);
+            {
+                int found = 0;
+                SemaType ov = resolve_operator_overload(
+                    sema, node, op, node->as.operator.right, right, NULL,
+                    sema_type_error(), 0, &found);
+                if (found)
+                    return ov;
             }
-            return set_resolved(node, right);
+            sema_report_error(sema, node->span,
+                              "operador unário '%.*s' exige operando numérico",
+                              (int)op->length, op->text);
+            return set_resolved(node, sema_type_error());
 
         case TOKEN_NOT:
-            if (!type_is_scalar(right)) {
-                sema_report_error(sema, node->span,
-                                  "operador '!' exige operando numérico ou ponteiro");
-                return set_resolved(node, sema_type_error());
+            if (type_is_scalar(right))
+                return set_resolved(node, sema_type_make(SEMA_TYPE_INT, 0));
+            {
+                int found = 0;
+                SemaType ov = resolve_operator_overload(
+                    sema, node, op, node->as.operator.right, right, NULL,
+                    sema_type_error(), 0, &found);
+                if (found)
+                    return ov;
             }
-            return set_resolved(node, sema_type_make(SEMA_TYPE_INT, 0));
+            sema_report_error(sema, node->span,
+                              "operador '!' exige operando numérico ou ponteiro");
+            return set_resolved(node, sema_type_error());
 
         case TOKEN_STAR:
             if (!type_is_pointer(right)) {
@@ -1466,6 +1675,18 @@ static SemaType report_incompatible_binary(Sema *sema, ASTNode *node,
     return set_resolved(node, sema_type_error());
 }
 
+static SemaType resolve_binary_or_report(Sema *sema, ASTNode *node,
+                                         const Token *op, SemaType left,
+                                         SemaType right, int allow_left_addr) {
+    int found = 0;
+    SemaType ov = resolve_operator_overload(
+        sema, node, op, node->as.operator.left, left, node->as.operator.right,
+        right, allow_left_addr, &found);
+    if (found)
+        return ov;
+    return report_incompatible_binary(sema, node, op, left, right);
+}
+
 static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
     const Token *op = &node->as.operator.symbol;
     SemaType left = analyze_node(sema, node->as.operator.left);
@@ -1493,7 +1714,7 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
                 }
                 return set_resolved(node, right);
             }
-            return report_incompatible_binary(sema, node, op, left, right);
+            return resolve_binary_or_report(sema, node, op, left, right, 0);
 
         case TOKEN_MINUS:
             if (type_is_numeric(left) && type_is_numeric(right))
@@ -1515,13 +1736,13 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
                 if (type_equals(left, right))
                     return set_resolved(node, sema_type_make(SEMA_TYPE_INT, 0));
             }
-            return report_incompatible_binary(sema, node, op, left, right);
+            return resolve_binary_or_report(sema, node, op, left, right, 0);
 
         case TOKEN_STAR:
         case TOKEN_SLASH:
             if (type_is_numeric(left) && type_is_numeric(right))
                 return set_resolved(node, promote_numeric(left, right));
-            return report_incompatible_binary(sema, node, op, left, right);
+            return resolve_binary_or_report(sema, node, op, left, right, 0);
 
         case TOKEN_LESS:
         case TOKEN_LESS_EQUAL:
@@ -1530,7 +1751,7 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
             if ((type_is_numeric(left) && type_is_numeric(right)) ||
                 (type_is_pointer(left) && type_equals(left, right)))
                 return set_resolved(node, sema_type_make(SEMA_TYPE_INT, 0));
-            return report_incompatible_binary(sema, node, op, left, right);
+            return resolve_binary_or_report(sema, node, op, left, right, 0);
 
         case TOKEN_EQUALS:
         case TOKEN_NOT_EQUAL:
@@ -1541,7 +1762,7 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
                  (type_equals(left, right) || type_is_void_pointer(left) ||
                   type_is_void_pointer(right))))
                 return set_resolved(node, sema_type_make(SEMA_TYPE_INT, 0));
-            return report_incompatible_binary(sema, node, op, left, right);
+            return resolve_binary_or_report(sema, node, op, left, right, 0);
 
         case TOKEN_ASSIGN:
             if (!type_is_assignable_expr(left, right, node->as.operator.right)) {
@@ -1567,13 +1788,13 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
                 }
                 return set_resolved(node, left);
             }
-            return report_incompatible_binary(sema, node, op, left, right);
+            return resolve_binary_or_report(sema, node, op, left, right, 1);
 
         case TOKEN_STAR_ASSIGN:
         case TOKEN_SLASH_ASSIGN:
             if (type_is_numeric(left) && type_is_numeric(right))
                 return set_resolved(node, left);
-            return report_incompatible_binary(sema, node, op, left, right);
+            return resolve_binary_or_report(sema, node, op, left, right, 1);
 
         default:
             sema_report_error(sema, node->span,
@@ -2388,6 +2609,7 @@ static void predeclare_struct_name(Sema *sema, ASTNode *node,
         return;
 
     node->as.struct_decl.c_prefix = c_prefix;
+    node->as.struct_decl.owner_scope = sema->global_scope;
     if (!sema_declare_struct(sema, node->as.struct_decl.name, node))
         node->as.struct_decl.duplicate = 1;
 }
@@ -2714,6 +2936,19 @@ static void predeclare_struct_methods(Sema *sema, ASTNode *node) {
         method->as.func_decl.owner_struct = node;
         const Token *mname = &method->as.func_decl.name;
 
+        if (method->as.func_decl.is_operator) {
+            sema_report_error(sema, span_from_token(mname),
+                              "sobrecarga de operador '%.*s' deve ser declarada no escopo global",
+                              (int)mname->length,
+                              mname->text != NULL ? mname->text : "");
+            method->as.func_decl.duplicate = 1;
+            predeclare_func_signature(sema, method);
+            sema->source = prev_source;
+            sema->global_scope = prev_global;
+            sema->current_scope = prev_current;
+            continue;
+        }
+
         predeclare_func_signature(sema, method);
 
         if (find_struct_field(node, mname) != NULL) {
@@ -2843,6 +3078,60 @@ static void merge_extension_decl(Sema *sema, ASTNode *node) {
     }
 }
 
+static int validate_operator_decl(Sema *sema, ASTNode *node) {
+    const Token *op = &node->as.func_decl.name;
+    ASTList *params = node->as.func_decl.params;
+    size_t param_count = params != NULL ? params->size : 0;
+
+    if (op->kind == TOKEN_NOT) {
+        if (param_count != 1) {
+            sema_report_error(sema, span_from_token(op),
+                              "operador unário '%.*s' exige exatamente 1 parâmetro",
+                              (int)op->length, op->text != NULL ? op->text : "");
+            return 0;
+        }
+    } else if (op->kind == TOKEN_PLUS || op->kind == TOKEN_MINUS) {
+        if (param_count != 1 && param_count != 2) {
+            sema_report_error(sema, span_from_token(op),
+                              "operador '%.*s' exige 1 ou 2 parâmetros",
+                              (int)op->length, op->text != NULL ? op->text : "");
+            return 0;
+        }
+    } else if (param_count != 2) {
+        sema_report_error(sema, span_from_token(op),
+                          "operador binário '%.*s' exige exatamente 2 parâmetros",
+                          (int)op->length, op->text != NULL ? op->text : "");
+        return 0;
+    }
+
+    int has_named_param = 0;
+    int has_param_error = 0;
+    for (size_t i = 0; i < param_count; i++) {
+        ASTNode *param = params->items[i];
+        if (param == NULL || param->kind != AST_PARAM)
+            continue;
+        if (param->as.param.default_value != NULL) {
+            sema_report_error(sema, param->span,
+                              "parâmetro de operador '%.*s' não pode ter valor padrão",
+                              (int)op->length, op->text != NULL ? op->text : "");
+            return 0;
+        }
+        if (type_is_error(param->resolved_type))
+            has_param_error = 1;
+        else if (param->resolved_type.kind == SEMA_TYPE_NAMED)
+            has_named_param = 1;
+    }
+
+    if (!has_named_param && !has_param_error) {
+        sema_report_error(sema, span_from_token(op),
+                          "sobrecarga do operador '%.*s' exige pelo menos um parâmetro do tipo struct",
+                          (int)op->length, op->text != NULL ? op->text : "");
+        return 0;
+    }
+
+    return 1;
+}
+
 static void predeclare_function(Sema *sema, ASTNode *node, const char *c_prefix) {
     if (sema == NULL || node == NULL || node->kind != AST_FUNC || sema->oom)
         return;
@@ -2853,6 +3142,11 @@ static void predeclare_function(Sema *sema, ASTNode *node, const char *c_prefix)
     if (node->as.func_decl.is_extern)
         node->as.func_decl.defined = 1;
     predeclare_func_signature(sema, node);
+
+    if (node->as.func_decl.is_operator && !validate_operator_decl(sema, node)) {
+        node->as.func_decl.duplicate = 1;
+        return;
+    }
 
     if (!sema_declare_func(sema, node->as.func_decl.name,
                            node->as.func_decl.resolved_return_type, node))

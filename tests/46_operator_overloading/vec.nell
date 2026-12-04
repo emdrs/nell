@@ -1,0 +1,8 @@
+struct Vec2 {
+    x: float
+    y: float
+}
+
+func +(a: Vec2, b: Vec2) -> Vec2 {
+    return Vec2(a.x + b.x, a.y + b.y)
+}
