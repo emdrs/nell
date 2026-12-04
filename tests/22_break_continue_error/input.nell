@@ -1,0 +1,7 @@
+func test(flag: int) {
+    if flag {
+        break
+    }
+}
+
+continue

@@ -701,6 +701,12 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
                 return 0;
             return codegen_write(cg, ";\n");
 
+        case AST_BREAK:
+            return codegen_write_indent(cg) && codegen_write(cg, "break;\n");
+
+        case AST_CONTINUE:
+            return codegen_write_indent(cg) && codegen_write(cg, "continue;\n");
+
         case AST_LITERAL:
         case AST_IDENTIFIER:
         case AST_OPERATOR:

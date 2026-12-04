@@ -1,0 +1,2 @@
+erro[semantica]: 'break' só pode ser usado dentro de um laço 'for' ou 'while'
+erro[semantica]: 'continue' só pode ser usado dentro de um laço 'for' ou 'while'

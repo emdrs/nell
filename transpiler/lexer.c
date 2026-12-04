@@ -6,13 +6,15 @@
 #include <string.h>
 
 static const Keyword keywords[] = {
-    { "var",    TOKEN_KW_VAR },
-    { "if",     TOKEN_KW_IF },
-    { "else",   TOKEN_KW_ELSE },
-    { "while",  TOKEN_KW_WHILE },
-    { "for",    TOKEN_KW_FOR },
-    { "func",   TOKEN_KW_FUNC },
-    { "return", TOKEN_KW_RETURN },
+    { "var",      TOKEN_KW_VAR },
+    { "if",       TOKEN_KW_IF },
+    { "else",     TOKEN_KW_ELSE },
+    { "while",    TOKEN_KW_WHILE },
+    { "for",      TOKEN_KW_FOR },
+    { "func",     TOKEN_KW_FUNC },
+    { "return",   TOKEN_KW_RETURN },
+    { "break",    TOKEN_KW_BREAK },
+    { "continue", TOKEN_KW_CONTINUE },
 };
 
 /*================================== LEXER ==================================*/
@@ -287,6 +289,8 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_KW_FOR:        return "KW_FOR";
         case TOKEN_KW_FUNC:       return "KW_FUNC";
         case TOKEN_KW_RETURN:     return "KW_RETURN";
+        case TOKEN_KW_BREAK:      return "KW_BREAK";
+        case TOKEN_KW_CONTINUE:   return "KW_CONTINUE";
         case TOKEN_NAMED_BLOCK:   return "NAMED_BLOCK";
         case TOKEN_PLUS:          return "PLUS";
         case TOKEN_MINUS:         return "MINUS";

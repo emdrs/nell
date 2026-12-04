@@ -701,7 +701,9 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                                   buf);
             }
 
+            sema->loop_depth++;
             analyze_node(sema, node->as.while_stmt.body);
+            sema->loop_depth--;
             return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
         }
 
@@ -744,6 +746,7 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             };
             sema_declare(sema, it_tok, iter_type, node);
 
+            sema->loop_depth++;
             ASTNode *body = node->as.for_stmt.body;
             if (body != NULL && body->kind == AST_BLOCK) {
                 ASTList *stmts = body->as.block.statements;
@@ -755,6 +758,7 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             } else if (body != NULL) {
                 analyze_node(sema, body);
             }
+            sema->loop_depth--;
 
             sema_pop_scope(sema);
             return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
@@ -800,8 +804,10 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
 
             int prev_in_function = sema->in_function;
             SemaType prev_return_type = sema->current_return_type;
+            unsigned int prev_loop_depth = sema->loop_depth;
             sema->in_function = 1;
             sema->current_return_type = node->as.func_decl.resolved_return_type;
+            sema->loop_depth = 0;
 
             ASTNode *body = node->as.func_decl.body;
             if (body != NULL && body->kind == AST_BLOCK) {
@@ -817,6 +823,7 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
 
             sema->in_function = prev_in_function;
             sema->current_return_type = prev_return_type;
+            sema->loop_depth = prev_loop_depth;
             sema_pop_scope(sema);
             return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
         }
@@ -863,6 +870,22 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
 
             return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
         }
+
+        case AST_BREAK:
+            if (sema->loop_depth == 0) {
+                sema_report_error(sema, node->span,
+                                  "'break' só pode ser usado dentro de um laço 'for' ou 'while'");
+                return set_resolved(node, sema_type_error());
+            }
+            return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
+
+        case AST_CONTINUE:
+            if (sema->loop_depth == 0) {
+                sema_report_error(sema, node->span,
+                                  "'continue' só pode ser usado dentro de um laço 'for' ou 'while'");
+                return set_resolved(node, sema_type_error());
+            }
+            return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
 
         case AST_CALL: {
             ASTList *args = node->as.call.args;

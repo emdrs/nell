@@ -23,6 +23,8 @@ enum {
     AST_FUNC,
     AST_PARAM,
     AST_RETURN,
+    AST_BREAK,
+    AST_CONTINUE,
     AST_CALL,
     AST_CUSTOM,
     AST_USER_BASE = 256

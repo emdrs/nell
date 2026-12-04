@@ -97,6 +97,8 @@ void ast_node_clear(ASTNode *node) {
         case AST_LITERAL:
         case AST_IDENTIFIER:
         case AST_TYPE:
+        case AST_BREAK:
+        case AST_CONTINUE:
             break;
         case AST_CUSTOM:
         default:
@@ -169,6 +171,8 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_FUNC:       fputs("AST_FUNC", stdout);       break;
         case AST_PARAM:      fputs("AST_PARAM", stdout);      break;
         case AST_RETURN:     fputs("AST_RETURN", stdout);     break;
+        case AST_BREAK:      fputs("AST_BREAK", stdout);      break;
+        case AST_CONTINUE:   fputs("AST_CONTINUE", stdout);   break;
         case AST_CALL:       fputs("AST_CALL", stdout);       break;
         case AST_CUSTOM:     fputs("AST_CUSTOM", stdout);     break;
         default:
@@ -206,7 +210,8 @@ void ast_node_show(const ASTNode *node, size_t depth) {
     if (node->kind != AST_TYPE && node->kind != AST_BLOCK &&
         node->kind != AST_IF && node->kind != AST_WHILE &&
         node->kind != AST_FOR && node->kind != AST_FUNC &&
-        node->kind != AST_RETURN &&
+        node->kind != AST_RETURN && node->kind != AST_BREAK &&
+        node->kind != AST_CONTINUE &&
         node->resolved_type.kind != SEMA_TYPE_UNRESOLVED &&
         node->resolved_type.kind != SEMA_TYPE_ERROR) {
         fputs(" : ", stdout);
@@ -1173,6 +1178,18 @@ int parse_statement(Parser *parser, ASTNode **out) {
         if (ret_node == NULL)
             return 0;
         *out = ret_node;
+        return 1;
+    }
+
+    if (token->kind == TOKEN_KW_BREAK || token->kind == TOKEN_KW_CONTINUE) {
+        const Token *kw_tok = parser_advance(parser);
+        if (!match_statement_end(parser))
+            return 0;
+        ASTKind kind = kw_tok->kind == TOKEN_KW_BREAK ? AST_BREAK : AST_CONTINUE;
+        ASTNode *node = new_ast_node(kind, span_from_token(kw_tok));
+        if (node == NULL)
+            return 0;
+        *out = node;
         return 1;
     }
 
