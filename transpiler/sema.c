@@ -653,6 +653,23 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
         }
 
+        case AST_IF: {
+            SemaType cond_type = analyze_node(sema, node->as.if_stmt.condition);
+            if (!type_is_error(cond_type) && !type_is_scalar(cond_type)) {
+                char buf[64];
+                sema_type_format(cond_type, buf, sizeof buf);
+                sema_report_error(sema, node->as.if_stmt.condition->span,
+                                  "condição do 'if' exige tipo numérico ou ponteiro, recebido '%s'",
+                                  buf);
+            }
+
+            analyze_node(sema, node->as.if_stmt.then_branch);
+            if (node->as.if_stmt.else_branch != NULL)
+                analyze_node(sema, node->as.if_stmt.else_branch);
+
+            return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
+        }
+
         case AST_VARIABLE:
             return analyze_variable(sema, node);
 

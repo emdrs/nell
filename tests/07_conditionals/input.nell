@@ -1,0 +1,32 @@
+var a := 10
+var b := 0
+
+if 1 { }
+
+if a == 10 { b = 1 } else { b = 2 }
+
+if a > 20 {
+    b = 3
+} else if a == 10 {
+    var temp := 42
+    b = temp
+}
+else {
+    var temp := 99
+    b = temp
+}
+
+if a == 10 {
+    var a := 5
+    if a < 10 {
+        b += a
+    }
+}
+
+var p := &a
+var flag := 0
+if p {
+    if !flag {
+        b++
+    }
+}

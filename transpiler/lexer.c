@@ -7,6 +7,8 @@
 
 static const Keyword keywords[] = {
     { "var", TOKEN_KW_VAR },
+    { "if", TOKEN_KW_IF },
+    { "else", TOKEN_KW_ELSE },
 };
 
 /*================================== LEXER ==================================*/
@@ -148,6 +150,8 @@ Token lexer_next(Lexer *l) {
         case ';': symbol_kind = TOKEN_SEMICOLON; break;
         case '(': symbol_kind = TOKEN_LPAREN; break;
         case ')': symbol_kind = TOKEN_RPAREN; break;
+        case '{': symbol_kind = TOKEN_LBRACE; break;
+        case '}': symbol_kind = TOKEN_RBRACE; break;
     }
 
     lexer_advance(l);
@@ -263,6 +267,8 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_FLOAT:         return "FLOAT";
         case TOKEN_STRING:        return "STRING";
         case TOKEN_KW_VAR:        return "KW_VAR";
+        case TOKEN_KW_IF:         return "KW_IF";
+        case TOKEN_KW_ELSE:       return "KW_ELSE";
         case TOKEN_NAMED_BLOCK:   return "NAMED_BLOCK";
         case TOKEN_PLUS:          return "PLUS";
         case TOKEN_MINUS:         return "MINUS";
@@ -283,6 +289,8 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_NOT_EQUAL:     return "BANG_EQUAL";
         case TOKEN_LPAREN:        return "LEFT_PAREN";
         case TOKEN_RPAREN:        return "RIGHT_PAREN";
+        case TOKEN_LBRACE:        return "LEFT_BRACE";
+        case TOKEN_RBRACE:        return "RIGHT_BRACE";
         case TOKEN_INCREMENT:     return "INCREMENT";
         case TOKEN_DECREMENT:     return "DECREMENT";
         case TOKEN_COLON:         return "COLON";

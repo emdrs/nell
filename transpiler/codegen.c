@@ -409,6 +409,63 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
     }
 }
 
+static int emit_block_inline(Codegen *cg, const ASTNode *block,
+                             int trailing_newline) {
+    if (cg == NULL || block == NULL || block->kind != AST_BLOCK)
+        return 0;
+
+    if (!codegen_write(cg, "{\n"))
+        return 0;
+
+    cg->indent++;
+    const ASTList *stmts = block->as.block.statements;
+    if (stmts != NULL) {
+        for (size_t i = 0; i < stmts->size && !cg->oom; i++) {
+            if (!codegen_emit_statement(cg, stmts->items[i]))
+                break;
+        }
+    }
+    cg->indent--;
+
+    if (cg->has_error || cg->oom)
+        return 0;
+    if (!codegen_write_indent(cg) || !codegen_write(cg, "}"))
+        return 0;
+    if (trailing_newline && !codegen_write(cg, "\n"))
+        return 0;
+    return 1;
+}
+
+static int emit_if(Codegen *cg, const ASTNode *node, int leading_indent) {
+    if (cg == NULL || node == NULL || node->kind != AST_IF)
+        return 0;
+
+    if (leading_indent && !codegen_write_indent(cg))
+        return 0;
+    if (!codegen_write(cg, "if ("))
+        return 0;
+    if (!codegen_emit_expression(cg, node->as.if_stmt.condition))
+        return 0;
+    if (!codegen_write(cg, ") "))
+        return 0;
+
+    int has_else = node->as.if_stmt.else_branch != NULL;
+    if (!emit_block_inline(cg, node->as.if_stmt.then_branch, !has_else))
+        return 0;
+
+    if (has_else) {
+        if (!codegen_write(cg, " else "))
+            return 0;
+
+        const ASTNode *else_branch = node->as.if_stmt.else_branch;
+        if (else_branch->kind == AST_IF)
+            return emit_if(cg, else_branch, 0);
+        return emit_block_inline(cg, else_branch, 1);
+    }
+
+    return 1;
+}
+
 int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
     if (cg == NULL || node == NULL)
         return 0;
@@ -450,24 +507,13 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
             return codegen_write(cg, ";\n");
         }
 
-        case AST_BLOCK: {
-            if (!codegen_write_indent(cg) || !codegen_write(cg, "{\n"))
+        case AST_BLOCK:
+            if (!codegen_write_indent(cg))
                 return 0;
+            return emit_block_inline(cg, node, 1);
 
-            cg->indent++;
-            const ASTList *stmts = node->as.block.statements;
-            if (stmts != NULL) {
-                for (size_t i = 0; i < stmts->size && !cg->oom; i++) {
-                    if (!codegen_emit_statement(cg, stmts->items[i]))
-                        break;
-                }
-            }
-            cg->indent--;
-
-            if (cg->has_error || cg->oom)
-                return 0;
-            return codegen_write_indent(cg) && codegen_write(cg, "}\n");
-        }
+        case AST_IF:
+            return emit_if(cg, node, 1);
 
         case AST_LITERAL:
         case AST_IDENTIFIER:

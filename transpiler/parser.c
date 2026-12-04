@@ -50,6 +50,14 @@ void ast_node_clear(ASTNode *node) {
             ast_list_destroy(node->as.block.statements);
             node->as.block.statements = NULL;
             break;
+        case AST_IF:
+            ast_node_destroy(node->as.if_stmt.condition);
+            ast_node_destroy(node->as.if_stmt.then_branch);
+            ast_node_destroy(node->as.if_stmt.else_branch);
+            node->as.if_stmt.condition = NULL;
+            node->as.if_stmt.then_branch = NULL;
+            node->as.if_stmt.else_branch = NULL;
+            break;
         case AST_LITERAL:
         case AST_IDENTIFIER:
         case AST_TYPE:
@@ -114,6 +122,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
     switch (node->kind) {
         case AST_VARIABLE:   fputs("AST_VARIABLE", stdout);   break;
         case AST_BLOCK:      fputs("AST_BLOCK", stdout);      break;
+        case AST_IF:         fputs("AST_IF", stdout);         break;
         case AST_LITERAL:    fputs("AST_LITERAL", stdout);    break;
         case AST_IDENTIFIER: fputs("AST_IDENTIFIER", stdout); break;
         case AST_OPERATOR:   fputs("AST_OPERATOR", stdout);   break;
@@ -151,6 +160,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
             printf(" [#%s]", node->as.custom.block->name);
     }
     if (node->kind != AST_TYPE && node->kind != AST_BLOCK &&
+        node->kind != AST_IF &&
         node->resolved_type.kind != SEMA_TYPE_UNRESOLVED &&
         node->resolved_type.kind != SEMA_TYPE_ERROR) {
         fputs(" : ", stdout);
@@ -172,6 +182,11 @@ void ast_node_show(const ASTNode *node, size_t depth) {
             break;
         case AST_BLOCK:
             ast_list_show(node->as.block.statements, depth + 1);
+            break;
+        case AST_IF:
+            ast_node_show(node->as.if_stmt.condition, depth + 1);
+            ast_node_show(node->as.if_stmt.then_branch, depth + 1);
+            ast_node_show(node->as.if_stmt.else_branch, depth + 1);
             break;
         default:
             break;
@@ -357,7 +372,8 @@ void parser_synchronize(Parser *parser) {
     unsigned int error_line = cur->line;
     for (;;) {
         cur = parser_peek(parser);
-        if (cur == NULL || cur->kind == TOKEN_EOF || cur->line > error_line)
+        if (cur == NULL || cur->kind == TOKEN_EOF || cur->line > error_line ||
+            cur->kind == TOKEN_RBRACE)
             break;
         if (parser_match(parser, TOKEN_SEMICOLON))
             break;
@@ -373,6 +389,9 @@ static int match_statement_end(Parser *parser) {
 
     const Token *token = parser_peek(parser);
     if (token == NULL || token->kind == TOKEN_EOF)
+        return 1;
+
+    if (token->kind == TOKEN_RBRACE && parser->level > 0)
         return 1;
 
     if (parser_has_line_break(parser))
@@ -581,6 +600,145 @@ ASTNode *parse_variable(Parser *parser) {
     return variable;
 }
 
+ASTNode *parse_block(Parser *parser) {
+    if (parser == NULL)
+        return NULL;
+
+    const Token *lbrace = parser_expect(parser, TOKEN_LBRACE,
+                                        "esperado '{' para abrir o bloco");
+    if (lbrace == NULL)
+        return NULL;
+
+    ASTList *stmts = malloc(sizeof *stmts);
+    if (stmts == NULL)
+        return NULL;
+    ast_list_init(stmts);
+
+    parser->level++;
+    for (;;) {
+        const Token *tok = parser_peek(parser);
+        if (tok == NULL || tok->kind == TOKEN_EOF || tok->kind == TOKEN_RBRACE)
+            break;
+
+        if (tok->kind == TOKEN_ERROR) {
+            parser_report_error(parser, tok,
+                                "token inválido recebido pelo parser");
+            parser_advance(parser);
+            parser_synchronize(parser);
+            continue;
+        }
+
+        size_t start_pos = parser->pos;
+        ASTNode *stmt = NULL;
+        if (!parse_statement(parser, &stmt)) {
+            if (parser->pos == start_pos) {
+                const Token *cur = parser_peek(parser);
+                if (cur == NULL || cur->kind == TOKEN_EOF ||
+                    cur->kind == TOKEN_RBRACE)
+                    break;
+                parser_advance(parser);
+            }
+            parser_synchronize(parser);
+            continue;
+        }
+
+        if (stmt != NULL && !ast_list_push(stmts, stmt)) {
+            ast_node_destroy(stmt);
+            ast_list_destroy(stmts);
+            parser->level--;
+            return NULL;
+        }
+    }
+    parser->level--;
+
+    const Token *rbrace = parser_expect(parser, TOKEN_RBRACE,
+                                        "esperado '}' para fechar o bloco");
+    if (rbrace == NULL) {
+        ast_list_destroy(stmts);
+        return NULL;
+    }
+
+    ASTNode *block = new_ast_node(AST_BLOCK,
+                                  span_merge(span_from_token(lbrace),
+                                             span_from_token(rbrace)));
+    if (block == NULL) {
+        ast_list_destroy(stmts);
+        return NULL;
+    }
+    block->as.block.statements = stmts;
+    return block;
+}
+
+ASTNode *parse_if(Parser *parser) {
+    if (parser == NULL || !parser_match(parser, TOKEN_KW_IF))
+        return NULL;
+
+    const Token *if_tok = &parser->token_list->items[parser->pos - 1];
+    const Token *next = parser_peek(parser);
+    if (next == NULL || next->kind == TOKEN_EOF || next->kind == TOKEN_LBRACE) {
+        parser_report_error(parser, next,
+                            "esperada uma condição depois de 'if'");
+        return NULL;
+    }
+
+    ASTNode *condition = parse_expression(parser);
+    if (condition == NULL)
+        return NULL;
+
+    next = parser_peek(parser);
+    if (next == NULL || next->kind != TOKEN_LBRACE) {
+        parser_report_error(parser, next,
+                            "esperado '{' após a condição do 'if'");
+        ast_node_destroy(condition);
+        return NULL;
+    }
+
+    ASTNode *then_branch = parse_block(parser);
+    if (then_branch == NULL) {
+        ast_node_destroy(condition);
+        return NULL;
+    }
+
+    ASTNode *else_branch = NULL;
+    if (parser_match(parser, TOKEN_KW_ELSE)) {
+        const Token *after_else = parser_peek(parser);
+        if (after_else != NULL && after_else->kind == TOKEN_KW_IF) {
+            else_branch = parse_if(parser);
+        } else if (after_else != NULL && after_else->kind == TOKEN_LBRACE) {
+            else_branch = parse_block(parser);
+        } else {
+            parser_report_error(parser, after_else,
+                                "esperado '{' ou 'if' após 'else'");
+            ast_node_destroy(condition);
+            ast_node_destroy(then_branch);
+            return NULL;
+        }
+
+        if (else_branch == NULL) {
+            ast_node_destroy(condition);
+            ast_node_destroy(then_branch);
+            return NULL;
+        }
+    }
+
+    SourceSpan end_span = else_branch != NULL ? else_branch->span
+                                              : then_branch->span;
+    ASTNode *if_node = new_ast_node(AST_IF,
+                                    span_merge(span_from_token(if_tok),
+                                               end_span));
+    if (if_node == NULL) {
+        ast_node_destroy(condition);
+        ast_node_destroy(then_branch);
+        ast_node_destroy(else_branch);
+        return NULL;
+    }
+
+    if_node->as.if_stmt.condition = condition;
+    if_node->as.if_stmt.then_branch = then_branch;
+    if_node->as.if_stmt.else_branch = else_branch;
+    return if_node;
+}
+
 int parse_statement(Parser *parser, ASTNode **out) {
     if (parser == NULL || out == NULL)
         return 0;
@@ -632,6 +790,35 @@ int parse_statement(Parser *parser, ASTNode **out) {
         if (var_node == NULL)
             return 0;
         *out = var_node;
+        return 1;
+    }
+
+    if (token->kind == TOKEN_KW_IF) {
+        ASTNode *if_node = parse_if(parser);
+        if (if_node == NULL)
+            return 0;
+        if (!match_statement_end(parser)) {
+            ast_node_destroy(if_node);
+            return 0;
+        }
+        *out = if_node;
+        return 1;
+    }
+
+    if (token->kind == TOKEN_KW_ELSE) {
+        parser_report_error(parser, token, "'else' sem 'if' correspondente");
+        return 0;
+    }
+
+    if (token->kind == TOKEN_LBRACE) {
+        ASTNode *block_node = parse_block(parser);
+        if (block_node == NULL)
+            return 0;
+        if (!match_statement_end(parser)) {
+            ast_node_destroy(block_node);
+            return 0;
+        }
+        *out = block_node;
         return 1;
     }
 
