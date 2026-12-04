@@ -1,0 +1,59 @@
+func dup(x: int) -> int {
+    return x
+}
+
+func dup(y: int) -> float {
+    return 1.0
+}
+
+struct S {
+    func m(a: int) {
+    }
+
+    func m(b: int) {
+    }
+}
+
+func amb(x: float) {
+}
+
+func amb(x: double) {
+}
+
+func g(a: int, b: float) {
+}
+
+func g(a: float, b: int) {
+}
+
+func alvo(x: int) {
+}
+
+func alvo(x: float) {
+}
+
+struct M {
+    func f(x: int) {
+    }
+
+    func f(x: float) {
+    }
+
+    func amb_m(x: float) {
+    }
+
+    func amb_m(x: double) {
+    }
+}
+
+func cb(fn: NellCallbackFn) {
+}
+
+amb(1)
+g(1, 2)
+alvo("texto")
+
+var m := M()
+m.f("texto")
+m.amb_m(1)
+cb(alvo)

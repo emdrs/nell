@@ -111,6 +111,7 @@ struct ast_node {
             int needs_prototype;
             int duplicate;
             int is_extern;
+            unsigned int overload_id;
         } func_decl;
         struct {
             struct ast_node *value;       /* NULL para 'return' sem valor */

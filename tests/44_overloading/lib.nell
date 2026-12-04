@@ -1,0 +1,7 @@
+func dobro(x: int) -> int {
+    return x * 2
+}
+
+func dobro(x: float) -> float {
+    return x + x
+}

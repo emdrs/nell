@@ -1,0 +1,8 @@
+erro[semantica]: função 'dup' já foi declarada neste escopo
+erro[semantica]: método 'm' duplicado na struct 'S'
+erro[semantica]: chamada ambígua para função 'amb'
+erro[semantica]: chamada ambígua para função 'g'
+erro[semantica]: nenhuma sobrecarga de função 'alvo' corresponde aos argumentos informados
+erro[semantica]: nenhuma sobrecarga de método 'f' corresponde aos argumentos informados
+erro[semantica]: chamada ambígua para método 'amb_m'
+erro[semantica]: função sobrecarregada 'alvo' não pode ser passada como callback

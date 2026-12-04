@@ -3,7 +3,7 @@ struct S {
     y: int
     func x() { }
     func m(a: int) { }
-    func m() { }
+    func m(b: int) { }
 }
 
 var s := S(1, 2)

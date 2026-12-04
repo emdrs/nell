@@ -284,6 +284,34 @@ static int emit_prefixed_token_buf(Codegen *cg, CodegenBuffer *buf,
     return emit_token_buf(cg, buf, token);
 }
 
+static int emit_func_c_name_buf(Codegen *cg, CodegenBuffer *buf,
+                                const ASTNode *fn) {
+    if (cg == NULL || buf == NULL || fn == NULL || fn->kind != AST_FUNC)
+        return 0;
+
+    const ASTNode *owner = fn->as.func_decl.owner_struct;
+    if (owner != NULL && owner->kind == AST_STRUCT) {
+        if (!emit_prefixed_token_buf(cg, buf, owner->as.struct_decl.c_prefix,
+                                     owner->as.struct_decl.name) ||
+            !buf_append_char(cg, buf, '_') ||
+            !emit_token_buf(cg, buf, fn->as.func_decl.name))
+            return 0;
+    } else {
+        if (!emit_prefixed_token_buf(cg, buf, fn->as.func_decl.c_prefix,
+                                     fn->as.func_decl.name))
+            return 0;
+    }
+
+    if (fn->as.func_decl.overload_id > 0) {
+        char suffix[32];
+        int len = snprintf(suffix, sizeof suffix, "__ov%u",
+                           fn->as.func_decl.overload_id);
+        if (len < 0 || !buf_append_n(cg, buf, suffix, (size_t)len))
+            return 0;
+    }
+    return 1;
+}
+
 static int emit_token(Codegen *cg, Token token) {
     if (cg == NULL)
         return 0;
@@ -369,17 +397,8 @@ static int emit_func_signature_buf(Codegen *cg, CodegenBuffer *buf,
         return 0;
 
     const ASTNode *owner = node->as.func_decl.owner_struct;
-    if (owner != NULL && owner->kind == AST_STRUCT) {
-        if (!emit_prefixed_token_buf(cg, buf, owner->as.struct_decl.c_prefix,
-                                     owner->as.struct_decl.name) ||
-            !buf_append_char(cg, buf, '_') ||
-            !emit_token_buf(cg, buf, node->as.func_decl.name))
-            return 0;
-    } else {
-        if (!emit_prefixed_token_buf(cg, buf, node->as.func_decl.c_prefix,
-                                     node->as.func_decl.name))
-            return 0;
-    }
+    if (!emit_func_c_name_buf(cg, buf, node))
+        return 0;
     if (!buf_append_char(cg, buf, '('))
         return 0;
 
@@ -555,17 +574,16 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
             return emit_token(cg, node->as.literal.value);
 
         case AST_IDENTIFIER: {
-            const char *c_prefix = NULL;
             const ASTNode *decl = node->as.identifier.resolved_decl;
-            if (decl != NULL) {
-                if (decl->kind == AST_VARIABLE)
-                    c_prefix = decl->as.variable.c_prefix;
-                else if (decl->kind == AST_FUNC)
-                    c_prefix = decl->as.func_decl.c_prefix;
-            }
             if (node->as.identifier.emit_as_callback &&
                 !codegen_write(cg, "(NellCallbackFn)"))
                 return 0;
+            if (decl != NULL && decl->kind == AST_FUNC)
+                return emit_func_c_name_buf(cg, &cg->body, decl);
+
+            const char *c_prefix = NULL;
+            if (decl != NULL && decl->kind == AST_VARIABLE)
+                c_prefix = decl->as.variable.c_prefix;
             return emit_prefixed_token_buf(cg, &cg->body, c_prefix,
                                            node->as.identifier.name);
         }
@@ -598,11 +616,7 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
                 fn->as.func_decl.owner_struct != NULL &&
                 callee != NULL && callee->kind == AST_MEMBER) {
                 const ASTNode *owner = fn->as.func_decl.owner_struct;
-                if (!emit_prefixed_token_buf(cg, &cg->body,
-                                             owner->as.struct_decl.c_prefix,
-                                             owner->as.struct_decl.name) ||
-                    !buf_append_char(cg, &cg->body, '_') ||
-                    !emit_token(cg, fn->as.func_decl.name) ||
+                if (!emit_func_c_name_buf(cg, &cg->body, fn) ||
                     !buf_append_char(cg, &cg->body, '('))
                     return 0;
                 if (node->as.call.receiver_needs_cast) {
@@ -664,11 +678,8 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
         case AST_MEMBER:
             if (node->as.member.resolved_decl != NULL) {
                 const ASTNode *decl = node->as.member.resolved_decl;
-                if (decl->kind == AST_FUNC) {
-                    return emit_prefixed_token_buf(cg, &cg->body,
-                                                   decl->as.func_decl.c_prefix,
-                                                   decl->as.func_decl.name);
-                }
+                if (decl->kind == AST_FUNC)
+                    return emit_func_c_name_buf(cg, &cg->body, decl);
                 if (decl->kind == AST_VARIABLE) {
                     return emit_prefixed_token_buf(cg, &cg->body,
                                                    decl->as.variable.c_prefix,

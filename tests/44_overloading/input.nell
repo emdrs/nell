@@ -1,0 +1,132 @@
+import "lib.nell" as lib
+
+func chamador() -> int {
+    var a: int = soma(10, 20)
+    var b: int = calc(5)
+    var c: int = calc(5, 7)
+    var d: int = calc(2.5)
+    return a + b + c + d
+}
+
+func soma(a: int, b: int) -> int {
+    return a + b
+}
+
+func soma(a: float, b: float) -> float {
+    return a + b
+}
+
+func soma(a: int, b: int, c: int) -> int {
+    return a + b + c
+}
+
+func calc(a: int, b: int = 10) -> int {
+    return a + b
+}
+
+func calc(a: float) -> int {
+    if a > 2.0 {
+        return 100
+    }
+    return 0
+}
+
+struct Ponto {
+    x: int
+    y: int
+
+    func mover(dx: int) {
+        self.x = self.x + dx
+    }
+
+    func mover(dx: int, dy: int) {
+        self.x = self.x + dx
+        self.y = self.y + dy
+    }
+}
+
+extension Ponto {
+    func mover(fator: float) {
+        if fator > 1.0 {
+            self.x = self.x * 2
+            self.y = self.y * 2
+        }
+    }
+}
+
+func descrever(msg: char*) -> int {
+    if msg == 0 {
+        return 0
+    }
+    return 1
+}
+
+func descrever(p: Ponto) -> int {
+    return p.x + p.y
+}
+
+struct Base {
+    v: int
+
+    func eval(x: int) -> int {
+        return self.v + x
+    }
+
+    func eval(x: int, y: int) -> int {
+        return self.v + x + y
+    }
+}
+
+struct Derivada: Base {
+    extra: int
+
+    func eval(x: int) -> int {
+        return self.v + self.extra + x
+    }
+}
+
+func main() -> int {
+    if chamador() != 157 {
+        return 1
+    }
+    if soma(1, 2, 3) != 6 {
+        return 3
+    }
+    if soma(1.5, 2.5) < 3.9 {
+        return 4
+    }
+
+    var p := Ponto(1, 2)
+    p.mover(3)
+    p.mover(1, 4)
+    p.mover(2.0)
+    if p.x != 10 {
+        return 5
+    }
+    if p.y != 12 {
+        return 5
+    }
+    if descrever("ok") != 1 {
+        return 6
+    }
+    if descrever(p) != 22 {
+        return 6
+    }
+
+    var d := Derivada(10, 5)
+    if d.eval(3) != 18 {
+        return 7
+    }
+    if d.eval(3, 4) != 17 {
+        return 7
+    }
+
+    if lib.dobro(4) != 8 {
+        return 8
+    }
+    if lib.dobro(1.5) < 2.9 {
+        return 8
+    }
+
+    return 0
+}

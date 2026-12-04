@@ -369,11 +369,94 @@ int sema_declare(Sema *sema, Token name, SemaType type,
                           "variável '%.*s' já foi declarada neste escopo");
 }
 
+static int func_signatures_equal(const ASTNode *a, const ASTNode *b) {
+    if (a == NULL || b == NULL || a->kind != AST_FUNC || b->kind != AST_FUNC)
+        return 0;
+
+    const ASTList *ap = a->as.func_decl.params;
+    const ASTList *bp = b->as.func_decl.params;
+    size_t ac = ap != NULL ? ap->size : 0;
+    size_t bc = bp != NULL ? bp->size : 0;
+    if (ac != bc)
+        return 0;
+
+    for (size_t i = 0; i < ac; i++) {
+        SemaType pa = ap->items[i] != NULL ? ap->items[i]->resolved_type
+                                           : sema_type_error();
+        SemaType pb = bp->items[i] != NULL ? bp->items[i]->resolved_type
+                                           : sema_type_error();
+        if (type_is_error(pa) || type_is_error(pb))
+            return 0;
+        if (!type_equals(pa, pb))
+            return 0;
+    }
+    return 1;
+}
+
 int sema_declare_func(Sema *sema, Token name, SemaType return_type,
                       ASTNode *declaration) {
-    return declare_symbol(sema, SEMA_SYMBOL_FUNC, name, return_type,
-                          declaration,
-                          "função '%.*s' já foi declarada neste escopo");
+    if (sema == NULL || sema->current_scope == NULL || name.text == NULL)
+        return 0;
+
+    size_t bucket = hash_token(&name);
+    int has_overload = 0;
+    for (SemaSymbol *sym = sema->current_scope->buckets[bucket]; sym != NULL;
+         sym = sym->next) {
+        if (!token_text_equals(&sym->name, &name))
+            continue;
+        if (sym->kind != SEMA_SYMBOL_FUNC) {
+            sema_report_error(sema, span_from_token(&name),
+                              "função '%.*s' já foi declarada neste escopo",
+                              (int)name.length, name.text);
+            return 0;
+        }
+        if (sym->declaration != NULL && declaration != NULL &&
+            (func_signatures_equal(sym->declaration, declaration) ||
+             (sym->declaration->as.func_decl.is_extern &&
+              declaration->as.func_decl.is_extern))) {
+            sema_report_error(sema, span_from_token(&name),
+                              "função '%.*s' já foi declarada neste escopo",
+                              (int)name.length, name.text);
+            return 0;
+        }
+        has_overload = 1;
+    }
+
+    SemaSymbol *symbol = malloc(sizeof *symbol);
+    if (symbol == NULL) {
+        sema->oom = 1;
+        return 0;
+    }
+
+    symbol->kind = SEMA_SYMBOL_FUNC;
+    symbol->name = name;
+    symbol->type = return_type;
+    symbol->declaration = declaration;
+    symbol->namespace_scope = NULL;
+    symbol->is_self = 0;
+    symbol->is_imported = 0;
+    symbol->next = sema->current_scope->buckets[bucket];
+    sema->current_scope->buckets[bucket] = symbol;
+
+    if (has_overload) {
+        unsigned int max_id = 0;
+        for (SemaSymbol *sym = symbol->next; sym != NULL; sym = sym->next) {
+            if (sym->kind != SEMA_SYMBOL_FUNC ||
+                !token_text_equals(&sym->name, &name) ||
+                sym->declaration == NULL ||
+                sym->declaration->kind != AST_FUNC ||
+                sym->declaration->as.func_decl.is_extern)
+                continue;
+            if (sym->declaration->as.func_decl.overload_id == 0)
+                sym->declaration->as.func_decl.overload_id = 1;
+            if (sym->declaration->as.func_decl.overload_id > max_id)
+                max_id = sym->declaration->as.func_decl.overload_id;
+        }
+        if (declaration != NULL && !declaration->as.func_decl.is_extern)
+            declaration->as.func_decl.overload_id = max_id + 1;
+    }
+
+    return 1;
 }
 
 int sema_declare_struct(Sema *sema, Token name, ASTNode *declaration) {
@@ -426,11 +509,20 @@ static int bind_imported_symbol(Sema *sema, SemaScope *target_scope,
         src->name.text == NULL)
         return 0;
 
-    const SemaSymbol *existing = scope_find(target_scope, &src->name);
-    if (existing != NULL) {
+    size_t bucket = hash_token(&src->name);
+    for (const SemaSymbol *existing = target_scope->buckets[bucket];
+         existing != NULL; existing = existing->next) {
+        if (!token_text_equals(&existing->name, &src->name))
+            continue;
         if (existing->kind == src->kind &&
             existing->declaration == src->declaration)
             return 1;
+        if (src->kind == SEMA_SYMBOL_FUNC &&
+            existing->kind == SEMA_SYMBOL_FUNC && existing->is_imported &&
+            existing->declaration != NULL && src->declaration != NULL &&
+            existing->declaration->as.func_decl.owner_scope ==
+                src->declaration->as.func_decl.owner_scope)
+            continue;
         sema_report_error(sema, err_span,
                           "conflito de nome '%.*s' ao importar módulo",
                           (int)src->name.length, src->name.text);
@@ -443,7 +535,6 @@ static int bind_imported_symbol(Sema *sema, SemaScope *target_scope,
         return 0;
     }
 
-    size_t bucket = hash_token(&src->name);
     symbol->kind = src->kind;
     symbol->name = src->name;
     symbol->type = src->type;
@@ -964,6 +1055,129 @@ static SemaType validate_struct_ctor_call(Sema *sema, ASTNode *call_node,
     return set_resolved(call_node, st_type);
 }
 
+typedef struct {
+    ASTNode *fn;
+    unsigned int inheritance_depth;
+} OverloadCandidate;
+
+static int append_overload_candidate(Sema *sema, OverloadCandidate **cands,
+                                     size_t *count, size_t *cap,
+                                     ASTNode *fn,
+                                     unsigned int inheritance_depth) {
+    if (*count == *cap) {
+        size_t new_cap = *cap == 0 ? 4 : (*cap * 2);
+        OverloadCandidate *grown =
+            realloc(*cands, new_cap * sizeof *grown);
+        if (grown == NULL) {
+            sema->oom = 1;
+            return 0;
+        }
+        *cands = grown;
+        *cap = new_cap;
+    }
+    (*cands)[*count].fn = fn;
+    (*cands)[*count].inheritance_depth = inheritance_depth;
+    (*count)++;
+    return 1;
+}
+
+static int collect_scope_func_overloads(Sema *sema, const SemaScope *scope,
+                                        const Token *name, int exported_only,
+                                        OverloadCandidate **out,
+                                        size_t *out_count) {
+    *out = NULL;
+    *out_count = 0;
+    if (sema == NULL || scope == NULL || name == NULL || name->text == NULL)
+        return 1;
+
+    size_t cap = 0;
+    size_t bucket = hash_token(name);
+    for (const SemaSymbol *sym = scope->buckets[bucket]; sym != NULL;
+         sym = sym->next) {
+        if (!token_text_equals(&sym->name, name))
+            continue;
+        if (exported_only && sym->is_imported)
+            continue;
+        if (sym->kind != SEMA_SYMBOL_FUNC || sym->declaration == NULL ||
+            sym->declaration->kind != AST_FUNC ||
+            sym->declaration->as.func_decl.duplicate)
+            continue;
+        if (!append_overload_candidate(sema, out, out_count, &cap,
+                                       sym->declaration, 0)) {
+            free(*out);
+            *out = NULL;
+            *out_count = 0;
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int collect_struct_method_overloads(Sema *sema, const ASTNode *st,
+                                           const Token *name,
+                                           OverloadCandidate **out,
+                                           size_t *out_count) {
+    *out = NULL;
+    *out_count = 0;
+    if (sema == NULL || st == NULL || name == NULL)
+        return 1;
+
+    size_t cap = 0;
+    const ASTNode *cur = st;
+    unsigned int depth = 0;
+    while (cur != NULL && cur->kind == AST_STRUCT && depth < 64) {
+        const ASTList *methods = cur->as.struct_decl.methods;
+        if (methods != NULL) {
+            for (size_t i = 0; i < methods->size; i++) {
+                ASTNode *m = methods->items[i];
+                if (m == NULL || m->kind != AST_FUNC ||
+                    m->as.func_decl.duplicate ||
+                    !token_text_equals(&m->as.func_decl.name, name))
+                    continue;
+                int overridden = 0;
+                for (size_t k = 0; k < *out_count; k++) {
+                    if ((*out)[k].inheritance_depth < depth &&
+                        func_signatures_equal((*out)[k].fn, m)) {
+                        overridden = 1;
+                        break;
+                    }
+                }
+                if (overridden)
+                    continue;
+                if (!append_overload_candidate(sema, out, out_count, &cap,
+                                               m, depth)) {
+                    free(*out);
+                    *out = NULL;
+                    *out_count = 0;
+                    return 0;
+                }
+            }
+        }
+        cur = cur->as.struct_decl.base_struct;
+        depth++;
+    }
+    return 1;
+}
+
+static const SemaScope *find_symbol_scope(const Sema *sema, const Token *name,
+                                          const SemaSymbol **out_sym) {
+    if (out_sym != NULL)
+        *out_sym = NULL;
+    if (sema == NULL || name == NULL)
+        return NULL;
+
+    for (const SemaScope *scope = sema->current_scope; scope != NULL;
+         scope = scope->parent) {
+        const SemaSymbol *sym = scope_find(scope, name);
+        if (sym != NULL) {
+            if (out_sym != NULL)
+                *out_sym = sym;
+            return scope;
+        }
+    }
+    return NULL;
+}
+
 static SemaType validate_call_args(Sema *sema, ASTNode *call_node,
                                    ASTNode *callee, ASTNode *fn,
                                    const Token *name, ASTList *args,
@@ -1028,6 +1242,115 @@ static SemaType validate_call_args(Sema *sema, ASTNode *call_node,
     SemaType ret_type = fn->as.func_decl.resolved_return_type;
     set_resolved(callee, ret_type);
     return set_resolved(call_node, ret_type);
+}
+
+static SemaType resolve_overload_call(Sema *sema, ASTNode *call_node,
+                                      ASTNode *callee,
+                                      const OverloadCandidate *cands,
+                                      size_t cand_count, const Token *name,
+                                      ASTList *args, const char *label,
+                                      ASTNode **out_fn) {
+    if (out_fn != NULL)
+        *out_fn = NULL;
+    if (cand_count == 0) {
+        set_resolved(callee, sema_type_error());
+        return set_resolved(call_node, sema_type_error());
+    }
+    if (cand_count == 1) {
+        ASTNode *only = cands[0].fn;
+        SemaType res = validate_call_args(sema, call_node, callee, only, name,
+                                          args, label);
+        if (out_fn != NULL && !type_is_error(res))
+            *out_fn = only;
+        return res;
+    }
+
+    size_t arg_count = args != NULL ? args->size : 0;
+    for (size_t i = 0; i < arg_count; i++) {
+        if (args->items[i] != NULL &&
+            type_is_error(args->items[i]->resolved_type)) {
+            set_resolved(callee, sema_type_error());
+            return set_resolved(call_node, sema_type_error());
+        }
+    }
+
+    size_t best_idx = 0;
+    size_t best_ties = 0;
+    size_t best_conv = 0;
+    size_t best_def = 0;
+    unsigned int best_depth = 0;
+
+    for (size_t k = 0; k < cand_count; k++) {
+        ASTNode *fn = cands[k].fn;
+        ASTList *params = fn->as.func_decl.params;
+        size_t param_count = params != NULL ? params->size : 0;
+        size_t required_count = 0;
+        if (params != NULL) {
+            for (size_t i = 0; i < params->size; i++) {
+                const ASTNode *param = params->items[i];
+                if (param != NULL && param->kind == AST_PARAM &&
+                    param->as.param.default_value == NULL)
+                    required_count++;
+            }
+        }
+        if (arg_count < required_count || arg_count > param_count)
+            continue;
+
+        size_t conv = 0;
+        int ok = 1;
+        for (size_t i = 0; i < arg_count; i++) {
+            SemaType ptype = params->items[i]->resolved_type;
+            SemaType atype = args->items[i]->resolved_type;
+            if (!type_is_assignable_expr(ptype, atype, args->items[i])) {
+                ok = 0;
+                break;
+            }
+            if (!type_equals(ptype, atype))
+                conv++;
+        }
+        if (!ok)
+            continue;
+
+        size_t def = param_count - arg_count;
+        unsigned int depth = cands[k].inheritance_depth;
+        if (best_ties == 0 || conv < best_conv ||
+            (conv == best_conv &&
+             (def < best_def ||
+              (def == best_def && depth < best_depth)))) {
+            best_idx = k;
+            best_ties = 1;
+            best_conv = conv;
+            best_def = def;
+            best_depth = depth;
+        } else if (conv == best_conv && def == best_def && depth == best_depth) {
+            best_ties++;
+        }
+    }
+
+    if (best_ties == 0) {
+        sema_report_error(sema, call_node->span,
+                          "nenhuma sobrecarga de %s '%.*s' corresponde aos argumentos informados",
+                          label, (int)name->length,
+                          name->text != NULL ? name->text : "");
+        set_resolved(callee, sema_type_error());
+        return set_resolved(call_node, sema_type_error());
+    }
+
+    if (best_ties > 1) {
+        sema_report_error(sema, call_node->span,
+                          "chamada ambígua para %s '%.*s'", label,
+                          (int)name->length,
+                          name->text != NULL ? name->text : "");
+        set_resolved(callee, sema_type_error());
+        return set_resolved(call_node, sema_type_error());
+    }
+
+    ASTNode *chosen = cands[best_idx].fn;
+    SemaType res = validate_call_args(sema, call_node, callee, chosen, name,
+                                      args, label);
+    if (out_fn != NULL && !type_is_error(res))
+        *out_fn = chosen;
+    return res;
 }
 
 static SemaType analyze_prefix_operator(Sema *sema, ASTNode *node) {
@@ -1545,11 +1868,33 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 for (size_t i = 0; i < args->size && !sema->oom; i++) {
                     ASTNode *arg = args->items[i];
                     if (arg != NULL && arg->kind == AST_IDENTIFIER) {
-                        const SemaSymbol *fsym =
-                            sema_lookup(sema, &arg->as.identifier.name);
+                        const SemaSymbol *fsym = NULL;
+                        const SemaScope *fscope = find_symbol_scope(
+                            sema, &arg->as.identifier.name, &fsym);
                         if (fsym != NULL && fsym->kind == SEMA_SYMBOL_FUNC &&
                             fsym->declaration != NULL &&
                             fsym->declaration->as.func_decl.owner_struct == NULL) {
+                            size_t ov_count = 0;
+                            size_t bucket =
+                                hash_token(&arg->as.identifier.name);
+                            for (const SemaSymbol *s = fscope->buckets[bucket];
+                                 s != NULL; s = s->next) {
+                                if (s->kind == SEMA_SYMBOL_FUNC &&
+                                    token_text_equals(&s->name,
+                                                      &arg->as.identifier.name))
+                                    ov_count++;
+                            }
+                            if (ov_count > 1) {
+                                const Token *aname = &arg->as.identifier.name;
+                                sema_report_error(sema, arg->span,
+                                                  "função sobrecarregada '%.*s' não pode ser passada como callback",
+                                                  (int)aname->length,
+                                                  aname->text != NULL
+                                                      ? aname->text
+                                                      : "");
+                                set_resolved(arg, sema_type_error());
+                                continue;
+                            }
                             ASTNode *decl = fsym->declaration;
                             if (!decl->as.func_decl.defined)
                                 decl->as.func_decl.needs_prototype = 1;
@@ -1609,12 +1954,26 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                             return set_resolved(node, sema_type_error());
                         }
 
-                        ASTNode *fn = msym->declaration;
-                        if (!fn->as.func_decl.defined || sema->in_default_param)
-                            fn->as.func_decl.needs_prototype = 1;
-                        callee->as.member.resolved_decl = fn;
-                        return validate_call_args(sema, node, callee, fn, mname,
-                                                  args, "função");
+                        OverloadCandidate *cands = NULL;
+                        size_t cand_count = 0;
+                        if (!collect_scope_func_overloads(
+                                sema, ns_sym->namespace_scope, mname, 1, &cands,
+                                &cand_count)) {
+                            set_resolved(callee, sema_type_error());
+                            return set_resolved(node, sema_type_error());
+                        }
+                        ASTNode *chosen = NULL;
+                        SemaType res = resolve_overload_call(
+                            sema, node, callee, cands, cand_count, mname, args,
+                            "função", &chosen);
+                        free(cands);
+                        if (chosen != NULL) {
+                            if (!chosen->as.func_decl.defined ||
+                                sema->in_default_param)
+                                chosen->as.func_decl.needs_prototype = 1;
+                            callee->as.member.resolved_decl = chosen;
+                        }
+                        return res;
                     }
                 }
 
@@ -1686,8 +2045,20 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 }
 
                 const Token *mname = &callee->as.member.member;
-                ASTNode *method = find_struct_method_inherited(st, mname);
-                if (method == NULL) {
+                OverloadCandidate *cands = NULL;
+                size_t cand_count = 0;
+                if (!collect_struct_method_overloads(sema, st, mname, &cands,
+                                                     &cand_count)) {
+                    set_resolved(callee, sema_type_error());
+                    return set_resolved(node, sema_type_error());
+                }
+                if (cand_count == 0) {
+                    free(cands);
+                    ASTNode *any_method = find_struct_method_inherited(st, mname);
+                    if (any_method != NULL) {
+                        set_resolved(callee, sema_type_error());
+                        return set_resolved(node, sema_type_error());
+                    }
                     if (find_struct_field(st, mname) != NULL) {
                         sema_report_error(sema, span_from_token(mname),
                                           "'%.*s' na struct '%.*s' não é um método",
@@ -1711,19 +2082,19 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                     return set_resolved(node, sema_type_error());
                 }
 
-                if (method->as.func_decl.duplicate) {
-                    set_resolved(callee, sema_type_error());
-                    return set_resolved(node, sema_type_error());
+                ASTNode *chosen = NULL;
+                SemaType res = resolve_overload_call(sema, node, callee, cands,
+                                                     cand_count, mname, args,
+                                                     "método", &chosen);
+                free(cands);
+                if (chosen != NULL) {
+                    if (!chosen->as.func_decl.defined || sema->in_default_param)
+                        chosen->as.func_decl.needs_prototype = 1;
+                    node->as.call.receiver_is_pointer = receiver_is_pointer;
+                    if (chosen->as.func_decl.owner_struct != st)
+                        node->as.call.receiver_needs_cast = 1;
                 }
-
-                if (!method->as.func_decl.defined || sema->in_default_param)
-                    method->as.func_decl.needs_prototype = 1;
-
-                node->as.call.receiver_is_pointer = receiver_is_pointer;
-                if (method->as.func_decl.owner_struct != st)
-                    node->as.call.receiver_needs_cast = 1;
-                return validate_call_args(sema, node, callee, method, mname,
-                                          args, "método");
+                return res;
             }
 
             if (callee == NULL || callee->kind != AST_IDENTIFIER) {
@@ -1734,7 +2105,8 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             }
 
             const Token *name = &callee->as.identifier.name;
-            const SemaSymbol *sym = sema_lookup(sema, name);
+            const SemaSymbol *sym = NULL;
+            const SemaScope *sym_scope = find_symbol_scope(sema, name, &sym);
             if (sym == NULL) {
                 sema_report_error(sema, callee->span,
                                   "função '%.*s' não declarada",
@@ -1759,12 +2131,28 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 return set_resolved(node, sema_type_error());
             }
 
-            ASTNode *fn = sym->declaration;
-            if (!fn->as.func_decl.defined || sema->in_default_param)
-                fn->as.func_decl.needs_prototype = 1;
+            OverloadCandidate *cands = NULL;
+            size_t cand_count = 0;
+            if (!collect_scope_func_overloads(sema, sym_scope, name, 0, &cands,
+                                              &cand_count)) {
+                set_resolved(callee, sema_type_error());
+                return set_resolved(node, sema_type_error());
+            }
+            if (cand_count == 0) {
+                free(cands);
+                set_resolved(callee, sema_type_error());
+                return set_resolved(node, sema_type_error());
+            }
 
-            return validate_call_args(sema, node, callee, fn, name, args,
-                                      "função");
+            ASTNode *chosen = NULL;
+            SemaType res = resolve_overload_call(sema, node, callee, cands,
+                                                 cand_count, name, args,
+                                                 "função", &chosen);
+            free(cands);
+            if (chosen != NULL && (!chosen->as.func_decl.defined ||
+                                   sema->in_default_param))
+                chosen->as.func_decl.needs_prototype = 1;
+            return res;
         }
 
         case AST_STRUCT: {
@@ -2326,6 +2714,8 @@ static void predeclare_struct_methods(Sema *sema, ASTNode *node) {
         method->as.func_decl.owner_struct = node;
         const Token *mname = &method->as.func_decl.name;
 
+        predeclare_func_signature(sema, method);
+
         if (find_struct_field(node, mname) != NULL) {
             sema_report_error(sema, span_from_token(mname),
                               "método '%.*s' conflita com campo de mesmo nome na struct '%.*s'",
@@ -2335,10 +2725,16 @@ static void predeclare_struct_methods(Sema *sema, ASTNode *node) {
                               sname->text != NULL ? sname->text : "");
             method->as.func_decl.duplicate = 1;
         } else {
+            int has_overload = 0;
             for (size_t j = 0; j < i; j++) {
-                const ASTNode *prev = methods->items[j];
-                if (prev != NULL && prev->kind == AST_FUNC &&
-                    token_text_equals(&prev->as.func_decl.name, mname)) {
+                ASTNode *prev = methods->items[j];
+                if (prev == NULL || prev->kind != AST_FUNC ||
+                    prev->as.func_decl.duplicate ||
+                    !token_text_equals(&prev->as.func_decl.name, mname))
+                    continue;
+                if (func_signatures_equal(prev, method) ||
+                    (prev->as.func_decl.is_extern &&
+                     method->as.func_decl.is_extern)) {
                     sema_report_error(sema, span_from_token(mname),
                                       "método '%.*s' duplicado na struct '%.*s'",
                                       (int)mname->length,
@@ -2348,10 +2744,26 @@ static void predeclare_struct_methods(Sema *sema, ASTNode *node) {
                     method->as.func_decl.duplicate = 1;
                     break;
                 }
+                has_overload = 1;
+            }
+            if (!method->as.func_decl.duplicate && has_overload) {
+                unsigned int max_id = 0;
+                for (size_t j = 0; j < i; j++) {
+                    ASTNode *prev = methods->items[j];
+                    if (prev == NULL || prev->kind != AST_FUNC ||
+                        prev->as.func_decl.duplicate ||
+                        prev->as.func_decl.is_extern ||
+                        !token_text_equals(&prev->as.func_decl.name, mname))
+                        continue;
+                    if (prev->as.func_decl.overload_id == 0)
+                        prev->as.func_decl.overload_id = 1;
+                    if (prev->as.func_decl.overload_id > max_id)
+                        max_id = prev->as.func_decl.overload_id;
+                }
+                if (!method->as.func_decl.is_extern)
+                    method->as.func_decl.overload_id = max_id + 1;
             }
         }
-
-        predeclare_func_signature(sema, method);
 
         sema->source = prev_source;
         sema->global_scope = prev_global;
