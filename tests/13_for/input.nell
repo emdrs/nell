@@ -1,0 +1,19 @@
+var a := 1
+var b := 2
+var sum := 0
+
+for 0..1 { }
+
+for 0..3 { sum += it }
+
+for a + 1..b * 2 {
+    if it > 2 {
+        sum += it
+    }
+}
+
+for 0..3 {
+    for 0..it {
+        sum += it
+    }
+}

@@ -64,6 +64,14 @@ void ast_node_clear(ASTNode *node) {
             node->as.while_stmt.condition = NULL;
             node->as.while_stmt.body = NULL;
             break;
+        case AST_FOR:
+            ast_node_destroy(node->as.for_stmt.start);
+            ast_node_destroy(node->as.for_stmt.end);
+            ast_node_destroy(node->as.for_stmt.body);
+            node->as.for_stmt.start = NULL;
+            node->as.for_stmt.end = NULL;
+            node->as.for_stmt.body = NULL;
+            break;
         case AST_LITERAL:
         case AST_IDENTIFIER:
         case AST_TYPE:
@@ -130,6 +138,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_BLOCK:      fputs("AST_BLOCK", stdout);      break;
         case AST_IF:         fputs("AST_IF", stdout);         break;
         case AST_WHILE:      fputs("AST_WHILE", stdout);      break;
+        case AST_FOR:        fputs("AST_FOR", stdout);        break;
         case AST_LITERAL:    fputs("AST_LITERAL", stdout);    break;
         case AST_IDENTIFIER: fputs("AST_IDENTIFIER", stdout); break;
         case AST_OPERATOR:   fputs("AST_OPERATOR", stdout);   break;
@@ -168,6 +177,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
     }
     if (node->kind != AST_TYPE && node->kind != AST_BLOCK &&
         node->kind != AST_IF && node->kind != AST_WHILE &&
+        node->kind != AST_FOR &&
         node->resolved_type.kind != SEMA_TYPE_UNRESOLVED &&
         node->resolved_type.kind != SEMA_TYPE_ERROR) {
         fputs(" : ", stdout);
@@ -198,6 +208,11 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_WHILE:
             ast_node_show(node->as.while_stmt.condition, depth + 1);
             ast_node_show(node->as.while_stmt.body, depth + 1);
+            break;
+        case AST_FOR:
+            ast_node_show(node->as.for_stmt.start, depth + 1);
+            ast_node_show(node->as.for_stmt.end, depth + 1);
+            ast_node_show(node->as.for_stmt.body, depth + 1);
             break;
         default:
             break;
@@ -794,6 +809,75 @@ ASTNode *parse_while(Parser *parser) {
     return while_node;
 }
 
+ASTNode *parse_for(Parser *parser) {
+    if (parser == NULL || !parser_match(parser, TOKEN_KW_FOR))
+        return NULL;
+
+    const Token *for_tok = &parser->token_list->items[parser->pos - 1];
+    const Token *next = parser_peek(parser);
+    if (next == NULL || next->kind == TOKEN_EOF ||
+        next->kind == TOKEN_DOT_DOT || next->kind == TOKEN_LBRACE) {
+        parser_report_error(parser, next,
+                            "esperada uma expressão inicial depois de 'for'");
+        return NULL;
+    }
+
+    ASTNode *start = parse_expression(parser);
+    if (start == NULL)
+        return NULL;
+
+    if (parser_expect(parser, TOKEN_DOT_DOT,
+                      "esperado '..' no intervalo do 'for'") == NULL) {
+        ast_node_destroy(start);
+        return NULL;
+    }
+
+    next = parser_peek(parser);
+    if (next == NULL || next->kind == TOKEN_EOF || next->kind == TOKEN_LBRACE) {
+        parser_report_error(parser, next,
+                            "esperada uma expressão final depois de '..'");
+        ast_node_destroy(start);
+        return NULL;
+    }
+
+    ASTNode *end = parse_expression(parser);
+    if (end == NULL) {
+        ast_node_destroy(start);
+        return NULL;
+    }
+
+    next = parser_peek(parser);
+    if (next == NULL || next->kind != TOKEN_LBRACE) {
+        parser_report_error(parser, next,
+                            "esperado '{' após o intervalo do 'for'");
+        ast_node_destroy(start);
+        ast_node_destroy(end);
+        return NULL;
+    }
+
+    ASTNode *body = parse_block(parser);
+    if (body == NULL) {
+        ast_node_destroy(start);
+        ast_node_destroy(end);
+        return NULL;
+    }
+
+    ASTNode *for_node = new_ast_node(AST_FOR,
+                                     span_merge(span_from_token(for_tok),
+                                                body->span));
+    if (for_node == NULL) {
+        ast_node_destroy(start);
+        ast_node_destroy(end);
+        ast_node_destroy(body);
+        return NULL;
+    }
+
+    for_node->as.for_stmt.start = start;
+    for_node->as.for_stmt.end = end;
+    for_node->as.for_stmt.body = body;
+    return for_node;
+}
+
 int parse_statement(Parser *parser, ASTNode **out) {
     if (parser == NULL || out == NULL)
         return 0;
@@ -869,6 +953,18 @@ int parse_statement(Parser *parser, ASTNode **out) {
             return 0;
         }
         *out = while_node;
+        return 1;
+    }
+
+    if (token->kind == TOKEN_KW_FOR) {
+        ASTNode *for_node = parse_for(parser);
+        if (for_node == NULL)
+            return 0;
+        if (!match_statement_end(parser)) {
+            ast_node_destroy(for_node);
+            return 0;
+        }
+        *out = for_node;
         return 1;
     }
 

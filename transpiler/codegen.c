@@ -115,6 +115,7 @@ void codegen_init(Codegen *cg, const DiagnosticSource *source,
     buf_init(&cg->body);
     buf_init(&cg->output);
     cg->indent = 0;
+    cg->temp_counter = 0;
     cg->has_error = 0;
     cg->oom = 0;
 }
@@ -130,6 +131,7 @@ void codegen_clear(Codegen *cg) {
     cg->diagnostics = NULL;
     cg->api = NULL;
     cg->indent = 0;
+    cg->temp_counter = 0;
     cg->has_error = 0;
     cg->oom = 0;
 }
@@ -482,6 +484,60 @@ static int emit_while(Codegen *cg, const ASTNode *node) {
     return emit_block_inline(cg, node->as.while_stmt.body, 1);
 }
 
+static int emit_for_bound(Codegen *cg, SemaType iter_type,
+                          const char *prefix, unsigned int id,
+                          const ASTNode *expr) {
+    if (!codegen_write_indent(cg))
+        return 0;
+    if (!codegen_emit_type(cg, iter_type))
+        return 0;
+    if (iter_type.pointer_level == 0 && !buf_append_char(cg, &cg->body, ' '))
+        return 0;
+    if (!codegen_writef(cg, "%s%u = ", prefix, id))
+        return 0;
+    if (!codegen_emit_expression(cg, expr))
+        return 0;
+    return codegen_write(cg, ";\n");
+}
+
+static int emit_for(Codegen *cg, const ASTNode *node) {
+    if (cg == NULL || node == NULL || node->kind != AST_FOR)
+        return 0;
+
+    SemaType iter_type = node->as.for_stmt.iter_type;
+    if (iter_type.kind == SEMA_TYPE_UNRESOLVED ||
+        iter_type.kind == SEMA_TYPE_ERROR) {
+        codegen_report_error(cg, node->span,
+                             "tipo não resolvido para o iterador do 'for'");
+        return 0;
+    }
+
+    unsigned int id = cg->temp_counter++;
+    if (!codegen_write_indent(cg) || !codegen_write(cg, "{\n"))
+        return 0;
+
+    cg->indent++;
+    int ok = emit_for_bound(cg, iter_type, "_nell_start_", id,
+                            node->as.for_stmt.start) &&
+             emit_for_bound(cg, iter_type, "_nell_end_", id,
+                            node->as.for_stmt.end) &&
+             codegen_write_indent(cg) &&
+             codegen_write(cg, "for (") &&
+             codegen_emit_type(cg, iter_type) &&
+             (iter_type.pointer_level != 0 ||
+              buf_append_char(cg, &cg->body, ' ')) &&
+             codegen_writef(cg,
+                            "it = _nell_start_%u; it <= _nell_end_%u; it++) ",
+                            id, id) &&
+             emit_block_inline(cg, node->as.for_stmt.body, 1);
+    cg->indent--;
+
+    if (!ok)
+        return 0;
+
+    return codegen_write_indent(cg) && codegen_write(cg, "}\n");
+}
+
 int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
     if (cg == NULL || node == NULL)
         return 0;
@@ -534,6 +590,9 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
         case AST_WHILE:
             return emit_while(cg, node);
 
+        case AST_FOR:
+            return emit_for(cg, node);
+
         case AST_LITERAL:
         case AST_IDENTIFIER:
         case AST_OPERATOR:
@@ -575,6 +634,7 @@ int codegen_generate(Codegen *cg, const ASTList *program) {
     buf_reset(&cg->body);
     buf_reset(&cg->output);
     cg->indent = 0;
+    cg->temp_counter = 0;
     cg->has_error = 0;
     cg->oom = 0;
 

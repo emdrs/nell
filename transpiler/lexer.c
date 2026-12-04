@@ -6,10 +6,11 @@
 #include <string.h>
 
 static const Keyword keywords[] = {
-    { "var", TOKEN_KW_VAR },
-    { "if", TOKEN_KW_IF },
-    { "else", TOKEN_KW_ELSE },
+    { "var",   TOKEN_KW_VAR },
+    { "if",    TOKEN_KW_IF },
+    { "else",  TOKEN_KW_ELSE },
     { "while", TOKEN_KW_WHILE },
+    { "for",   TOKEN_KW_FOR },
 };
 
 /*================================== LEXER ==================================*/
@@ -137,6 +138,12 @@ Token lexer_next(Lexer *l) {
             break;
         case '&':
             operator_kind = TOKEN_AMPERSAND;
+            break;
+        case '.':
+            if (lexer_peek(l, 1) == '.') {
+                operator_kind = TOKEN_DOT_DOT;
+                operator_length = 2;
+            }
             break;
     }
 
@@ -271,6 +278,7 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_KW_IF:         return "KW_IF";
         case TOKEN_KW_ELSE:       return "KW_ELSE";
         case TOKEN_KW_WHILE:      return "KW_WHILE";
+        case TOKEN_KW_FOR:        return "KW_FOR";
         case TOKEN_NAMED_BLOCK:   return "NAMED_BLOCK";
         case TOKEN_PLUS:          return "PLUS";
         case TOKEN_MINUS:         return "MINUS";
@@ -298,6 +306,7 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_COLON:         return "COLON";
         case TOKEN_COLON_ASSIGN:  return "COLON_ASSIGN";
         case TOKEN_AMPERSAND:     return "AMPERSAND";
+        case TOKEN_DOT_DOT:       return "DOT_DOT";
         default:                  return "CUSTOM";
     }
 }

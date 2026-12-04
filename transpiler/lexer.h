@@ -18,6 +18,7 @@ enum {
     TOKEN_KW_IF,
     TOKEN_KW_ELSE,
     TOKEN_KW_WHILE,
+    TOKEN_KW_FOR,
     TOKEN_PLUS,
     TOKEN_MINUS,
     TOKEN_STAR,
@@ -44,6 +45,7 @@ enum {
     TOKEN_COLON,
     TOKEN_COLON_ASSIGN,
     TOKEN_AMPERSAND,
+    TOKEN_DOT_DOT,
     TOKEN_USER_BASE = 256
 };
 

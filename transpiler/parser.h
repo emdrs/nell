@@ -14,6 +14,7 @@ enum {
     AST_BLOCK,
     AST_IF,
     AST_WHILE,
+    AST_FOR,
     AST_LITERAL,
     AST_IDENTIFIER,
     AST_OPERATOR,
@@ -67,6 +68,12 @@ struct ast_node {
             struct ast_node *condition;
             struct ast_node *body; /* AST_BLOCK */
         } while_stmt;
+        struct {
+            struct ast_node *start;
+            struct ast_node *end;
+            struct ast_node *body; /* AST_BLOCK */
+            SemaType iter_type;
+        } for_stmt;
         struct { Token name; unsigned int pointer_level; }                      type;
         struct {
             const NamedBlock *block;
@@ -131,6 +138,7 @@ int      parse_statement(Parser *parser, ASTNode **out);
 ASTNode *parse_block(Parser *parser);
 ASTNode *parse_if(Parser *parser);
 ASTNode *parse_while(Parser *parser);
+ASTNode *parse_for(Parser *parser);
 ASTNode *parse_variable(Parser *parser);
 ASTNode *parse_type(Parser *parser);
 ASTNode *parse_expression(Parser *parser);

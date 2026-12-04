@@ -18,6 +18,7 @@ struct codegen {
     CodegenBuffer body;   /* código principal gerado */
     CodegenBuffer output; /* resultado final montado (header + body) */
     unsigned int indent;
+    unsigned int temp_counter;
     int has_error;
     int oom;
 };

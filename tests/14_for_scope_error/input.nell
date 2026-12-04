@@ -1,0 +1,4 @@
+for 0..2 {
+    var x := it
+}
+var y := it

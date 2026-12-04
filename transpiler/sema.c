@@ -684,6 +684,61 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
         }
 
+        case AST_FOR: {
+            static const char for_iter_name[] = "it";
+
+            SemaType start_type = analyze_node(sema, node->as.for_stmt.start);
+            if (!type_is_error(start_type) && !type_is_integer(start_type)) {
+                char buf[64];
+                sema_type_format(start_type, buf, sizeof buf);
+                sema_report_error(sema, node->as.for_stmt.start->span,
+                                  "início do intervalo do 'for' exige tipo inteiro, recebido '%s'",
+                                  buf);
+            }
+
+            SemaType end_type = analyze_node(sema, node->as.for_stmt.end);
+            if (!type_is_error(end_type) && !type_is_integer(end_type)) {
+                char buf[64];
+                sema_type_format(end_type, buf, sizeof buf);
+                sema_report_error(sema, node->as.for_stmt.end->span,
+                                  "fim do intervalo do 'for' exige tipo inteiro, recebido '%s'",
+                                  buf);
+            }
+
+            SemaType iter_type = sema_type_make(SEMA_TYPE_INT, 0);
+            node->as.for_stmt.iter_type = iter_type;
+
+            if (!sema_push_scope(sema))
+                return set_resolved(node, sema_type_error());
+
+            Token it_tok = {
+                .kind = TOKEN_IDENTIFIER,
+                .text = for_iter_name,
+                .length = sizeof for_iter_name - 1,
+                .offset = node->span.offset,
+                .line = node->span.line,
+                .column = node->span.column,
+                .block = NULL,
+                .token_list = NULL
+            };
+            sema_declare(sema, it_tok, iter_type, node);
+
+            ASTNode *body = node->as.for_stmt.body;
+            if (body != NULL && body->kind == AST_BLOCK) {
+                ASTList *stmts = body->as.block.statements;
+                if (stmts != NULL) {
+                    for (size_t i = 0; i < stmts->size && !sema->oom; i++)
+                        analyze_node(sema, stmts->items[i]);
+                }
+                set_resolved(body, sema_type_make(SEMA_TYPE_VOID, 0));
+            } else if (body != NULL) {
+                analyze_node(sema, body);
+            }
+
+            sema_pop_scope(sema);
+            return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
+        }
+
         case AST_VARIABLE:
             return analyze_variable(sema, node);
 
