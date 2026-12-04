@@ -14,11 +14,14 @@ struct B {
 
     func m() {
     }
+
+    func n() {
+    }
 }
 
 extension B {
     x: int
-    m: int
+    n: int
 
     func m() {
     }
@@ -27,4 +30,22 @@ extension B {
     }
 
     ciclo: B
+}
+
+struct BaseExt {
+    k1: int
+}
+
+extension BaseExt {
+    k2: int
+}
+
+struct SubExt: BaseExt {
+    k2: int
+}
+
+func escopo_local() {
+    extension B {
+        local_f: int
+    }
 }

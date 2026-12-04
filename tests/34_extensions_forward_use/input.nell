@@ -1,0 +1,43 @@
+extension B {
+    b: int = 20
+
+    func get_total() -> int {
+        return self.a + self.b
+    }
+}
+
+struct B {
+    a: int = 10
+}
+
+struct A {
+    x: int = 1
+
+    func usa_ext() -> int {
+        return self.dobro() + self.y
+    }
+}
+
+func antes(a: A) -> int {
+    var criado := A(5)
+    return a.y + a.dobro() + criado.y + criado.usa_ext()
+}
+
+extension A {
+    y: int = 10
+
+    func dobro() -> int {
+        return self.x * 2
+    }
+}
+
+func main() -> int {
+    var b := B()
+    if b.get_total() != 30 { return 1 }
+
+    var a := A(3, 4)
+    if a.usa_ext() != 10 { return 2 }
+    if antes(a) != 40 { return 3 }
+
+    return 0
+}

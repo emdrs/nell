@@ -522,7 +522,6 @@ static int is_addressable_receiver(const ASTNode *expr) {
 }
 
 static SemaType analyze_node(Sema *sema, ASTNode *node);
-static SemaType analyze_extension_decl(Sema *sema, ASTNode *node);
 
 static void analyze_struct_field_defaults(Sema *sema, const ASTList *fields,
                                           size_t start_index) {
@@ -1565,7 +1564,12 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
         }
 
         case AST_EXTENSION:
-            return analyze_extension_decl(sema, node);
+            if (sema->current_scope != sema->global_scope) {
+                sema_report_error(sema, node->span,
+                                  "declaração de extension só é permitida no escopo global");
+                return set_resolved(node, sema_type_error());
+            }
+            return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
 
         case AST_OPERATOR:
             if (node->as.operator.left == NULL &&
@@ -1900,12 +1904,9 @@ static void predeclare_struct_methods(Sema *sema, ASTNode *node) {
     }
 }
 
-static SemaType analyze_extension_decl(Sema *sema, ASTNode *node) {
-    if (sema->current_scope != sema->global_scope) {
-        sema_report_error(sema, node->span,
-                          "declaração de extension só é permitida no escopo global");
-        return set_resolved(node, sema_type_error());
-    }
+static void merge_extension_decl(Sema *sema, ASTNode *node) {
+    if (sema == NULL || node == NULL || node->kind != AST_EXTENSION || sema->oom)
+        return;
 
     const Token *tname = &node->as.extension_decl.target_name;
     const SemaSymbol *sym = sema_lookup(sema, tname);
@@ -1914,7 +1915,8 @@ static SemaType analyze_extension_decl(Sema *sema, ASTNode *node) {
                           "struct '%.*s' não declarada para extension",
                           (int)tname->length,
                           tname->text != NULL ? tname->text : "");
-        return set_resolved(node, sema_type_error());
+        set_resolved(node, sema_type_error());
+        return;
     }
     if (sym->kind != SEMA_SYMBOL_STRUCT || sym->declaration == NULL ||
         sym->declaration->kind != AST_STRUCT) {
@@ -1922,134 +1924,38 @@ static SemaType analyze_extension_decl(Sema *sema, ASTNode *node) {
                           "'%.*s' não é uma struct",
                           (int)tname->length,
                           tname->text != NULL ? tname->text : "");
-        return set_resolved(node, sema_type_error());
+        set_resolved(node, sema_type_error());
+        return;
     }
 
     ASTNode *target = sym->declaration;
-    const ASTNode *base = target->as.struct_decl.base_struct;
-    const Token *sname = &target->as.struct_decl.name;
-    size_t first_new_field = target->as.struct_decl.fields != NULL
-        ? target->as.struct_decl.fields->size
-        : 0;
-    size_t first_new_method = target->as.struct_decl.methods != NULL
-        ? target->as.struct_decl.methods->size
-        : 0;
-
     ASTList *ext_fields = node->as.extension_decl.fields;
-    if (ext_fields != NULL) {
-        for (size_t i = 0; i < ext_fields->size && !sema->oom; i++) {
+    if (ext_fields != NULL && target->as.struct_decl.fields != NULL) {
+        for (size_t i = 0; i < ext_fields->size; i++) {
             ASTNode *field = ext_fields->items[i];
-            if (field == NULL || field->kind != AST_FIELD)
+            if (field == NULL)
                 continue;
-
-            const Token *fname = &field->as.field.name;
-            int conflict = 0;
-            if (base != NULL) {
-                if (token_matches_cstr(fname, "base")) {
-                    sema_report_error(sema, span_from_token(fname),
-                                      "campo 'base' é reservado em structs com herança");
-                    conflict = 1;
-                } else if (find_struct_field(base, fname) != NULL) {
-                    sema_report_error(sema, span_from_token(fname),
-                                      "campo '%.*s' já foi definido na struct base",
-                                      (int)fname->length,
-                                      fname->text != NULL ? fname->text : "");
-                    conflict = 1;
-                }
+            if (!ast_list_push(target->as.struct_decl.fields, field)) {
+                sema->oom = 1;
+                return;
             }
-
-            if (!conflict && find_own_struct_field(target, fname) != NULL) {
-                sema_report_error(sema, span_from_token(fname),
-                                  "campo '%.*s' duplicado na struct '%.*s'",
-                                  (int)fname->length,
-                                  fname->text != NULL ? fname->text : "",
-                                  (int)sname->length,
-                                  sname->text != NULL ? sname->text : "");
-                conflict = 1;
-            }
-
-            if (!conflict && find_own_struct_method(target, fname) != NULL) {
-                sema_report_error(sema, span_from_token(fname),
-                                  "campo '%.*s' conflita com método de mesmo nome na struct '%.*s'",
-                                  (int)fname->length,
-                                  fname->text != NULL ? fname->text : "",
-                                  (int)sname->length,
-                                  sname->text != NULL ? sname->text : "");
-                conflict = 1;
-            }
-
-            resolve_struct_field_type(sema, field);
-            check_struct_field_cycle(sema, target, field);
-
-            if (!conflict && target->as.struct_decl.fields != NULL) {
-                if (!ast_list_push(target->as.struct_decl.fields, field)) {
-                    sema->oom = 1;
-                    break;
-                }
-                ext_fields->items[i] = NULL;
-            }
+            ext_fields->items[i] = NULL;
         }
     }
-
-    if (!sema->oom)
-        analyze_struct_field_defaults(sema, target->as.struct_decl.fields,
-                                      first_new_field);
 
     ASTList *ext_methods = node->as.extension_decl.methods;
-    if (ext_methods != NULL) {
-        for (size_t i = 0; i < ext_methods->size && !sema->oom; i++) {
+    if (ext_methods != NULL && target->as.struct_decl.methods != NULL) {
+        for (size_t i = 0; i < ext_methods->size; i++) {
             ASTNode *method = ext_methods->items[i];
-            if (method == NULL || method->kind != AST_FUNC)
+            if (method == NULL)
                 continue;
-
-            method->as.func_decl.owner_struct = target;
-            const Token *mname = &method->as.func_decl.name;
-
-            if (find_struct_field(target, mname) != NULL) {
-                sema_report_error(sema, span_from_token(mname),
-                                  "método '%.*s' conflita com campo de mesmo nome na struct '%.*s'",
-                                  (int)mname->length,
-                                  mname->text != NULL ? mname->text : "",
-                                  (int)sname->length,
-                                  sname->text != NULL ? sname->text : "");
-                method->as.func_decl.duplicate = 1;
-            } else if (find_own_struct_method(target, mname) != NULL) {
-                sema_report_error(sema, span_from_token(mname),
-                                  "método '%.*s' duplicado na struct '%.*s'",
-                                  (int)mname->length,
-                                  mname->text != NULL ? mname->text : "",
-                                  (int)sname->length,
-                                  sname->text != NULL ? sname->text : "");
-                method->as.func_decl.duplicate = 1;
+            if (!ast_list_push(target->as.struct_decl.methods, method)) {
+                sema->oom = 1;
+                return;
             }
-
-            predeclare_func_signature(sema, method);
-
-            if (!method->as.func_decl.duplicate &&
-                target->as.struct_decl.methods != NULL) {
-                if (!ast_list_push(target->as.struct_decl.methods, method)) {
-                    sema->oom = 1;
-                    break;
-                }
-                ext_methods->items[i] = NULL;
-            }
+            ext_methods->items[i] = NULL;
         }
     }
-
-    ASTList *target_methods = target->as.struct_decl.methods;
-    if (target_methods != NULL) {
-        for (size_t i = first_new_method;
-             i < target_methods->size && !sema->oom;
-             i++) {
-            ASTNode *method = target_methods->items[i];
-            if (method == NULL || method->kind != AST_FUNC ||
-                method->as.func_decl.duplicate)
-                continue;
-            analyze_func_body(sema, method, target);
-        }
-    }
-
-    return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
 }
 
 static void predeclare_function(Sema *sema, ASTNode *node) {
@@ -2073,6 +1979,11 @@ int sema_analyze(Sema *sema, ASTList *program) {
     }
 
     for (size_t i = 0; i < program->size && !sema->oom; i++) {
+        if (program->items[i] != NULL && program->items[i]->kind == AST_FUNC)
+            predeclare_function(sema, program->items[i]);
+    }
+
+    for (size_t i = 0; i < program->size && !sema->oom; i++) {
         if (program->items[i] != NULL && program->items[i]->kind == AST_STRUCT)
             predeclare_struct_base(sema, program->items[i]);
     }
@@ -2080,6 +1991,11 @@ int sema_analyze(Sema *sema, ASTList *program) {
     for (size_t i = 0; i < program->size && !sema->oom; i++) {
         if (program->items[i] != NULL && program->items[i]->kind == AST_STRUCT)
             check_struct_inheritance_cycles(sema, program->items[i]);
+    }
+
+    for (size_t i = 0; i < program->size && !sema->oom; i++) {
+        if (program->items[i] != NULL && program->items[i]->kind == AST_EXTENSION)
+            merge_extension_decl(sema, program->items[i]);
     }
 
     for (size_t i = 0; i < program->size && !sema->oom; i++) {
@@ -2095,11 +2011,6 @@ int sema_analyze(Sema *sema, ASTList *program) {
     for (size_t i = 0; i < program->size && !sema->oom; i++) {
         if (program->items[i] != NULL && program->items[i]->kind == AST_STRUCT)
             predeclare_struct_methods(sema, program->items[i]);
-    }
-
-    for (size_t i = 0; i < program->size && !sema->oom; i++) {
-        if (program->items[i] != NULL && program->items[i]->kind == AST_FUNC)
-            predeclare_function(sema, program->items[i]);
     }
 
     for (size_t i = 0; i < program->size && !sema->oom; i++)
