@@ -82,6 +82,14 @@ static SemaType promote_numeric(SemaType a, SemaType b) {
     return sema_type_make(SEMA_TYPE_INT, 0);
 }
 
+static int is_zero_int_literal(const ASTNode *node) {
+    if (node == NULL || node->kind != AST_LITERAL)
+        return 0;
+    Token tok = node->as.literal.value;
+    return tok.kind == TOKEN_INT && tok.text != NULL &&
+           tok.length == 1 && tok.text[0] == '0';
+}
+
 static int type_is_assignable(SemaType target, SemaType value) {
     if (type_is_error(target) || type_is_error(value))
         return 1;
@@ -95,6 +103,16 @@ static int type_is_assignable(SemaType target, SemaType value) {
     return 0;
 }
 
+static int type_is_assignable_expr(SemaType target, SemaType value,
+                                   const ASTNode *expr) {
+    if (type_is_assignable(target, value))
+        return 1;
+    if (is_zero_int_literal(expr) &&
+        (type_is_pointer(target) || target.kind == SEMA_TYPE_CALLBACK))
+        return 1;
+    return 0;
+}
+
 void sema_type_format(SemaType type, char *buffer, size_t size) {
     if (buffer == NULL || size == 0)
         return;
@@ -104,13 +122,14 @@ void sema_type_format(SemaType type, char *buffer, size_t size) {
     const char *ns_prefix = NULL;
 
     switch (type.kind) {
-        case SEMA_TYPE_UNRESOLVED: base = "<indefinido>"; break;
-        case SEMA_TYPE_ERROR:      base = "<erro>";       break;
-        case SEMA_TYPE_VOID:       base = "void";         break;
-        case SEMA_TYPE_CHAR:       base = "char";         break;
-        case SEMA_TYPE_INT:        base = "int";          break;
-        case SEMA_TYPE_FLOAT:      base = "float";        break;
-        case SEMA_TYPE_DOUBLE:     base = "double";       break;
+        case SEMA_TYPE_UNRESOLVED: base = "<indefinido>";   break;
+        case SEMA_TYPE_ERROR:      base = "<erro>";         break;
+        case SEMA_TYPE_VOID:       base = "void";           break;
+        case SEMA_TYPE_CHAR:       base = "char";           break;
+        case SEMA_TYPE_INT:        base = "int";            break;
+        case SEMA_TYPE_FLOAT:      base = "float";          break;
+        case SEMA_TYPE_DOUBLE:     base = "double";         break;
+        case SEMA_TYPE_CALLBACK:   base = "NellCallbackFn"; break;
         case SEMA_TYPE_NAMED:
             if (type.name.text != NULL && type.name.length > 0) {
                 base = type.name.text;
@@ -522,11 +541,12 @@ SemaType sema_resolve_type(Sema *sema, ASTNode *type_node) {
     int reported = 0;
 
     if (ns.length == 0) {
-        if (token_matches_cstr(&name, "void"))        kind = SEMA_TYPE_VOID;
-        else if (token_matches_cstr(&name, "char"))   kind = SEMA_TYPE_CHAR;
-        else if (token_matches_cstr(&name, "int"))    kind = SEMA_TYPE_INT;
-        else if (token_matches_cstr(&name, "float"))  kind = SEMA_TYPE_FLOAT;
-        else if (token_matches_cstr(&name, "double")) kind = SEMA_TYPE_DOUBLE;
+        if (token_matches_cstr(&name, "void"))              kind = SEMA_TYPE_VOID;
+        else if (token_matches_cstr(&name, "char"))         kind = SEMA_TYPE_CHAR;
+        else if (token_matches_cstr(&name, "int"))          kind = SEMA_TYPE_INT;
+        else if (token_matches_cstr(&name, "float"))        kind = SEMA_TYPE_FLOAT;
+        else if (token_matches_cstr(&name, "double"))       kind = SEMA_TYPE_DOUBLE;
+        else if (token_matches_cstr(&name, "NellCallbackFn")) kind = SEMA_TYPE_CALLBACK;
     }
 
     if (kind == SEMA_TYPE_UNRESOLVED) {
@@ -742,7 +762,8 @@ static void analyze_struct_field_defaults(Sema *sema, const ASTList *fields,
 
         if (!type_is_error(field->resolved_type) &&
             !type_is_error(def_type) &&
-            !type_is_assignable(field->resolved_type, def_type)) {
+            !type_is_assignable_expr(field->resolved_type, def_type,
+                                     field->as.field.default_value)) {
             char dbuf[64], fbuf[64];
             const Token *fname = &field->as.field.name;
             sema_type_format(def_type, dbuf, sizeof dbuf);
@@ -767,6 +788,8 @@ static SemaType analyze_func_body(Sema *sema, ASTNode *node,
         return sema_type_error();
 
     node->as.func_decl.defined = 1;
+    if (node->as.func_decl.is_extern)
+        return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
 
     const DiagnosticSource *prev_source = sema->source;
     SemaScope *prev_global = sema->global_scope;
@@ -794,7 +817,8 @@ static SemaType analyze_func_body(Sema *sema, ASTNode *node,
 
             if (!type_is_error(param->resolved_type) &&
                 !type_is_error(def_type) &&
-                !type_is_assignable(param->resolved_type, def_type)) {
+                !type_is_assignable_expr(param->resolved_type, def_type,
+                                         param->as.param.default_value)) {
                 char dbuf[64], pbuf[64];
                 const Token *pname = &param->as.param.name;
                 sema_type_format(def_type, dbuf, sizeof dbuf);
@@ -854,8 +878,13 @@ static SemaType analyze_func_body(Sema *sema, ASTNode *node,
                                       : "");
                 continue;
             }
-            sema_declare(sema, param->as.param.name,
-                         param->resolved_type, param);
+            if (param->as.param.allow_dot_on_ptr) {
+                declare_self_symbol(sema, param->as.param.name,
+                                    param->resolved_type, param);
+            } else {
+                sema_declare(sema, param->as.param.name,
+                             param->resolved_type, param);
+            }
         }
     }
 
@@ -909,7 +938,7 @@ static SemaType validate_struct_ctor_call(Sema *sema, ASTNode *call_node,
         SemaType ftype = field != NULL ? field->resolved_type : sema_type_error();
         SemaType atype = args->items[i]->resolved_type;
         if (!type_is_error(ftype) && !type_is_error(atype) &&
-            !type_is_assignable(ftype, atype)) {
+            !type_is_assignable_expr(ftype, atype, args->items[i])) {
             char fbuf[64], abuf[64];
             sema_type_format(ftype, fbuf, sizeof fbuf);
             sema_type_format(atype, abuf, sizeof abuf);
@@ -975,7 +1004,7 @@ static SemaType validate_call_args(Sema *sema, ASTNode *call_node,
         SemaType ptype = params->items[i]->resolved_type;
         SemaType atype = args->items[i]->resolved_type;
         if (!type_is_error(ptype) && !type_is_error(atype) &&
-            !type_is_assignable(ptype, atype)) {
+            !type_is_assignable_expr(ptype, atype, args->items[i])) {
             char pbuf[64], abuf[64];
             sema_type_format(ptype, pbuf, sizeof pbuf);
             sema_type_format(atype, abuf, sizeof abuf);
@@ -1183,6 +1212,8 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
         case TOKEN_EQUALS:
         case TOKEN_NOT_EQUAL:
             if ((type_is_numeric(left) && type_is_numeric(right)) ||
+                (type_is_pointer(left) && is_zero_int_literal(node->as.operator.right)) ||
+                (type_is_pointer(right) && is_zero_int_literal(node->as.operator.left)) ||
                 (type_is_pointer(left) && type_is_pointer(right) &&
                  (type_equals(left, right) || type_is_void_pointer(left) ||
                   type_is_void_pointer(right))))
@@ -1190,7 +1221,7 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
             return report_incompatible_binary(sema, node, op, left, right);
 
         case TOKEN_ASSIGN:
-            if (!type_is_assignable(left, right)) {
+            if (!type_is_assignable_expr(left, right, node->as.operator.right)) {
                 char lbuf[64], rbuf[64];
                 sema_type_format(left, lbuf, sizeof lbuf);
                 sema_type_format(right, rbuf, sizeof rbuf);
@@ -1243,7 +1274,8 @@ static SemaType analyze_variable(Sema *sema, ASTNode *node) {
         if (node->as.variable.initializer != NULL) {
             SemaType init_type = analyze_node(sema, node->as.variable.initializer);
             if (!type_is_error(var_type) && !type_is_error(init_type) &&
-                !type_is_assignable(var_type, init_type)) {
+                !type_is_assignable_expr(var_type, init_type,
+                                         node->as.variable.initializer)) {
                 char tbuf[64], ibuf[64];
                 sema_type_format(var_type, tbuf, sizeof tbuf);
                 sema_type_format(init_type, ibuf, sizeof ibuf);
@@ -1476,7 +1508,8 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                         sema_report_error(sema, value->span,
                                           "função com retorno 'void' não pode retornar um valor");
                     } else if (!type_is_error(val_type) &&
-                               !type_is_assignable(expected, val_type)) {
+                               !type_is_assignable_expr(expected, val_type,
+                                                        value)) {
                         char vbuf[64], ebuf[64];
                         sema_type_format(val_type, vbuf, sizeof vbuf);
                         sema_type_format(expected, ebuf, sizeof ebuf);
@@ -1509,8 +1542,26 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
         case AST_CALL: {
             ASTList *args = node->as.call.args;
             if (args != NULL) {
-                for (size_t i = 0; i < args->size && !sema->oom; i++)
-                    analyze_node(sema, args->items[i]);
+                for (size_t i = 0; i < args->size && !sema->oom; i++) {
+                    ASTNode *arg = args->items[i];
+                    if (arg != NULL && arg->kind == AST_IDENTIFIER) {
+                        const SemaSymbol *fsym =
+                            sema_lookup(sema, &arg->as.identifier.name);
+                        if (fsym != NULL && fsym->kind == SEMA_SYMBOL_FUNC &&
+                            fsym->declaration != NULL &&
+                            fsym->declaration->as.func_decl.owner_struct == NULL) {
+                            ASTNode *decl = fsym->declaration;
+                            if (!decl->as.func_decl.defined)
+                                decl->as.func_decl.needs_prototype = 1;
+                            arg->as.identifier.resolved_decl = decl;
+                            arg->as.identifier.emit_as_callback = 1;
+                            set_resolved(arg,
+                                         sema_type_make(SEMA_TYPE_CALLBACK, 0));
+                            continue;
+                        }
+                    }
+                    analyze_node(sema, arg);
+                }
             }
 
             ASTNode *callee = node->as.call.callee;
@@ -2387,6 +2438,8 @@ static void predeclare_function(Sema *sema, ASTNode *node, const char *c_prefix)
     node->as.func_decl.c_prefix = c_prefix;
     node->as.func_decl.owner_source = sema->source;
     node->as.func_decl.owner_scope = sema->global_scope;
+    if (node->as.func_decl.is_extern)
+        node->as.func_decl.defined = 1;
     predeclare_func_signature(sema, node);
 
     if (!sema_declare_func(sema, node->as.func_decl.name,

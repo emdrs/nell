@@ -214,10 +214,24 @@ int lexer_tokenize(Lexer *l, TokenList *out) {
 
 /*================================== TOKEN ==================================*/
 
+TokenList *token_list_create(void) {
+    TokenList *list = malloc(sizeof *list);
+    if (list == NULL)
+        return NULL;
+    token_list_init(list);
+    return list;
+}
+
 void token_list_init(TokenList *list) {
     list->items = NULL;
     list->size = 0;
     list->capacity = 0;
+}
+
+Token *token_list_get(const TokenList *list, size_t index) {
+    if (list == NULL || index >= list->size)
+        return NULL;
+    return &list->items[index];
 }
 
 int token_list_push(TokenList *list, Token token) {

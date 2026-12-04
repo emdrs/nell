@@ -1,4 +1,5 @@
 #include "blocks/c_block.h"
+#include "blocks/run_block.h"
 #include "codegen.h"
 #include "module.h"
 #include "sema.h"
@@ -174,6 +175,12 @@ int main(int argc, char **argv) {
     const char *output_arg = NULL;
     int exit_code = 1;
 
+    char working_directory[4096];
+    if (getcwd(working_directory, sizeof working_directory) == NULL) {
+        fprintf(stderr, "Erro ao obter o diretório atual: %s\n", strerror(errno));
+        return 1;
+    }
+
     DiagnosticList diagnostics;
     diagnostics_init(&diagnostics);
 
@@ -181,6 +188,12 @@ int main(int argc, char **argv) {
     nell_init(&api);
     if (!nell_register_c_block(&api)) {
         fprintf(stderr, "Erro: não foi possível registrar o bloco nomeado '#C'.\n");
+        diagnostics_clear(&diagnostics);
+        nell_clear(&api);
+        return 1;
+    }
+    if (!nell_register_run_block(&api, working_directory, program_name)) {
+        fprintf(stderr, "Erro: não foi possível registrar o bloco nomeado '#run'.\n");
         diagnostics_clear(&diagnostics);
         nell_clear(&api);
         return 1;
@@ -299,13 +312,8 @@ int main(int argc, char **argv) {
         goto cleanup_early;
     }
 
-    char working_directory[4096];
     char source_path[8192];
     char output_path[8192];
-    if (getcwd(working_directory, sizeof working_directory) == NULL) {
-        fprintf(stderr, "Erro ao obter o diretório atual: %s\n", strerror(errno));
-        goto cleanup_early;
-    }
 
     if (!resolve_path(working_directory, input_arg, source_path, sizeof source_path)) {
         fprintf(stderr, "Erro: caminho do source excede o limite suportado.\n");

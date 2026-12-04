@@ -158,13 +158,34 @@ void ast_node_destroy(ASTNode *node) {
     free(node);
 }
 
+ASTNode *ast_node_create(ASTKind kind) {
+    ASTNode *node = malloc(sizeof *node);
+    if (node == NULL)
+        return NULL;
+    ast_node_init(node, kind);
+    return node;
+}
+
+void *ast_node_get_custom_data(const ASTNode *node) {
+    if (node == NULL || (node->kind != AST_CUSTOM && node->kind < AST_USER_BASE))
+        return NULL;
+    return node->as.custom.data;
+}
+
+void ast_node_set_custom_data(ASTNode *node, void *data) {
+    if (node == NULL || (node->kind != AST_CUSTOM && node->kind < AST_USER_BASE))
+        return;
+    node->as.custom.data = data;
+}
+
 static void print_sema_type(SemaType type) {
     switch (type.kind) {
-        case SEMA_TYPE_VOID:   fputs("void", stdout);   break;
-        case SEMA_TYPE_CHAR:   fputs("char", stdout);   break;
-        case SEMA_TYPE_INT:    fputs("int", stdout);    break;
-        case SEMA_TYPE_FLOAT:  fputs("float", stdout);  break;
-        case SEMA_TYPE_DOUBLE: fputs("double", stdout); break;
+        case SEMA_TYPE_VOID:     fputs("void", stdout);   break;
+        case SEMA_TYPE_CHAR:     fputs("char", stdout);   break;
+        case SEMA_TYPE_INT:      fputs("int", stdout);    break;
+        case SEMA_TYPE_FLOAT:    fputs("float", stdout);  break;
+        case SEMA_TYPE_DOUBLE:   fputs("double", stdout); break;
+        case SEMA_TYPE_CALLBACK: fputs("NellCallbackFn", stdout); break;
         case SEMA_TYPE_NAMED:
             if (type.name.text != NULL && type.name.length > 0)
                 printf("%.*s", (int)type.name.length, type.name.text);
@@ -1556,6 +1577,14 @@ int parse_statement(Parser *parser, ASTNode **out) {
                     custom_node->as.custom.block == NULL)
                     custom_node->as.custom.block = block;
             }
+            *out = custom_node;
+        } else if (block->sema != NULL || block->emit != NULL) {
+            ASTNode *custom_node = new_ast_node(AST_CUSTOM,
+                                                span_from_token(nb_tok));
+            if (custom_node == NULL)
+                return 0;
+            custom_node->as.custom.block = block;
+            custom_node->as.custom.data = NULL;
             *out = custom_node;
         }
 

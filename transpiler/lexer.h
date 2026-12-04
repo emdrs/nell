@@ -95,9 +95,11 @@ struct token_list {
     size_t capacity; /* Capacidade máxima */
 };
 
-void token_list_init(TokenList *list);
-int  token_list_push(TokenList *list, Token token); /* 1 sucesso, 0 falha */
-void token_list_free(TokenList *list);
+TokenList *token_list_create(void);
+void       token_list_init(TokenList *list);
+int        token_list_push(TokenList *list, Token token); /* 1 sucesso, 0 falha */
+Token     *token_list_get(const TokenList *list, size_t index);
+void       token_list_free(TokenList *list);
 
 struct token {
     TokenKind kind;

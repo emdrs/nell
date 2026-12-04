@@ -310,6 +310,9 @@ static int emit_type_buf(Codegen *cg, CodegenBuffer *buf, SemaType type) {
         case SEMA_TYPE_DOUBLE:
             if (!buf_append(cg, buf, "double")) return 0;
             break;
+        case SEMA_TYPE_CALLBACK:
+            if (!buf_append(cg, buf, "NellCallbackFn")) return 0;
+            break;
         case SEMA_TYPE_NAMED: {
             const char *c_prefix = NULL;
             if (type.name.text == NULL || type.name.length == 0)
@@ -560,6 +563,9 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
                 else if (decl->kind == AST_FUNC)
                     c_prefix = decl->as.func_decl.c_prefix;
             }
+            if (node->as.identifier.emit_as_callback &&
+                !codegen_write(cg, "(NellCallbackFn)"))
+                return 0;
             return emit_prefixed_token_buf(cg, &cg->body, c_prefix,
                                            node->as.identifier.name);
         }
@@ -886,80 +892,83 @@ static int emit_struct(Codegen *cg, const ASTNode *node) {
     if (cg == NULL || node == NULL || node->kind != AST_STRUCT)
         return 0;
 
-    Token name = node->as.struct_decl.name;
-    const char *c_prefix = node->as.struct_decl.c_prefix;
-    if (!codegen_write_indent(cg) ||
-        !codegen_write(cg, "typedef struct ") ||
-        !emit_prefixed_token_buf(cg, &cg->body, c_prefix, name) ||
-        !codegen_write(cg, " ") ||
-        !emit_prefixed_token_buf(cg, &cg->body, c_prefix, name) ||
-        !codegen_write(cg, ";\n"))
-        return 0;
-
-    if (!codegen_write_indent(cg) ||
-        !codegen_write(cg, "struct ") ||
-        !emit_prefixed_token_buf(cg, &cg->body, c_prefix, name) ||
-        !codegen_write(cg, " {\n"))
-        return 0;
-
-    cg->indent++;
-    const ASTNode *base = node->as.struct_decl.base_struct;
-    if (base != NULL) {
+    if (!node->as.struct_decl.is_extern) {
+        Token name = node->as.struct_decl.name;
+        const char *c_prefix = node->as.struct_decl.c_prefix;
         if (!codegen_write_indent(cg) ||
-            !emit_prefixed_token_buf(cg, &cg->body,
-                                     base->as.struct_decl.c_prefix,
-                                     base->as.struct_decl.name) ||
-            !codegen_write(cg, " base;\n")) {
-            cg->indent--;
+            !codegen_write(cg, "typedef struct ") ||
+            !emit_prefixed_token_buf(cg, &cg->body, c_prefix, name) ||
+            !codegen_write(cg, " ") ||
+            !emit_prefixed_token_buf(cg, &cg->body, c_prefix, name) ||
+            !codegen_write(cg, ";\n"))
             return 0;
-        }
-    }
 
-    const ASTList *fields = node->as.struct_decl.fields;
-    if (base == NULL && (fields == NULL || fields->size == 0)) {
         if (!codegen_write_indent(cg) ||
-            !codegen_write(cg, "char _nell_empty;\n")) {
-            cg->indent--;
+            !codegen_write(cg, "struct ") ||
+            !emit_prefixed_token_buf(cg, &cg->body, c_prefix, name) ||
+            !codegen_write(cg, " {\n"))
             return 0;
-        }
-    } else if (fields != NULL) {
-        for (size_t i = 0; i < fields->size; i++) {
-            const ASTNode *field = fields->items[i];
-            if (field == NULL || field->kind != AST_FIELD)
-                continue;
-            SemaType ftype = field->resolved_type;
-            if (ftype.kind == SEMA_TYPE_UNRESOLVED ||
-                ftype.kind == SEMA_TYPE_ERROR) {
-                codegen_report_error(cg, field->span,
-                                     "tipo não resolvido para o campo '%.*s'",
-                                     (int)field->as.field.name.length,
-                                     field->as.field.name.text != NULL
-                                         ? field->as.field.name.text
-                                         : "");
-                cg->indent--;
-                return 0;
-            }
+
+        cg->indent++;
+        const ASTNode *base = node->as.struct_decl.base_struct;
+        if (base != NULL) {
             if (!codegen_write_indent(cg) ||
-                !codegen_emit_type(cg, ftype) ||
-                (ftype.pointer_level == 0 &&
-                 !buf_append_char(cg, &cg->body, ' ')) ||
-                !emit_token(cg, field->as.field.name) ||
-                !codegen_write(cg, ";\n")) {
+                !emit_prefixed_token_buf(cg, &cg->body,
+                                         base->as.struct_decl.c_prefix,
+                                         base->as.struct_decl.name) ||
+                !codegen_write(cg, " base;\n")) {
                 cg->indent--;
                 return 0;
             }
         }
-    }
-    cg->indent--;
 
-    if (!codegen_write_indent(cg) || !codegen_write(cg, "};\n"))
-        return 0;
+        const ASTList *fields = node->as.struct_decl.fields;
+        if (base == NULL && (fields == NULL || fields->size == 0)) {
+            if (!codegen_write_indent(cg) ||
+                !codegen_write(cg, "char _nell_empty;\n")) {
+                cg->indent--;
+                return 0;
+            }
+        } else if (fields != NULL) {
+            for (size_t i = 0; i < fields->size; i++) {
+                const ASTNode *field = fields->items[i];
+                if (field == NULL || field->kind != AST_FIELD)
+                    continue;
+                SemaType ftype = field->resolved_type;
+                if (ftype.kind == SEMA_TYPE_UNRESOLVED ||
+                    ftype.kind == SEMA_TYPE_ERROR) {
+                    codegen_report_error(cg, field->span,
+                                         "tipo não resolvido para o campo '%.*s'",
+                                         (int)field->as.field.name.length,
+                                         field->as.field.name.text != NULL
+                                             ? field->as.field.name.text
+                                             : "");
+                    cg->indent--;
+                    return 0;
+                }
+                if (!codegen_write_indent(cg) ||
+                    !codegen_emit_type(cg, ftype) ||
+                    (ftype.pointer_level == 0 &&
+                     !buf_append_char(cg, &cg->body, ' ')) ||
+                    !emit_token(cg, field->as.field.name) ||
+                    !codegen_write(cg, ";\n")) {
+                    cg->indent--;
+                    return 0;
+                }
+            }
+        }
+        cg->indent--;
+
+        if (!codegen_write_indent(cg) || !codegen_write(cg, "};\n"))
+            return 0;
+    }
 
     const ASTList *methods = node->as.struct_decl.methods;
     if (methods != NULL) {
         for (size_t i = 0; i < methods->size; i++) {
             const ASTNode *method = methods->items[i];
             if (method == NULL || method->kind != AST_FUNC ||
+                method->as.func_decl.is_extern ||
                 !method->as.func_decl.needs_prototype)
                 continue;
             if (!codegen_write_indent(cg) ||
@@ -969,7 +978,8 @@ static int emit_struct(Codegen *cg, const ASTNode *node) {
         }
         for (size_t i = 0; i < methods->size; i++) {
             const ASTNode *method = methods->items[i];
-            if (method == NULL || method->kind != AST_FUNC)
+            if (method == NULL || method->kind != AST_FUNC ||
+                method->as.func_decl.is_extern)
                 continue;
             if (!codegen_emit_statement(cg, method))
                 return 0;
@@ -1042,6 +1052,8 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
             return emit_for(cg, node);
 
         case AST_FUNC:
+            if (node->as.func_decl.is_extern)
+                return 1;
             if (!codegen_write_indent(cg))
                 return 0;
             if (!emit_func_signature_buf(cg, &cg->body, node))
@@ -1185,6 +1197,7 @@ int codegen_generate_modules(Codegen *cg, const CodegenModuleUnit *units,
                            !cg->oom && !cg->has_error; i++) {
             const ASTNode *node = program->items[i];
             if (node != NULL && node->kind == AST_FUNC &&
+                !node->as.func_decl.is_extern &&
                 node->as.func_decl.needs_prototype) {
                 if (!emit_func_signature_buf(cg, &cg->header, node) ||
                     !buf_append(cg, &cg->header, ";\n"))

@@ -334,12 +334,18 @@ void module_loader_clear(ModuleLoader *loader) {
 }
 
 static int resolve_import_path(const ModuleLoader *loader,
-                               const Module *importer,
+                               const char *importer_path,
                                const char *raw_path,
                                char *out_path,
                                size_t out_size) {
     char importer_dir[4096];
-    dirname_of(importer->canonical_path, importer_dir, sizeof importer_dir);
+    if (importer_path != NULL && importer_path[0] != '\0')
+        dirname_of(importer_path, importer_dir, sizeof importer_dir);
+    else
+        snprintf(importer_dir, sizeof importer_dir, "%s",
+                 loader->working_directory[0] != '\0'
+                     ? loader->working_directory
+                     : ".");
 
     if (has_nell_suffix(raw_path) || strchr(raw_path, '/') != NULL) {
         if (has_nell_suffix(raw_path))
@@ -371,6 +377,77 @@ static int resolve_import_path(const ModuleLoader *loader,
     }
 
     return 0;
+}
+
+static int load_module_recursive(ModuleLoader *loader,
+                                 const char *canonical_path,
+                                 int is_root,
+                                 Module **out_mod);
+
+int module_loader_load_imports_for_ast(ModuleLoader *loader,
+                                       const char *importer_path,
+                                       const DiagnosticSource *source,
+                                       ASTList *ast) {
+    if (loader == NULL || ast == NULL)
+        return 0;
+
+    for (size_t i = 0; i < ast->size && !loader->oom; i++) {
+        ASTNode *stmt = ast->items[i];
+        if (stmt == NULL || stmt->kind != AST_IMPORT)
+            continue;
+
+        Token pt = stmt->as.import_stmt.path;
+        if (pt.text == NULL || pt.length < 2) {
+            diagnostics_add(loader->diagnostics, source,
+                            DIAGNOSTIC_SEMANTIC, DIAGNOSTIC_ERROR,
+                            stmt->span, "caminho de import inválido");
+            loader->has_error = 1;
+            continue;
+        }
+
+        size_t raw_len = pt.length - 2;
+        if (raw_len == 0 || raw_len >= 4096) {
+            diagnostics_add(loader->diagnostics, source,
+                            DIAGNOSTIC_SEMANTIC, DIAGNOSTIC_ERROR,
+                            span_from_token(&pt),
+                            "caminho de import vazio ou longo demais");
+            loader->has_error = 1;
+            continue;
+        }
+
+        char raw[4096];
+        memcpy(raw, pt.text + 1, raw_len);
+        raw[raw_len] = '\0';
+
+        char target_path[4096];
+        if (!resolve_import_path(loader, importer_path, raw, target_path,
+                                 sizeof target_path)) {
+            diagnostics_add(loader->diagnostics, source,
+                            DIAGNOSTIC_SEMANTIC, DIAGNOSTIC_ERROR,
+                            span_from_token(&pt),
+                            has_nell_suffix(raw)
+                                ? "não foi possível abrir o módulo '%s'"
+                                : "módulo '%s' não encontrado",
+                            raw);
+            loader->has_error = 1;
+            continue;
+        }
+
+        Module *dep = find_module_by_path(loader, target_path);
+        if (dep == NULL) {
+            if (!load_module_recursive(loader, target_path, 0, &dep) &&
+                !loader->has_error && !loader->oom) {
+                diagnostics_add(loader->diagnostics, source,
+                                DIAGNOSTIC_SEMANTIC, DIAGNOSTIC_ERROR,
+                                span_from_token(&pt),
+                                "não foi possível abrir o módulo '%s'", raw);
+                loader->has_error = 1;
+            }
+        }
+        stmt->as.import_stmt.resolved_module = dep;
+    }
+
+    return !loader->has_error && !loader->oom;
 }
 
 static int load_module_recursive(ModuleLoader *loader,
@@ -444,61 +521,8 @@ static int load_module_recursive(ModuleLoader *loader,
         return 0;
     }
 
-    for (size_t i = 0; i < mod->ast.size && !loader->oom; i++) {
-        ASTNode *stmt = mod->ast.items[i];
-        if (stmt == NULL || stmt->kind != AST_IMPORT)
-            continue;
-
-        Token pt = stmt->as.import_stmt.path;
-        if (pt.text == NULL || pt.length < 2) {
-            diagnostics_add(loader->diagnostics, &mod->source,
-                            DIAGNOSTIC_SEMANTIC, DIAGNOSTIC_ERROR,
-                            stmt->span, "caminho de import inválido");
-            loader->has_error = 1;
-            continue;
-        }
-
-        size_t raw_len = pt.length - 2;
-        if (raw_len == 0 || raw_len >= 4096) {
-            diagnostics_add(loader->diagnostics, &mod->source,
-                            DIAGNOSTIC_SEMANTIC, DIAGNOSTIC_ERROR,
-                            span_from_token(&pt),
-                            "caminho de import vazio ou longo demais");
-            loader->has_error = 1;
-            continue;
-        }
-
-        char raw[4096];
-        memcpy(raw, pt.text + 1, raw_len);
-        raw[raw_len] = '\0';
-
-        char target_path[4096];
-        if (!resolve_import_path(loader, mod, raw, target_path,
-                                 sizeof target_path)) {
-            diagnostics_add(loader->diagnostics, &mod->source,
-                            DIAGNOSTIC_SEMANTIC, DIAGNOSTIC_ERROR,
-                            span_from_token(&pt),
-                            has_nell_suffix(raw)
-                                ? "não foi possível abrir o módulo '%s'"
-                                : "módulo '%s' não encontrado",
-                            raw);
-            loader->has_error = 1;
-            continue;
-        }
-
-        Module *dep = find_module_by_path(loader, target_path);
-        if (dep == NULL) {
-            if (!load_module_recursive(loader, target_path, 0, &dep) &&
-                !loader->has_error && !loader->oom) {
-                diagnostics_add(loader->diagnostics, &mod->source,
-                                DIAGNOSTIC_SEMANTIC, DIAGNOSTIC_ERROR,
-                                span_from_token(&pt),
-                                "não foi possível abrir o módulo '%s'", raw);
-                loader->has_error = 1;
-            }
-        }
-        stmt->as.import_stmt.resolved_module = dep;
-    }
+    module_loader_load_imports_for_ast(loader, mod->canonical_path,
+                                       &mod->source, &mod->ast);
 
     mod->loaded = 1;
     if (!push_module_ptr(&loader->emit_order, &loader->emit_count,

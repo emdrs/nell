@@ -79,8 +79,8 @@ void nell_clear(NellAPI *api) {
     if (api == NULL)
         return;
 
-    for (size_t i = 0; i < api->block_count; i++) {
-        NamedBlock *block = api->blocks[i];
+    for (size_t i = api->block_count; i > 0; i--) {
+        NamedBlock *block = api->blocks[i - 1];
         if (block == NULL)
             continue;
         if (block->free_user_data != NULL)
@@ -288,4 +288,41 @@ int nell_register_block(NellAPI *api, const NamedBlock *block) {
     entry->name = name_copy;
     api->blocks[api->block_count++] = entry;
     return 1;
+}
+
+typedef int  (*NellLexFn)(const NamedBlock *, Lexer *, TokenList **);
+typedef int  (*NellParseFn)(const NamedBlock *, const TokenList *, NellAPI *, ASTNode **);
+typedef int  (*NellSemaFn)(const NamedBlock *, Sema *, ASTNode *);
+typedef int  (*NellEmitFn)(const NamedBlock *, Codegen *, const ASTNode *);
+typedef void (*NellClearNodeFn)(const NamedBlock *, ASTNode *);
+typedef void (*NellShowNodeFn)(const NamedBlock *, const ASTNode *, size_t);
+
+int nell_add_named_block_full(NellAPI *api, const char *name,
+                              NellCallbackFn lex,
+                              NellCallbackFn parse,
+                              NellCallbackFn sema,
+                              NellCallbackFn emit,
+                              NellCallbackFn clear_node,
+                              NellCallbackFn show_node) {
+    NamedBlock block = {
+        .name = name,
+        .user_data = NULL,
+        .free_user_data = NULL,
+        .lex = (NellLexFn)lex,
+        .parse = (NellParseFn)parse,
+        .sema = (NellSemaFn)sema,
+        .emit = (NellEmitFn)emit,
+        .show_token = NULL,
+        .clear_node = (NellClearNodeFn)clear_node,
+        .show_node = (NellShowNodeFn)show_node
+    };
+    return nell_register_block(api, &block);
+}
+
+int nell_add_named_block(NellAPI *api, const char *name,
+                         NellCallbackFn lex,
+                         NellCallbackFn parse,
+                         NellCallbackFn sema,
+                         NellCallbackFn emit) {
+    return nell_add_named_block_full(api, name, lex, parse, sema, emit, NULL, NULL);
 }

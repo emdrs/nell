@@ -46,7 +46,8 @@ typedef enum {
     SEMA_TYPE_INT,
     SEMA_TYPE_FLOAT,
     SEMA_TYPE_DOUBLE,
-    SEMA_TYPE_NAMED
+    SEMA_TYPE_NAMED,
+    SEMA_TYPE_CALLBACK
 } SemaTypeKind;
 
 typedef struct sema_type {
@@ -70,7 +71,7 @@ struct ast_node {
             const char *c_prefix;
         } variable;
         struct { Token value; }                                                 literal;
-        struct { Token name; const struct ast_node *resolved_decl; }            identifier;
+        struct { Token name; const struct ast_node *resolved_decl; int emit_as_callback; } identifier;
         struct { Token symbol; struct ast_node *left; struct ast_node *right; } operator;
         struct { struct ast_node *expression; }                                 group;
         struct { ASTList *statements; }                                         block;
@@ -94,6 +95,7 @@ struct ast_node {
             Token name;
             struct ast_node *declared_type; /* AST_TYPE */
             struct ast_node *default_value; /* NULL se obrigatório */
+            int allow_dot_on_ptr;
         } param;
         struct {
             Token name;
@@ -108,6 +110,7 @@ struct ast_node {
             int defined;
             int needs_prototype;
             int duplicate;
+            int is_extern;
         } func_decl;
         struct {
             struct ast_node *value;       /* NULL para 'return' sem valor */
@@ -135,6 +138,7 @@ struct ast_node {
             ASTList *methods; /* lista de AST_FUNC */
             const char *c_prefix;
             int duplicate;
+            int is_extern;
         } struct_decl;
         struct {
             struct ast_node *object;
@@ -168,10 +172,13 @@ struct ast_node {
     } as;
 };
 
-void ast_node_init(ASTNode *node, ASTKind kind);
-void ast_node_clear(ASTNode *node);   /* Libera recursos, mantém o próprio nó */
-void ast_node_destroy(ASTNode *node); /* Libera recursos e nó alocado */
-void ast_node_show(const ASTNode *node, size_t depth);
+ASTNode *ast_node_create(ASTKind kind);
+void     ast_node_init(ASTNode *node, ASTKind kind);
+void     ast_node_clear(ASTNode *node);   /* Libera recursos, mantém o próprio nó */
+void     ast_node_destroy(ASTNode *node); /* Libera recursos e nó alocado */
+void     ast_node_show(const ASTNode *node, size_t depth);
+void    *ast_node_get_custom_data(const ASTNode *node);
+void     ast_node_set_custom_data(ASTNode *node, void *data);
 
 struct ast_list {
     ASTNode **items; /* Ponteiros dos nós (a lista toma posse deles) */

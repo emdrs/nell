@@ -103,8 +103,24 @@ int         nell_config_get_keep_c(const NellAPI *api);
 int         nell_config_set_c_output(NellAPI *api, const char *path);
 const char *nell_config_get_c_output(const NellAPI *api);
 
+/* Ponteiro genérico para callbacks passados por blocos #run */
+typedef void (*NellCallbackFn)(void);
+
 /* Retorna 1 se registrou, 0 se inválido, duplicado ou sem memória. */
 int nell_register_block(NellAPI *api, const NamedBlock *block);
+
+int nell_add_named_block(NellAPI *api, const char *name,
+                         NellCallbackFn lex,
+                         NellCallbackFn parse,
+                         NellCallbackFn sema,
+                         NellCallbackFn emit);
+int nell_add_named_block_full(NellAPI *api, const char *name,
+                              NellCallbackFn lex,
+                              NellCallbackFn parse,
+                              NellCallbackFn sema,
+                              NellCallbackFn emit,
+                              NellCallbackFn clear_node,
+                              NellCallbackFn show_node);
 
 /* Busca por nome (sem '#'). Retorna ponteiro estável se achou, ou NULL. */
 const NamedBlock *nell_find_block(const NellAPI *api, const char *name,

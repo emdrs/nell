@@ -10,6 +10,11 @@ CFLAGS=${CFLAGS:--std=c11 -Wall -Wextra -Wpedantic}
 
 mkdir -p "$BUILD_DIR"
 
+LDFLAGS=""
+case "$(uname -s)" in
+    Linux*) LDFLAGS="-rdynamic -ldl" ;;
+esac
+
 # CFLAGS is intentionally word-split so callers can pass multiple compiler flags.
 # shellcheck disable=SC2086
 "$CC" $CFLAGS \
@@ -21,7 +26,9 @@ mkdir -p "$BUILD_DIR"
     "$ROOT_DIR/transpiler/codegen.c" \
     "$ROOT_DIR/transpiler/module.c" \
     "$ROOT_DIR/transpiler/blocks/c_block.c" \
+    "$ROOT_DIR/transpiler/blocks/run_block.c" \
     "$ROOT_DIR/transpiler/diagnostics.c" \
+    $LDFLAGS \
     -o "$OUTPUT"
 
 printf 'Build concluído: %s\n' "$OUTPUT"

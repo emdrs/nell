@@ -44,4 +44,11 @@ void module_loader_clear(ModuleLoader *loader);
    (dependências primeiro, módulo raiz por último). Retorna 1 em sucesso. */
 int module_loader_load_root(ModuleLoader *loader, const char *root_path);
 
+/* Resolve e carrega todos os AST_IMPORT de topo de uma AST já analisada
+   (ex: corpo de um bloco #run), preenchendo loader->emit_order. */
+int module_loader_load_imports_for_ast(ModuleLoader *loader,
+                                       const char *importer_path,
+                                       const DiagnosticSource *source,
+                                       ASTList *ast);
+
 #endif /* MODULE_H */

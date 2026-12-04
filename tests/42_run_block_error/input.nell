@@ -1,0 +1,7 @@
+#run {
+    var x: int = "erro_semantico"
+}
+
+func main() -> int {
+    return 0
+}
