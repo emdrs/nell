@@ -125,6 +125,12 @@ void ast_node_clear(ASTNode *node) {
             node->as.cast.target_type = NULL;
             node->as.cast.expression = NULL;
             break;
+        case AST_EXTENSION:
+            ast_list_destroy(node->as.extension_decl.fields);
+            ast_list_destroy(node->as.extension_decl.methods);
+            node->as.extension_decl.fields = NULL;
+            node->as.extension_decl.methods = NULL;
+            break;
         case AST_LITERAL:
         case AST_IDENTIFIER:
         case AST_TYPE:
@@ -209,6 +215,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_FIELD:      fputs("AST_FIELD", stdout);      break;
         case AST_MEMBER:     fputs("AST_MEMBER", stdout);     break;
         case AST_CAST:       fputs("AST_CAST", stdout);       break;
+        case AST_EXTENSION:  fputs("AST_EXTENSION", stdout);  break;
         case AST_CUSTOM:     fputs("AST_CUSTOM", stdout);     break;
         default:
             if (node->kind >= AST_USER_BASE)
@@ -227,8 +234,9 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_TYPE:       token = node->as.type.name;       break;
         case AST_FUNC:       token = node->as.func_decl.name;  break;
         case AST_PARAM:      token = node->as.param.name;      break;
-        case AST_STRUCT:     token = node->as.struct_decl.name; break;
-        case AST_FIELD:      token = node->as.field.name;      break;
+        case AST_STRUCT:     token = node->as.struct_decl.name;       break;
+        case AST_EXTENSION:  token = node->as.extension_decl.target_name; break;
+        case AST_FIELD:      token = node->as.field.name;             break;
         case AST_MEMBER:     token = node->as.member.member;   break;
         default: break;
     }
@@ -250,6 +258,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         node->kind != AST_FOR && node->kind != AST_FUNC &&
         node->kind != AST_RETURN && node->kind != AST_BREAK &&
         node->kind != AST_CONTINUE && node->kind != AST_STRUCT &&
+        node->kind != AST_EXTENSION &&
         node->resolved_type.kind != SEMA_TYPE_UNRESOLVED &&
         node->resolved_type.kind != SEMA_TYPE_ERROR) {
         fputs(" : ", stdout);
@@ -317,6 +326,10 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_CAST:
             ast_node_show(node->as.cast.target_type, depth + 1);
             ast_node_show(node->as.cast.expression, depth + 1);
+            break;
+        case AST_EXTENSION:
+            ast_list_show(node->as.extension_decl.fields, depth + 1);
+            ast_list_show(node->as.extension_decl.methods, depth + 1);
             break;
         default:
             break;
@@ -1162,46 +1175,24 @@ ASTNode *parse_return(Parser *parser) {
     return ret_node;
 }
 
-ASTNode *parse_struct(Parser *parser) {
-    if (parser == NULL || !parser_match(parser, TOKEN_KW_STRUCT))
-        return NULL;
-
-    const Token *struct_tok = &parser->token_list->items[parser->pos - 1];
-    const Token *name_tok = parser_expect(parser, TOKEN_IDENTIFIER,
-                                          "esperado um nome de struct depois de 'struct'");
-    if (name_tok == NULL)
-        return NULL;
-
-    ASTNode *base_type = NULL;
-    if (parser_match(parser, TOKEN_COLON)) {
-        const Token *base_tok = parser_expect(parser, TOKEN_IDENTIFIER,
-                                              "esperado nome da struct base após ':'");
-        if (base_tok == NULL)
-            return NULL;
-        base_type = new_ast_node(AST_TYPE, span_from_token(base_tok));
-        if (base_type == NULL)
-            return NULL;
-        base_type->as.type.name = *base_tok;
-    }
-
-    if (parser_expect(parser, TOKEN_LBRACE,
-                      "esperado '{' para abrir o corpo da struct") == NULL) {
-        ast_node_destroy(base_type);
-        return NULL;
-    }
+static int parse_struct_members(Parser *parser,
+                                const char *open_message,
+                                const char *close_message,
+                                ASTList **out_fields,
+                                ASTList **out_methods,
+                                const Token **out_rbrace) {
+    if (parser_expect(parser, TOKEN_LBRACE, open_message) == NULL)
+        return 0;
 
     ASTList *fields = malloc(sizeof *fields);
-    if (fields == NULL) {
-        ast_node_destroy(base_type);
-        return NULL;
-    }
+    if (fields == NULL)
+        return 0;
     ast_list_init(fields);
 
     ASTList *methods = malloc(sizeof *methods);
     if (methods == NULL) {
-        ast_node_destroy(base_type);
         ast_list_destroy(fields);
-        return NULL;
+        return 0;
     }
     ast_list_init(methods);
 
@@ -1239,11 +1230,10 @@ ASTNode *parse_struct(Parser *parser) {
             }
             if (!ast_list_push(methods, method)) {
                 ast_node_destroy(method);
-                ast_node_destroy(base_type);
                 ast_list_destroy(fields);
                 ast_list_destroy(methods);
                 parser->level--;
-                return NULL;
+                return 0;
             }
             continue;
         }
@@ -1327,11 +1317,10 @@ ASTNode *parse_struct(Parser *parser) {
         if (field == NULL) {
             ast_node_destroy(default_value);
             ast_node_destroy(field_type);
-            ast_node_destroy(base_type);
             ast_list_destroy(fields);
             ast_list_destroy(methods);
             parser->level--;
-            return NULL;
+            return 0;
         }
         field->as.field.name = *field_name;
         field->as.field.declared_type = field_type;
@@ -1339,21 +1328,57 @@ ASTNode *parse_struct(Parser *parser) {
 
         if (!ast_list_push(fields, field)) {
             ast_node_destroy(field);
-            ast_node_destroy(base_type);
             ast_list_destroy(fields);
             ast_list_destroy(methods);
             parser->level--;
-            return NULL;
+            return 0;
         }
     }
     parser->level--;
 
-    const Token *rbrace = parser_expect(parser, TOKEN_RBRACE,
-                                        "esperado '}' para fechar a struct");
+    const Token *rbrace = parser_expect(parser, TOKEN_RBRACE, close_message);
     if (rbrace == NULL) {
-        ast_node_destroy(base_type);
         ast_list_destroy(fields);
         ast_list_destroy(methods);
+        return 0;
+    }
+
+    *out_fields = fields;
+    *out_methods = methods;
+    *out_rbrace = rbrace;
+    return 1;
+}
+
+ASTNode *parse_struct(Parser *parser) {
+    if (parser == NULL || !parser_match(parser, TOKEN_KW_STRUCT))
+        return NULL;
+
+    const Token *struct_tok = &parser->token_list->items[parser->pos - 1];
+    const Token *name_tok = parser_expect(parser, TOKEN_IDENTIFIER,
+                                          "esperado um nome de struct depois de 'struct'");
+    if (name_tok == NULL)
+        return NULL;
+
+    ASTNode *base_type = NULL;
+    if (parser_match(parser, TOKEN_COLON)) {
+        const Token *base_tok = parser_expect(parser, TOKEN_IDENTIFIER,
+                                              "esperado nome da struct base após ':'");
+        if (base_tok == NULL)
+            return NULL;
+        base_type = new_ast_node(AST_TYPE, span_from_token(base_tok));
+        if (base_type == NULL)
+            return NULL;
+        base_type->as.type.name = *base_tok;
+    }
+
+    ASTList *fields = NULL;
+    ASTList *methods = NULL;
+    const Token *rbrace = NULL;
+    if (!parse_struct_members(parser,
+                              "esperado '{' para abrir o corpo da struct",
+                              "esperado '}' para fechar a struct",
+                              &fields, &methods, &rbrace)) {
+        ast_node_destroy(base_type);
         return NULL;
     }
 
@@ -1371,6 +1396,40 @@ ASTNode *parse_struct(Parser *parser) {
     struct_node->as.struct_decl.fields = fields;
     struct_node->as.struct_decl.methods = methods;
     return struct_node;
+}
+
+ASTNode *parse_extension(Parser *parser) {
+    if (parser == NULL || !parser_match(parser, TOKEN_KW_EXTENSION))
+        return NULL;
+
+    const Token *ext_tok = &parser->token_list->items[parser->pos - 1];
+    const Token *name_tok = parser_expect(parser, TOKEN_IDENTIFIER,
+                                          "esperado um nome de struct depois de 'extension'");
+    if (name_tok == NULL)
+        return NULL;
+
+    ASTList *fields = NULL;
+    ASTList *methods = NULL;
+    const Token *rbrace = NULL;
+    if (!parse_struct_members(parser,
+                              "esperado '{' para abrir o corpo da extension",
+                              "esperado '}' para fechar a extension",
+                              &fields, &methods, &rbrace)) {
+        return NULL;
+    }
+
+    ASTNode *ext_node = new_ast_node(AST_EXTENSION,
+                                     span_merge(span_from_token(ext_tok),
+                                                span_from_token(rbrace)));
+    if (ext_node == NULL) {
+        ast_list_destroy(fields);
+        ast_list_destroy(methods);
+        return NULL;
+    }
+    ext_node->as.extension_decl.target_name = *name_tok;
+    ext_node->as.extension_decl.fields = fields;
+    ext_node->as.extension_decl.methods = methods;
+    return ext_node;
 }
 
 int parse_statement(Parser *parser, ASTNode **out) {
@@ -1475,15 +1534,17 @@ int parse_statement(Parser *parser, ASTNode **out) {
         return 1;
     }
 
-    if (token->kind == TOKEN_KW_STRUCT) {
-        ASTNode *struct_node = parse_struct(parser);
-        if (struct_node == NULL)
+    if (token->kind == TOKEN_KW_STRUCT || token->kind == TOKEN_KW_EXTENSION) {
+        ASTNode *decl = token->kind == TOKEN_KW_STRUCT
+            ? parse_struct(parser)
+            : parse_extension(parser);
+        if (decl == NULL)
             return 0;
         if (!match_statement_end(parser)) {
-            ast_node_destroy(struct_node);
+            ast_node_destroy(decl);
             return 0;
         }
-        *out = struct_node;
+        *out = decl;
         return 1;
     }
 

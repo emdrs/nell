@@ -1,0 +1,7 @@
+struct 'NaoExiste' não declarada para extension
+'nao_struct' não é uma struct
+campo 'x' duplicado na struct 'B'
+campo 'm' conflita com método de mesmo nome na struct 'B'
+campo 'ciclo' não pode incluir a struct 'B' por valor (ciclo de tipos)
+método 'm' duplicado na struct 'B'
+método 'x' conflita com campo de mesmo nome na struct 'B'

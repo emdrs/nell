@@ -1,0 +1,72 @@
+struct Ponto {
+    x: int = 1
+
+    func get_x() -> int {
+        return self.x
+    }
+}
+
+extension Ponto {
+    y: int = 2
+
+    func soma() -> int {
+        return self.x + self.y
+    }
+}
+
+extension Ponto {
+    z: int = 3
+
+    func total(extra: int = 10) -> int {
+        return self.soma() + self.z + extra
+    }
+}
+
+struct Base {
+    id: int
+}
+
+extension Base {
+    func get_id() -> int {
+        return self.id
+    }
+}
+
+struct Sub: Base {
+    tag: int = 99
+}
+
+func main() -> int {
+    var p1: Ponto = Ponto(5)
+    if p1.get_x() != 5 {
+        return 1
+    }
+    if p1.y != 2 {
+        return 2
+    }
+    if p1.z != 3 {
+        return 7
+    }
+    if p1.soma() != 7 {
+        return 3
+    }
+    if p1.total() != 20 {
+        return 4
+    }
+
+    var p2: Ponto = Ponto(10, 20, 30)
+    var ptr: Ponto * = &p2
+    if ptr->total(5) != 65 {
+        return 5
+    }
+
+    var s: Sub = Sub(42)
+    if s.get_id() != 42 {
+        return 6
+    }
+    if s.tag != 99 {
+        return 8
+    }
+
+    return 0
+}

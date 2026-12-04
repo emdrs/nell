@@ -13,9 +13,10 @@ static const Keyword keywords[] = {
     { "for",      TOKEN_KW_FOR },
     { "func",     TOKEN_KW_FUNC },
     { "return",   TOKEN_KW_RETURN },
-    { "break",    TOKEN_KW_BREAK },
-    { "continue", TOKEN_KW_CONTINUE },
-    { "struct",   TOKEN_KW_STRUCT },
+    { "break",     TOKEN_KW_BREAK },
+    { "continue",  TOKEN_KW_CONTINUE },
+    { "struct",    TOKEN_KW_STRUCT },
+    { "extension", TOKEN_KW_EXTENSION },
 };
 
 /*================================== LEXER ==================================*/
@@ -295,6 +296,7 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_KW_BREAK:      return "KW_BREAK";
         case TOKEN_KW_CONTINUE:   return "KW_CONTINUE";
         case TOKEN_KW_STRUCT:     return "KW_STRUCT";
+        case TOKEN_KW_EXTENSION:  return "KW_EXTENSION";
         case TOKEN_NAMED_BLOCK:   return "NAMED_BLOCK";
         case TOKEN_PLUS:          return "PLUS";
         case TOKEN_MINUS:         return "MINUS";

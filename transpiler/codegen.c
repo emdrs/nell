@@ -1003,6 +1003,9 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
         case AST_STRUCT:
             return emit_struct(cg, node);
 
+        case AST_EXTENSION:
+            return 1;
+
         case AST_RETURN:
             if (!codegen_write_indent(cg))
                 return 0;

@@ -1,0 +1,19 @@
+struct A {
+    x: int
+}
+
+func antes_campo(a: A) -> int {
+    return a.y
+}
+
+func antes_metodo(a: A) -> int {
+    return a.dobro()
+}
+
+extension A {
+    y: int = 10
+
+    func dobro() -> int {
+        return self.x + self.y
+    }
+}

@@ -30,6 +30,7 @@ enum {
     AST_FIELD,
     AST_MEMBER,
     AST_CAST,
+    AST_EXTENSION,
     AST_CUSTOM,
     AST_USER_BASE = 256
 };
@@ -139,6 +140,11 @@ struct ast_node {
             int struct_value_cast;
         } cast;
         struct {
+            Token target_name;
+            ASTList *fields;  /* lista de AST_FIELD */
+            ASTList *methods; /* lista de AST_FUNC */
+        } extension_decl;
+        struct {
             const NamedBlock *block;
             void *data;
         } custom;
@@ -205,6 +211,7 @@ ASTNode *parse_for(Parser *parser);
 ASTNode *parse_func(Parser *parser);
 ASTNode *parse_return(Parser *parser);
 ASTNode *parse_struct(Parser *parser);
+ASTNode *parse_extension(Parser *parser);
 ASTNode *parse_variable(Parser *parser);
 ASTNode *parse_type(Parser *parser);
 ASTNode *parse_expression(Parser *parser);

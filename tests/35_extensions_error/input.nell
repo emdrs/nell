@@ -1,0 +1,30 @@
+extension NaoExiste {
+    a: int
+}
+
+func nao_struct() {
+}
+
+extension nao_struct {
+    a: int
+}
+
+struct B {
+    x: int
+
+    func m() {
+    }
+}
+
+extension B {
+    x: int
+    m: int
+
+    func m() {
+    }
+
+    func x() {
+    }
+
+    ciclo: B
+}

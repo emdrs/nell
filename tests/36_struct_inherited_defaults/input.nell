@@ -1,0 +1,64 @@
+struct Vector2 {
+    x: float = 0
+    y: float = 0
+}
+
+struct Vector3: Vector2 {
+    z: float = 0
+}
+
+struct Point2 {
+    x: float = 1.5
+    y: float = 2.5
+}
+
+struct Point3: Point2 {
+    z: float = 3.5
+}
+
+struct Point4: Point3 {
+    w: float
+}
+
+func main() -> int {
+    var v := Vector2()
+    if v.x != 0 { return 1 }
+    if v.y != 0 { return 2 }
+
+    var v2 := Vector3()
+    if v2.x != 0 { return 3 }
+    if v2.y != 0 { return 4 }
+    if v2.z != 0 { return 5 }
+
+    var v3: Vector3
+    if v3.x != 0 { return 6 }
+    if v3.y != 0 { return 7 }
+    if v3.z != 0 { return 8 }
+
+    var p3 := Point3()
+    if p3.x != 1.5 { return 9 }
+    if p3.y != 2.5 { return 10 }
+    if p3.z != 3.5 { return 11 }
+
+    var p3_partial := Point3(10.0)
+    if p3_partial.x != 10.0 { return 12 }
+    if p3_partial.y != 2.5 { return 13 }
+    if p3_partial.z != 3.5 { return 14 }
+
+    var p3_decl: Point3
+    if p3_decl.x != 1.5 { return 15 }
+    if p3_decl.y != 2.5 { return 16 }
+    if p3_decl.z != 3.5 { return 17 }
+
+    var p4 := Point4()
+    if p4.x != 1.5 { return 18 }
+    if p4.y != 2.5 { return 19 }
+    if p4.z != 3.5 { return 20 }
+
+    var p4_partial := Point4(7.0, 8.0)
+    if p4_partial.x != 7.0 { return 21 }
+    if p4_partial.y != 8.0 { return 22 }
+    if p4_partial.z != 3.5 { return 23 }
+
+    return 0
+}

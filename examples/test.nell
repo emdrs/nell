@@ -1,4 +1,16 @@
-var v := (float)10
+struct Vector2 {
+    x: float = 0
+    y: float = 0
+}
+
+struct Vector3: Vector2 {
+    z: float = 0
+}
+
+var vec := Vector2()
+var vec2 := Vector3()
+
+var v := (float) 10
 
 #C {
 #include <stdio.h>
