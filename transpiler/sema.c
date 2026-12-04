@@ -778,10 +778,40 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
 
             node->as.func_decl.defined = 1;
 
+            ASTList *params = node->as.func_decl.params;
+            if (params != NULL) {
+                for (size_t i = 0; i < params->size && !sema->oom; i++) {
+                    ASTNode *param = params->items[i];
+                    if (param == NULL || param->kind != AST_PARAM ||
+                        param->as.param.default_value == NULL)
+                        continue;
+
+                    int prev_in_default = sema->in_default_param;
+                    sema->in_default_param = 1;
+                    SemaType def_type =
+                        analyze_node(sema, param->as.param.default_value);
+                    sema->in_default_param = prev_in_default;
+
+                    if (!type_is_error(param->resolved_type) &&
+                        !type_is_error(def_type) &&
+                        !type_is_assignable(param->resolved_type, def_type)) {
+                        char dbuf[64], pbuf[64];
+                        const Token *pname = &param->as.param.name;
+                        sema_type_format(def_type, dbuf, sizeof dbuf);
+                        sema_type_format(param->resolved_type, pbuf, sizeof pbuf);
+                        sema_report_error(sema,
+                                          param->as.param.default_value->span,
+                                          "valor padrão do tipo '%s' é incompatível com o parâmetro '%.*s' do tipo '%s'",
+                                          dbuf, (int)pname->length,
+                                          pname->text != NULL ? pname->text : "",
+                                          pbuf);
+                    }
+                }
+            }
+
             if (!sema_push_scope(sema))
                 return set_resolved(node, sema_type_error());
 
-            ASTList *params = node->as.func_decl.params;
             if (params != NULL) {
                 for (size_t i = 0; i < params->size && !sema->oom; i++) {
                     ASTNode *param = params->items[i];
@@ -923,24 +953,42 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             }
 
             ASTNode *fn = sym->declaration;
-            if (!fn->as.func_decl.defined)
+            if (!fn->as.func_decl.defined || sema->in_default_param)
                 fn->as.func_decl.needs_prototype = 1;
 
             ASTList *params = fn->as.func_decl.params;
             size_t arg_count = args != NULL ? args->size : 0;
             size_t param_count = params != NULL ? params->size : 0;
-            if (arg_count != param_count) {
-                sema_report_error(sema, node->span,
-                                  "função '%.*s' espera %zu argumento(s), mas recebeu %zu",
-                                  (int)name->length,
-                                  name->text != NULL ? name->text : "",
-                                  param_count, arg_count);
+            size_t required_count = 0;
+            if (params != NULL) {
+                for (size_t i = 0; i < params->size; i++) {
+                    const ASTNode *param = params->items[i];
+                    if (param != NULL && param->kind == AST_PARAM &&
+                        param->as.param.default_value == NULL)
+                        required_count++;
+                }
+            }
+
+            if (arg_count < required_count || arg_count > param_count) {
+                if (required_count == param_count) {
+                    sema_report_error(sema, node->span,
+                                      "função '%.*s' espera %zu argumento(s), mas recebeu %zu",
+                                      (int)name->length,
+                                      name->text != NULL ? name->text : "",
+                                      param_count, arg_count);
+                } else {
+                    sema_report_error(sema, node->span,
+                                      "função '%.*s' espera entre %zu e %zu argumento(s), mas recebeu %zu",
+                                      (int)name->length,
+                                      name->text != NULL ? name->text : "",
+                                      required_count, param_count, arg_count);
+                }
                 set_resolved(callee, sema_type_error());
                 return set_resolved(node, sema_type_error());
             }
 
             int arg_error = 0;
-            for (size_t i = 0; i < param_count; i++) {
+            for (size_t i = 0; i < arg_count; i++) {
                 SemaType ptype = params->items[i]->resolved_type;
                 SemaType atype = args->items[i]->resolved_type;
                 if (!type_is_error(ptype) && !type_is_error(atype) &&
@@ -962,6 +1010,7 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 return set_resolved(node, sema_type_error());
             }
 
+            node->as.call.resolved_func = fn;
             SemaType ret_type = fn->as.func_decl.resolved_return_type;
             set_resolved(callee, ret_type);
             return set_resolved(node, ret_type);
@@ -1001,6 +1050,7 @@ static void predeclare_function(Sema *sema, ASTNode *node) {
 
     ASTList *params = node->as.func_decl.params;
     if (params != NULL) {
+        int seen_default = 0;
         for (size_t i = 0; i < params->size && !sema->oom; i++) {
             ASTNode *param = params->items[i];
             if (param == NULL || param->kind != AST_PARAM)
@@ -1015,6 +1065,16 @@ static void predeclare_function(Sema *sema, ASTNode *node) {
                 ptype = sema_type_error();
             }
             set_resolved(param, ptype);
+
+            if (param->as.param.default_value != NULL) {
+                seen_default = 1;
+            } else if (seen_default) {
+                const Token *pname = &param->as.param.name;
+                sema_report_error(sema, param->span,
+                                  "parâmetro obrigatório '%.*s' não pode aparecer após parâmetro com valor padrão",
+                                  (int)pname->length,
+                                  pname->text != NULL ? pname->text : "");
+            }
         }
     }
 

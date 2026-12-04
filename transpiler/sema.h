@@ -33,6 +33,7 @@ struct sema {
     int in_function;
     SemaType current_return_type;
     unsigned int loop_depth;
+    int in_default_param;
     int has_error;
     int oom;
 };

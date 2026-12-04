@@ -1,0 +1,8 @@
+func soma(a: int, b: int = 2) -> int {
+    return a + b
+}
+
+func bad(a: int = "texto") { }
+
+var r1 := soma()
+var r2 := soma(1, 2, 3)

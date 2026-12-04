@@ -84,6 +84,7 @@ struct ast_node {
         struct {
             Token name;
             struct ast_node *declared_type; /* AST_TYPE */
+            struct ast_node *default_value; /* NULL se obrigatório */
         } param;
         struct {
             Token name;
@@ -101,6 +102,7 @@ struct ast_node {
         struct {
             struct ast_node *callee;
             ASTList *args;
+            const struct ast_node *resolved_func; /* AST_FUNC não pertencente */
         } call;
         struct {
             const NamedBlock *block;

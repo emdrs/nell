@@ -74,7 +74,9 @@ void ast_node_clear(ASTNode *node) {
             break;
         case AST_PARAM:
             ast_node_destroy(node->as.param.declared_type);
+            ast_node_destroy(node->as.param.default_value);
             node->as.param.declared_type = NULL;
+            node->as.param.default_value = NULL;
             break;
         case AST_FUNC:
             ast_list_destroy(node->as.func_decl.params);
@@ -93,6 +95,7 @@ void ast_node_clear(ASTNode *node) {
             ast_list_destroy(node->as.call.args);
             node->as.call.callee = NULL;
             node->as.call.args = NULL;
+            node->as.call.resolved_func = NULL;
             break;
         case AST_LITERAL:
         case AST_IDENTIFIER:
@@ -250,6 +253,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
             break;
         case AST_PARAM:
             ast_node_show(node->as.param.declared_type, depth + 1);
+            ast_node_show(node->as.param.default_value, depth + 1);
             break;
         case AST_FUNC:
             ast_list_show(node->as.func_decl.params, depth + 1);
@@ -968,16 +972,47 @@ ASTNode *parse_func(Parser *parser) {
                 return NULL;
             }
 
+            int has_default = 0;
+            if (parser_match(parser, TOKEN_ASSIGN)) {
+                has_default = 1;
+            } else if (!parser_has_line_break(parser) &&
+                       parser_match(parser, TOKEN_STAR_ASSIGN)) {
+                const Token *op_tok = &parser->token_list->items[parser->pos - 1];
+                if (!type_add_pointer(parser, param_type, op_tok, 1)) {
+                    ast_node_destroy(param_type);
+                    ast_list_destroy(params);
+                    return NULL;
+                }
+                has_default = 1;
+            }
+
+            ASTNode *default_value = NULL;
+            if (has_default) {
+                parser->group_depth++;
+                default_value = parse_expression(parser);
+                parser->group_depth--;
+                if (default_value == NULL) {
+                    ast_node_destroy(param_type);
+                    ast_list_destroy(params);
+                    return NULL;
+                }
+            }
+
+            SourceSpan end_span = default_value != NULL
+                ? default_value->span
+                : param_type->span;
             ASTNode *param = new_ast_node(AST_PARAM,
                                           span_merge(span_from_token(param_name),
-                                                     param_type->span));
+                                                     end_span));
             if (param == NULL) {
+                ast_node_destroy(default_value);
                 ast_node_destroy(param_type);
                 ast_list_destroy(params);
                 return NULL;
             }
             param->as.param.name = *param_name;
             param->as.param.declared_type = param_type;
+            param->as.param.default_value = default_value;
 
             if (!ast_list_push(params, param)) {
                 ast_node_destroy(param);

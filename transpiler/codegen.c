@@ -429,15 +429,40 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
                 return 0;
             if (!buf_append_char(cg, &cg->body, '('))
                 return 0;
+
+            size_t emitted = 0;
             const ASTList *args = node->as.call.args;
             if (args != NULL) {
                 for (size_t i = 0; i < args->size; i++) {
-                    if (i > 0 && !codegen_write(cg, ", "))
+                    if (emitted > 0 && !codegen_write(cg, ", "))
                         return 0;
                     if (!codegen_emit_expression(cg, args->items[i]))
                         return 0;
+                    emitted++;
                 }
             }
+
+            const ASTNode *fn = node->as.call.resolved_func;
+            if (fn != NULL && fn->kind == AST_FUNC &&
+                fn->as.func_decl.params != NULL) {
+                const ASTList *params = fn->as.func_decl.params;
+                for (size_t i = emitted; i < params->size; i++) {
+                    const ASTNode *param = params->items[i];
+                    if (param == NULL || param->kind != AST_PARAM ||
+                        param->as.param.default_value == NULL) {
+                        codegen_report_error(cg, node->span,
+                                             "parâmetro sem valor padrão na chamada");
+                        return 0;
+                    }
+                    if (emitted > 0 && !codegen_write(cg, ", "))
+                        return 0;
+                    if (!codegen_emit_expression(cg,
+                                                 param->as.param.default_value))
+                        return 0;
+                    emitted++;
+                }
+            }
+
             return buf_append_char(cg, &cg->body, ')');
         }
 
