@@ -13,6 +13,7 @@ enum {
     AST_VARIABLE = 0,
     AST_BLOCK,
     AST_IF,
+    AST_WHILE,
     AST_LITERAL,
     AST_IDENTIFIER,
     AST_OPERATOR,
@@ -62,6 +63,10 @@ struct ast_node {
             struct ast_node *then_branch; /* AST_BLOCK */
             struct ast_node *else_branch; /* NULL, AST_BLOCK, ou AST_IF */
         } if_stmt;
+        struct {
+            struct ast_node *condition;
+            struct ast_node *body; /* AST_BLOCK */
+        } while_stmt;
         struct { Token name; unsigned int pointer_level; }                      type;
         struct {
             const NamedBlock *block;
@@ -125,6 +130,7 @@ void parser_report_error(Parser *parser, const Token *token,
 int      parse_statement(Parser *parser, ASTNode **out);
 ASTNode *parse_block(Parser *parser);
 ASTNode *parse_if(Parser *parser);
+ASTNode *parse_while(Parser *parser);
 ASTNode *parse_variable(Parser *parser);
 ASTNode *parse_type(Parser *parser);
 ASTNode *parse_expression(Parser *parser);

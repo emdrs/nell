@@ -58,6 +58,12 @@ void ast_node_clear(ASTNode *node) {
             node->as.if_stmt.then_branch = NULL;
             node->as.if_stmt.else_branch = NULL;
             break;
+        case AST_WHILE:
+            ast_node_destroy(node->as.while_stmt.condition);
+            ast_node_destroy(node->as.while_stmt.body);
+            node->as.while_stmt.condition = NULL;
+            node->as.while_stmt.body = NULL;
+            break;
         case AST_LITERAL:
         case AST_IDENTIFIER:
         case AST_TYPE:
@@ -123,6 +129,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_VARIABLE:   fputs("AST_VARIABLE", stdout);   break;
         case AST_BLOCK:      fputs("AST_BLOCK", stdout);      break;
         case AST_IF:         fputs("AST_IF", stdout);         break;
+        case AST_WHILE:      fputs("AST_WHILE", stdout);      break;
         case AST_LITERAL:    fputs("AST_LITERAL", stdout);    break;
         case AST_IDENTIFIER: fputs("AST_IDENTIFIER", stdout); break;
         case AST_OPERATOR:   fputs("AST_OPERATOR", stdout);   break;
@@ -160,7 +167,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
             printf(" [#%s]", node->as.custom.block->name);
     }
     if (node->kind != AST_TYPE && node->kind != AST_BLOCK &&
-        node->kind != AST_IF &&
+        node->kind != AST_IF && node->kind != AST_WHILE &&
         node->resolved_type.kind != SEMA_TYPE_UNRESOLVED &&
         node->resolved_type.kind != SEMA_TYPE_ERROR) {
         fputs(" : ", stdout);
@@ -187,6 +194,10 @@ void ast_node_show(const ASTNode *node, size_t depth) {
             ast_node_show(node->as.if_stmt.condition, depth + 1);
             ast_node_show(node->as.if_stmt.then_branch, depth + 1);
             ast_node_show(node->as.if_stmt.else_branch, depth + 1);
+            break;
+        case AST_WHILE:
+            ast_node_show(node->as.while_stmt.condition, depth + 1);
+            ast_node_show(node->as.while_stmt.body, depth + 1);
             break;
         default:
             break;
@@ -739,6 +750,50 @@ ASTNode *parse_if(Parser *parser) {
     return if_node;
 }
 
+ASTNode *parse_while(Parser *parser) {
+    if (parser == NULL || !parser_match(parser, TOKEN_KW_WHILE))
+        return NULL;
+
+    const Token *while_tok = &parser->token_list->items[parser->pos - 1];
+    const Token *next = parser_peek(parser);
+    if (next == NULL || next->kind == TOKEN_EOF || next->kind == TOKEN_LBRACE) {
+        parser_report_error(parser, next,
+                            "esperada uma condição depois de 'while'");
+        return NULL;
+    }
+
+    ASTNode *condition = parse_expression(parser);
+    if (condition == NULL)
+        return NULL;
+
+    next = parser_peek(parser);
+    if (next == NULL || next->kind != TOKEN_LBRACE) {
+        parser_report_error(parser, next,
+                            "esperado '{' após a condição do 'while'");
+        ast_node_destroy(condition);
+        return NULL;
+    }
+
+    ASTNode *body = parse_block(parser);
+    if (body == NULL) {
+        ast_node_destroy(condition);
+        return NULL;
+    }
+
+    ASTNode *while_node = new_ast_node(AST_WHILE,
+                                       span_merge(span_from_token(while_tok),
+                                                  body->span));
+    if (while_node == NULL) {
+        ast_node_destroy(condition);
+        ast_node_destroy(body);
+        return NULL;
+    }
+
+    while_node->as.while_stmt.condition = condition;
+    while_node->as.while_stmt.body = body;
+    return while_node;
+}
+
 int parse_statement(Parser *parser, ASTNode **out) {
     if (parser == NULL || out == NULL)
         return 0;
@@ -802,6 +857,18 @@ int parse_statement(Parser *parser, ASTNode **out) {
             return 0;
         }
         *out = if_node;
+        return 1;
+    }
+
+    if (token->kind == TOKEN_KW_WHILE) {
+        ASTNode *while_node = parse_while(parser);
+        if (while_node == NULL)
+            return 0;
+        if (!match_statement_end(parser)) {
+            ast_node_destroy(while_node);
+            return 0;
+        }
+        *out = while_node;
         return 1;
     }
 

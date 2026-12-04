@@ -466,6 +466,22 @@ static int emit_if(Codegen *cg, const ASTNode *node, int leading_indent) {
     return 1;
 }
 
+static int emit_while(Codegen *cg, const ASTNode *node) {
+    if (cg == NULL || node == NULL || node->kind != AST_WHILE)
+        return 0;
+
+    if (!codegen_write_indent(cg))
+        return 0;
+    if (!codegen_write(cg, "while ("))
+        return 0;
+    if (!codegen_emit_expression(cg, node->as.while_stmt.condition))
+        return 0;
+    if (!codegen_write(cg, ") "))
+        return 0;
+
+    return emit_block_inline(cg, node->as.while_stmt.body, 1);
+}
+
 int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
     if (cg == NULL || node == NULL)
         return 0;
@@ -514,6 +530,9 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
 
         case AST_IF:
             return emit_if(cg, node, 1);
+
+        case AST_WHILE:
+            return emit_while(cg, node);
 
         case AST_LITERAL:
         case AST_IDENTIFIER:

@@ -1,0 +1,6 @@
+var i := 0
+while i < 5 {
+    var local := i
+    i++
+}
+var out := local

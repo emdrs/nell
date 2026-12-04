@@ -1,0 +1,27 @@
+var i := 0
+var sum := 0
+
+while 0 { }
+
+while i < 3 { i++ }
+
+while i < 10 {
+    var step := 2
+    sum += step
+    if sum > 5 {
+        var j := 0
+        while j < 2 {
+            j++
+            sum += j
+        }
+    }
+    i++
+}
+
+var p := &i
+while p {
+    p = &sum
+    if !0 {
+        sum++
+    }
+}

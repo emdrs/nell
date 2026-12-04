@@ -17,6 +17,7 @@ enum {
     TOKEN_KW_VAR,
     TOKEN_KW_IF,
     TOKEN_KW_ELSE,
+    TOKEN_KW_WHILE,
     TOKEN_PLUS,
     TOKEN_MINUS,
     TOKEN_STAR,
