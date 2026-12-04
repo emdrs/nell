@@ -12,6 +12,20 @@ typedef struct token_list TokenList;
 typedef struct ast_node ASTNode;
 typedef struct nell_api NellAPI;
 typedef struct named_block NamedBlock;
+typedef struct translator_config TranslatorConfig;
+
+struct translator_config {
+    char *c_compiler;      /* compilador C (padrão: "cc") */
+    char **c_flags;        /* flags antes do arquivo .c (padrão: ["-std=c11"]) */
+    size_t c_flag_count;
+    size_t c_flag_capacity;
+    char **c_args;         /* argumentos extras após -o <saida> (ex: "-lm") */
+    size_t c_arg_count;
+    size_t c_arg_capacity;
+    int emit_c_only;       /* 1 = só gera o arquivo .c, sem invocar o compilador C */
+    int keep_c_file;       /* 1 = mantém o arquivo .c intermediário */
+    char *c_output_path;   /* caminho explícito do .c intermediário (opcional) */
+};
 
 struct named_block {
     const char *name; /* sem o '#'; copiado internamente ao registrar */
@@ -55,12 +69,39 @@ struct nell_api {
     NamedBlock **blocks;
     size_t block_count;
     size_t block_capacity;
+    TranslatorConfig config;
 };
 
 void nell_init(NellAPI *api);
 /* Deve ser chamada apenas após liberar TokenList e ASTList que referenciem
    blocos registrados nesta instância. */
 void nell_clear(NellAPI *api);
+
+/* Configuração do tradutor e do compilador C final */
+TranslatorConfig       *nell_get_config(NellAPI *api);
+const TranslatorConfig *nell_get_config_const(const NellAPI *api);
+
+int         nell_config_set_compiler(NellAPI *api, const char *compiler);
+const char *nell_config_get_compiler(const NellAPI *api);
+
+int         nell_config_add_flag(NellAPI *api, const char *flag);
+size_t      nell_config_flag_count(const NellAPI *api);
+const char *nell_config_get_flag(const NellAPI *api, size_t index);
+void        nell_config_clear_flags(NellAPI *api);
+
+int         nell_config_add_arg(NellAPI *api, const char *arg);
+size_t      nell_config_arg_count(const NellAPI *api);
+const char *nell_config_get_arg(const NellAPI *api, size_t index);
+void        nell_config_clear_args(NellAPI *api);
+
+void        nell_config_set_emit_c_only(NellAPI *api, int emit_c_only);
+int         nell_config_get_emit_c_only(const NellAPI *api);
+
+void        nell_config_set_keep_c(NellAPI *api, int keep_c);
+int         nell_config_get_keep_c(const NellAPI *api);
+
+int         nell_config_set_c_output(NellAPI *api, const char *path);
+const char *nell_config_get_c_output(const NellAPI *api);
 
 /* Retorna 1 se registrou, 0 se inválido, duplicado ou sem memória. */
 int nell_register_block(NellAPI *api, const NamedBlock *block);
