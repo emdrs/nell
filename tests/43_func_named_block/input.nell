@@ -1,0 +1,29 @@
+#run {
+    func emit_ret_magic(self: NamedBlock *, cg: Codegen *, node: ASTNode *) -> int {
+        if codegen_write_indent(cg) == 0 { return 0 }
+        return codegen_write(cg, "return 99;\n")
+    }
+
+    api.add_named_block("ret_magic", 0, 0, 0, emit_ret_magic)
+}
+
+func dobro(a: int) -> int #C { return a * 2; }
+
+func noop(a: int) #C { (void)a; }
+
+struct Box {
+    v: int = 10
+
+    func soma(x: int) -> int #C { return self->v + x; }
+}
+
+func magic() -> int #ret_magic { }
+
+func main() -> int {
+    noop(1)
+    if dobro(21) != 42 { return 1 }
+    var b := Box()
+    if b.soma(5) != 15 { return 2 }
+    if magic() != 99 { return 3 }
+    return 0
+}

@@ -1069,6 +1069,44 @@ ASTNode *parse_for(Parser *parser) {
     return for_node;
 }
 
+static int parse_named_block_node(Parser *parser, ASTNode **out) {
+    const Token *nb_tok = parser_advance(parser);
+    const NamedBlock *block = nb_tok->block;
+    if (block == NULL) {
+        parser_report_error(parser, nb_tok, "bloco nomeado não registrado");
+        return 0;
+    }
+
+    *out = NULL;
+    if (block->parse != NULL) {
+        ASTNode *custom_node = NULL;
+        if (!block->parse(block, nb_tok->token_list, parser->api,
+                          &custom_node)) {
+            ast_node_destroy(custom_node);
+            parser->has_error = 1;
+            return 0;
+        }
+        if (custom_node != NULL) {
+            if (custom_node->span.length == 0)
+                custom_node->span = span_from_token(nb_tok);
+            if ((custom_node->kind == AST_CUSTOM ||
+                 custom_node->kind >= AST_USER_BASE) &&
+                custom_node->as.custom.block == NULL)
+                custom_node->as.custom.block = block;
+        }
+        *out = custom_node;
+    } else if (block->sema != NULL || block->emit != NULL) {
+        ASTNode *custom_node = new_ast_node(AST_CUSTOM,
+                                            span_from_token(nb_tok));
+        if (custom_node == NULL)
+            return 0;
+        custom_node->as.custom.block = block;
+        custom_node->as.custom.data = NULL;
+        *out = custom_node;
+    }
+    return 1;
+}
+
 ASTNode *parse_func(Parser *parser) {
     if (parser == NULL || !parser_match(parser, TOKEN_KW_FUNC))
         return NULL;
@@ -1178,17 +1216,50 @@ ASTNode *parse_func(Parser *parser) {
         }
     }
 
+    ASTNode *body = NULL;
     next = parser_peek(parser);
-    if (next == NULL || next->kind != TOKEN_LBRACE) {
+    if (next != NULL && next->kind == TOKEN_LBRACE) {
+        body = parse_block(parser);
+        if (body == NULL) {
+            ast_node_destroy(return_type);
+            ast_list_destroy(params);
+            return NULL;
+        }
+    } else if (next != NULL && next->kind == TOKEN_NAMED_BLOCK) {
+        SourceSpan nb_span = span_from_token(next);
+        ASTNode *custom_node = NULL;
+        if (!parse_named_block_node(parser, &custom_node)) {
+            ast_node_destroy(return_type);
+            ast_list_destroy(params);
+            return NULL;
+        }
+        ASTList *stmts = malloc(sizeof *stmts);
+        if (stmts == NULL) {
+            ast_node_destroy(custom_node);
+            ast_node_destroy(return_type);
+            ast_list_destroy(params);
+            return NULL;
+        }
+        ast_list_init(stmts);
+        if (custom_node != NULL && !ast_list_push(stmts, custom_node)) {
+            ast_node_destroy(custom_node);
+            ast_list_destroy(stmts);
+            ast_node_destroy(return_type);
+            ast_list_destroy(params);
+            return NULL;
+        }
+        body = new_ast_node(AST_BLOCK,
+                            custom_node != NULL ? custom_node->span : nb_span);
+        if (body == NULL) {
+            ast_list_destroy(stmts);
+            ast_node_destroy(return_type);
+            ast_list_destroy(params);
+            return NULL;
+        }
+        body->as.block.statements = stmts;
+    } else {
         parser_report_error(parser, next,
                             "esperado '{' para abrir o corpo da função");
-        ast_node_destroy(return_type);
-        ast_list_destroy(params);
-        return NULL;
-    }
-
-    ASTNode *body = parse_block(parser);
-    if (body == NULL) {
         ast_node_destroy(return_type);
         ast_list_destroy(params);
         return NULL;
@@ -1553,40 +1624,8 @@ int parse_statement(Parser *parser, ASTNode **out) {
         return 0;
 
     if (token->kind == TOKEN_NAMED_BLOCK) {
-        const Token *nb_tok = parser_advance(parser);
-        const NamedBlock *block = nb_tok->block;
-        if (block == NULL) {
-            parser_report_error(parser, nb_tok,
-                                "bloco nomeado não registrado");
+        if (!parse_named_block_node(parser, out))
             return 0;
-        }
-
-        if (block->parse != NULL) {
-            ASTNode *custom_node = NULL;
-            if (!block->parse(block, nb_tok->token_list, parser->api,
-                              &custom_node)) {
-                ast_node_destroy(custom_node);
-                parser->has_error = 1;
-                return 0;
-            }
-            if (custom_node != NULL) {
-                if (custom_node->span.length == 0)
-                    custom_node->span = span_from_token(nb_tok);
-                if ((custom_node->kind == AST_CUSTOM ||
-                     custom_node->kind >= AST_USER_BASE) &&
-                    custom_node->as.custom.block == NULL)
-                    custom_node->as.custom.block = block;
-            }
-            *out = custom_node;
-        } else if (block->sema != NULL || block->emit != NULL) {
-            ASTNode *custom_node = new_ast_node(AST_CUSTOM,
-                                                span_from_token(nb_tok));
-            if (custom_node == NULL)
-                return 0;
-            custom_node->as.custom.block = block;
-            custom_node->as.custom.data = NULL;
-            *out = custom_node;
-        }
 
         /* MARK: proibe #nome { ... } var a: tipo */
         if (!match_statement_end(parser)) {
