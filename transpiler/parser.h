@@ -26,6 +26,9 @@ enum {
     AST_BREAK,
     AST_CONTINUE,
     AST_CALL,
+    AST_STRUCT,
+    AST_FIELD,
+    AST_MEMBER,
     AST_CUSTOM,
     AST_USER_BASE = 256
 };
@@ -59,6 +62,7 @@ struct ast_node {
             struct ast_node *declared_type;
             struct ast_node *initializer;
             int infer_type;
+            const struct ast_node *resolved_struct; /* AST_STRUCT não pertencente */
         } variable;
         struct { Token value; }                                                 literal;
         struct { Token name; }                                                  identifier;
@@ -102,8 +106,24 @@ struct ast_node {
         struct {
             struct ast_node *callee;
             ASTList *args;
-            const struct ast_node *resolved_func; /* AST_FUNC não pertencente */
+            const struct ast_node *resolved_func;   /* AST_FUNC não pertencente */
+            const struct ast_node *resolved_struct; /* AST_STRUCT não pertencente */
         } call;
+        struct {
+            Token name;
+            struct ast_node *declared_type; /* AST_TYPE */
+            struct ast_node *default_value; /* NULL se sem valor inicial */
+        } field;
+        struct {
+            Token name;
+            ASTList *fields; /* lista de AST_FIELD */
+            int duplicate;
+        } struct_decl;
+        struct {
+            struct ast_node *object;
+            Token op;     /* TOKEN_DOT ou TOKEN_ARROW */
+            Token member; /* TOKEN_IDENTIFIER */
+        } member;
         struct {
             const NamedBlock *block;
             void *data;
@@ -170,6 +190,7 @@ ASTNode *parse_while(Parser *parser);
 ASTNode *parse_for(Parser *parser);
 ASTNode *parse_func(Parser *parser);
 ASTNode *parse_return(Parser *parser);
+ASTNode *parse_struct(Parser *parser);
 ASTNode *parse_variable(Parser *parser);
 ASTNode *parse_type(Parser *parser);
 ASTNode *parse_expression(Parser *parser);

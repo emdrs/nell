@@ -1,0 +1,54 @@
+struct A {
+    field: int
+}
+
+struct Ponto {
+    x: int
+    y: int = 20
+}
+
+struct Rect {
+    origem: Ponto
+    largura: int
+}
+
+struct Node {
+    valor: int
+    next: Node*
+}
+
+func mover_x(p: Ponto*, dx: int) {
+    p->x += dx
+}
+
+func criar_ponto(x: int, y: int) -> Ponto {
+    return Ponto(x, y)
+}
+
+func main() -> int {
+    var a: A = A(10)
+    var p1 := Ponto(5)
+    var p2: Ponto
+    var p3: Ponto = criar_ponto(1, 2)
+    var r := Rect(p1, 30)
+    var ptr := &p1
+    ptr->x = 7
+    ptr->y += 1
+    mover_x(ptr, 3)
+
+    var n2 := Node(99)
+    var n1 := Node(42, &n2)
+
+    if a.field != 10 { return 1 }
+    if p1.x != 10 { return 2 }
+    if p1.y != 21 { return 3 }
+    if p2.x != 0 { return 4 }
+    if p2.y != 20 { return 5 }
+    if p3.x != 1 { return 6 }
+    if p3.y != 2 { return 7 }
+    if r.origem.x != 5 { return 8 }
+    if r.largura != 30 { return 9 }
+    if n1.valor != 42 { return 10 }
+    if n1.next->valor != 99 { return 11 }
+    return 0
+}

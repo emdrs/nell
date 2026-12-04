@@ -390,6 +390,60 @@ static int emit_func_signature_buf(Codegen *cg, CodegenBuffer *buf,
     return buf_append_char(cg, buf, ')');
 }
 
+static int emit_struct_init_list(Codegen *cg, const ASTNode *st,
+                                 const ASTList *args) {
+    if (cg == NULL || st == NULL || st->kind != AST_STRUCT)
+        return 0;
+
+    const ASTList *fields = st->as.struct_decl.fields;
+    size_t field_count = fields != NULL ? fields->size : 0;
+    size_t arg_count = args != NULL ? args->size : 0;
+
+    int has_any = 0;
+    for (size_t i = 0; i < field_count; i++) {
+        const ASTNode *field = fields->items[i];
+        if (i < arg_count ||
+            (field != NULL && field->kind == AST_FIELD &&
+             field->as.field.default_value != NULL)) {
+            has_any = 1;
+            break;
+        }
+    }
+
+    if (!has_any)
+        return codegen_write(cg, "{0}");
+
+    if (!codegen_write(cg, "{ "))
+        return 0;
+
+    size_t emitted = 0;
+    for (size_t i = 0; i < field_count; i++) {
+        const ASTNode *field = fields->items[i];
+        if (field == NULL || field->kind != AST_FIELD)
+            continue;
+
+        const ASTNode *val = NULL;
+        if (i < arg_count)
+            val = args->items[i];
+        else if (field->as.field.default_value != NULL)
+            val = field->as.field.default_value;
+
+        if (val == NULL)
+            continue;
+
+        if (emitted > 0 && !codegen_write(cg, ", "))
+            return 0;
+        if (!codegen_write(cg, ".") ||
+            !emit_token(cg, field->as.field.name) ||
+            !codegen_write(cg, " = ") ||
+            !codegen_emit_expression(cg, val))
+            return 0;
+        emitted++;
+    }
+
+    return codegen_write(cg, " }");
+}
+
 static int needs_unary_space(TokenKind op_kind, const ASTNode *right) {
     if (right == NULL || right->kind != AST_OPERATOR)
         return 0;
@@ -425,6 +479,15 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
             return buf_append_char(cg, &cg->body, ')');
 
         case AST_CALL: {
+            if (node->as.call.resolved_struct != NULL) {
+                const ASTNode *st = node->as.call.resolved_struct;
+                if (!buf_append_char(cg, &cg->body, '(') ||
+                    !emit_token(cg, st->as.struct_decl.name) ||
+                    !buf_append_char(cg, &cg->body, ')'))
+                    return 0;
+                return emit_struct_init_list(cg, st, node->as.call.args);
+            }
+
             if (!codegen_emit_expression(cg, node->as.call.callee))
                 return 0;
             if (!buf_append_char(cg, &cg->body, '('))
@@ -465,6 +528,13 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
 
             return buf_append_char(cg, &cg->body, ')');
         }
+
+        case AST_MEMBER:
+            if (!codegen_emit_expression(cg, node->as.member.object))
+                return 0;
+            if (!emit_token(cg, node->as.member.op))
+                return 0;
+            return emit_token(cg, node->as.member.member);
 
         case AST_OPERATOR: {
             const ASTNode *left = node->as.operator.left;
@@ -651,6 +721,66 @@ static int emit_for(Codegen *cg, const ASTNode *node) {
     return codegen_write_indent(cg) && codegen_write(cg, "}\n");
 }
 
+static int emit_struct(Codegen *cg, const ASTNode *node) {
+    if (cg == NULL || node == NULL || node->kind != AST_STRUCT)
+        return 0;
+
+    Token name = node->as.struct_decl.name;
+    if (!codegen_write_indent(cg) ||
+        !codegen_write(cg, "typedef struct ") ||
+        !emit_token(cg, name) ||
+        !codegen_write(cg, " ") ||
+        !emit_token(cg, name) ||
+        !codegen_write(cg, ";\n"))
+        return 0;
+
+    if (!codegen_write_indent(cg) ||
+        !codegen_write(cg, "struct ") ||
+        !emit_token(cg, name) ||
+        !codegen_write(cg, " {\n"))
+        return 0;
+
+    cg->indent++;
+    const ASTList *fields = node->as.struct_decl.fields;
+    if (fields == NULL || fields->size == 0) {
+        if (!codegen_write_indent(cg) ||
+            !codegen_write(cg, "char _nell_empty;\n")) {
+            cg->indent--;
+            return 0;
+        }
+    } else {
+        for (size_t i = 0; i < fields->size; i++) {
+            const ASTNode *field = fields->items[i];
+            if (field == NULL || field->kind != AST_FIELD)
+                continue;
+            SemaType ftype = field->resolved_type;
+            if (ftype.kind == SEMA_TYPE_UNRESOLVED ||
+                ftype.kind == SEMA_TYPE_ERROR) {
+                codegen_report_error(cg, field->span,
+                                     "tipo não resolvido para o campo '%.*s'",
+                                     (int)field->as.field.name.length,
+                                     field->as.field.name.text != NULL
+                                         ? field->as.field.name.text
+                                         : "");
+                cg->indent--;
+                return 0;
+            }
+            if (!codegen_write_indent(cg) ||
+                !codegen_emit_type(cg, ftype) ||
+                (ftype.pointer_level == 0 &&
+                 !buf_append_char(cg, &cg->body, ' ')) ||
+                !emit_token(cg, field->as.field.name) ||
+                !codegen_write(cg, ";\n")) {
+                cg->indent--;
+                return 0;
+            }
+        }
+    }
+    cg->indent--;
+
+    return codegen_write_indent(cg) && codegen_write(cg, "};\n");
+}
+
 int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
     if (cg == NULL || node == NULL)
         return 0;
@@ -687,6 +817,12 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
                     return 0;
                 if (!codegen_emit_expression(cg, node->as.variable.initializer))
                     return 0;
+            } else if (node->as.variable.resolved_struct != NULL) {
+                if (!codegen_write(cg, " = "))
+                    return 0;
+                if (!emit_struct_init_list(cg, node->as.variable.resolved_struct,
+                                           NULL))
+                    return 0;
             }
 
             return codegen_write(cg, ";\n");
@@ -715,6 +851,9 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
                 return 0;
             return emit_block_inline(cg, node->as.func_decl.body, 1);
 
+        case AST_STRUCT:
+            return emit_struct(cg, node);
+
         case AST_RETURN:
             if (!codegen_write_indent(cg))
                 return 0;
@@ -737,6 +876,7 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
         case AST_OPERATOR:
         case AST_GROUP:
         case AST_CALL:
+        case AST_MEMBER:
             if (!codegen_write_indent(cg))
                 return 0;
             if (!codegen_emit_expression(cg, node))
@@ -745,6 +885,7 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
 
         case AST_TYPE:
         case AST_PARAM:
+        case AST_FIELD:
             codegen_report_error(cg, node->span,
                                  "tipo isolado não pode ser emitido como instrução");
             return 0;

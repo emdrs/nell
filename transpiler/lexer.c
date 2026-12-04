@@ -15,6 +15,7 @@ static const Keyword keywords[] = {
     { "return",   TOKEN_KW_RETURN },
     { "break",    TOKEN_KW_BREAK },
     { "continue", TOKEN_KW_CONTINUE },
+    { "struct",   TOKEN_KW_STRUCT },
 };
 
 /*================================== LEXER ==================================*/
@@ -150,6 +151,8 @@ Token lexer_next(Lexer *l) {
             if (lexer_peek(l, 1) == '.') {
                 operator_kind = TOKEN_DOT_DOT;
                 operator_length = 2;
+            } else {
+                operator_kind = TOKEN_DOT;
             }
             break;
     }
@@ -291,6 +294,7 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_KW_RETURN:     return "KW_RETURN";
         case TOKEN_KW_BREAK:      return "KW_BREAK";
         case TOKEN_KW_CONTINUE:   return "KW_CONTINUE";
+        case TOKEN_KW_STRUCT:     return "KW_STRUCT";
         case TOKEN_NAMED_BLOCK:   return "NAMED_BLOCK";
         case TOKEN_PLUS:          return "PLUS";
         case TOKEN_MINUS:         return "MINUS";
@@ -318,6 +322,7 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_COLON:         return "COLON";
         case TOKEN_COLON_ASSIGN:  return "COLON_ASSIGN";
         case TOKEN_AMPERSAND:     return "AMPERSAND";
+        case TOKEN_DOT:           return "DOT";
         case TOKEN_DOT_DOT:       return "DOT_DOT";
         case TOKEN_ARROW:         return "ARROW";
         case TOKEN_COMMA:         return "COMMA";

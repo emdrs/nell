@@ -1,0 +1,6 @@
+erro[semantica]: campo 'self_val' não pode incluir a struct 'BadCycle' por valor (ciclo de tipos)
+erro[semantica]: struct 'P' não possui campo 'nao_existe'
+erro[semantica]: operador '.' exige struct, recebido 'P*'
+erro[semantica]: operador '->' exige ponteiro para struct, recebido 'P'
+erro[semantica]: struct 'P' aceita no máximo 1 argumento(s), mas recebeu 2
+erro[semantica]: argumento 1 incompatível para struct 'P': esperado 'int', recebido 'char*'
