@@ -1,0 +1,2 @@
+erro[semantica]: função 'soma' espera 2 argumento(s), mas recebeu 1
+erro[semantica]: argumento 1 incompatível para 'usa_ptr': esperado 'int*', recebido 'int'

@@ -20,6 +20,10 @@ enum {
     AST_OPERATOR,
     AST_GROUP,
     AST_TYPE,
+    AST_FUNC,
+    AST_PARAM,
+    AST_RETURN,
+    AST_CALL,
     AST_CUSTOM,
     AST_USER_BASE = 256
 };
@@ -75,6 +79,27 @@ struct ast_node {
             SemaType iter_type;
         } for_stmt;
         struct { Token name; unsigned int pointer_level; }                      type;
+        struct {
+            Token name;
+            struct ast_node *declared_type; /* AST_TYPE */
+        } param;
+        struct {
+            Token name;
+            ASTList *params;              /* lista de AST_PARAM */
+            struct ast_node *return_type; /* NULL se omitido (void), ou AST_TYPE */
+            struct ast_node *body;        /* AST_BLOCK */
+            SemaType resolved_return_type;
+            int defined;
+            int needs_prototype;
+            int duplicate;
+        } func_decl;
+        struct {
+            struct ast_node *value;       /* NULL para 'return' sem valor */
+        } return_stmt;
+        struct {
+            struct ast_node *callee;
+            ASTList *args;
+        } call;
         struct {
             const NamedBlock *block;
             void *data;
@@ -139,6 +164,8 @@ ASTNode *parse_block(Parser *parser);
 ASTNode *parse_if(Parser *parser);
 ASTNode *parse_while(Parser *parser);
 ASTNode *parse_for(Parser *parser);
+ASTNode *parse_func(Parser *parser);
+ASTNode *parse_return(Parser *parser);
 ASTNode *parse_variable(Parser *parser);
 ASTNode *parse_type(Parser *parser);
 ASTNode *parse_expression(Parser *parser);

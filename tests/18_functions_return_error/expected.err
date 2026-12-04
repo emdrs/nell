@@ -1,0 +1,3 @@
+erro[semantica]: função com retorno 'void' não pode retornar um valor
+erro[semantica]: função com retorno 'int' exige um valor em 'return'
+erro[semantica]: 'return' só pode ser usado dentro de uma função

@@ -6,10 +6,16 @@
 
 #define SEMA_SCOPE_BUCKET_COUNT 64
 
+typedef enum {
+    SEMA_SYMBOL_VAR = 0,
+    SEMA_SYMBOL_FUNC
+} SemaSymbolKind;
+
 typedef struct sema_symbol {
+    SemaSymbolKind kind;
     Token name;
     SemaType type;
-    const ASTNode *declaration;
+    ASTNode *declaration;
     struct sema_symbol *next;
 } SemaSymbol;
 
@@ -24,6 +30,8 @@ struct sema {
     NellAPI *api;
     SemaScope *global_scope;
     SemaScope *current_scope;
+    int in_function;
+    SemaType current_return_type;
     int has_error;
     int oom;
 };
@@ -45,7 +53,9 @@ void sema_pop_scope(Sema *sema);
 const SemaSymbol *sema_lookup(const Sema *sema, const Token *name);
 const SemaSymbol *sema_lookup_local(const Sema *sema, const Token *name);
 int sema_declare(Sema *sema, Token name, SemaType type,
-                 const ASTNode *declaration);
+                 ASTNode *declaration);
+int sema_declare_func(Sema *sema, Token name, SemaType return_type,
+                      ASTNode *declaration);
 
 SemaType sema_resolve_type(Sema *sema, ASTNode *type_node);
 void sema_type_format(SemaType type, char *buffer, size_t size);

@@ -251,14 +251,14 @@ const SemaSymbol *sema_lookup(const Sema *sema, const Token *name) {
     return NULL;
 }
 
-int sema_declare(Sema *sema, Token name, SemaType type,
-                 const ASTNode *declaration) {
+static int declare_symbol(Sema *sema, SemaSymbolKind kind, Token name,
+                          SemaType type, ASTNode *declaration,
+                          const char *dup_format) {
     if (sema == NULL || sema->current_scope == NULL || name.text == NULL)
         return 0;
 
     if (sema_lookup_local(sema, &name) != NULL) {
-        sema_report_error(sema, span_from_token(&name),
-                          "variável '%.*s' já foi declarada neste escopo",
+        sema_report_error(sema, span_from_token(&name), dup_format,
                           (int)name.length, name.text);
         return 0;
     }
@@ -270,12 +270,26 @@ int sema_declare(Sema *sema, Token name, SemaType type,
     }
 
     size_t bucket = hash_token(&name);
+    symbol->kind = kind;
     symbol->name = name;
     symbol->type = type;
     symbol->declaration = declaration;
     symbol->next = sema->current_scope->buckets[bucket];
     sema->current_scope->buckets[bucket] = symbol;
     return 1;
+}
+
+int sema_declare(Sema *sema, Token name, SemaType type,
+                 ASTNode *declaration) {
+    return declare_symbol(sema, SEMA_SYMBOL_VAR, name, type, declaration,
+                          "variável '%.*s' já foi declarada neste escopo");
+}
+
+int sema_declare_func(Sema *sema, Token name, SemaType return_type,
+                      ASTNode *declaration) {
+    return declare_symbol(sema, SEMA_SYMBOL_FUNC, name, return_type,
+                          declaration,
+                          "função '%.*s' já foi declarada neste escopo");
 }
 
 /*=============================== DIAGNOSTICS ===============================*/
@@ -629,6 +643,13 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                                   name->text != NULL ? name->text : "");
                 return set_resolved(node, sema_type_error());
             }
+            if (sym->kind == SEMA_SYMBOL_FUNC) {
+                sema_report_error(sema, node->span,
+                                  "função '%.*s' deve ser chamada com '()'",
+                                  (int)name->length,
+                                  name->text != NULL ? name->text : "");
+                return set_resolved(node, sema_type_error());
+            }
             return set_resolved(node, sym->type);
         }
 
@@ -742,6 +763,187 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
         case AST_VARIABLE:
             return analyze_variable(sema, node);
 
+        case AST_FUNC: {
+            if (sema->current_scope != sema->global_scope) {
+                sema_report_error(sema, node->span,
+                                  "declaração de função só é permitida no escopo global");
+                return set_resolved(node, sema_type_error());
+            }
+            if (node->as.func_decl.duplicate)
+                return set_resolved(node, sema_type_error());
+
+            node->as.func_decl.defined = 1;
+
+            if (!sema_push_scope(sema))
+                return set_resolved(node, sema_type_error());
+
+            ASTList *params = node->as.func_decl.params;
+            if (params != NULL) {
+                for (size_t i = 0; i < params->size && !sema->oom; i++) {
+                    ASTNode *param = params->items[i];
+                    if (param == NULL || param->kind != AST_PARAM)
+                        continue;
+                    if (sema_lookup_local(sema, &param->as.param.name) != NULL) {
+                        sema_report_error(sema,
+                                          span_from_token(&param->as.param.name),
+                                          "parâmetro '%.*s' duplicado",
+                                          (int)param->as.param.name.length,
+                                          param->as.param.name.text != NULL
+                                              ? param->as.param.name.text
+                                              : "");
+                        continue;
+                    }
+                    sema_declare(sema, param->as.param.name,
+                                 param->resolved_type, param);
+                }
+            }
+
+            int prev_in_function = sema->in_function;
+            SemaType prev_return_type = sema->current_return_type;
+            sema->in_function = 1;
+            sema->current_return_type = node->as.func_decl.resolved_return_type;
+
+            ASTNode *body = node->as.func_decl.body;
+            if (body != NULL && body->kind == AST_BLOCK) {
+                ASTList *stmts = body->as.block.statements;
+                if (stmts != NULL) {
+                    for (size_t i = 0; i < stmts->size && !sema->oom; i++)
+                        analyze_node(sema, stmts->items[i]);
+                }
+                set_resolved(body, sema_type_make(SEMA_TYPE_VOID, 0));
+            } else if (body != NULL) {
+                analyze_node(sema, body);
+            }
+
+            sema->in_function = prev_in_function;
+            sema->current_return_type = prev_return_type;
+            sema_pop_scope(sema);
+            return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
+        }
+
+        case AST_RETURN: {
+            ASTNode *value = node->as.return_stmt.value;
+            if (!sema->in_function) {
+                sema_report_error(sema, node->span,
+                                  "'return' só pode ser usado dentro de uma função");
+                if (value != NULL)
+                    analyze_node(sema, value);
+                return set_resolved(node, sema_type_error());
+            }
+
+            SemaType expected = sema->current_return_type;
+            int expected_is_void =
+                expected.kind == SEMA_TYPE_VOID && expected.pointer_level == 0;
+
+            if (value == NULL) {
+                if (!type_is_error(expected) && !expected_is_void) {
+                    char ebuf[64];
+                    sema_type_format(expected, ebuf, sizeof ebuf);
+                    sema_report_error(sema, node->span,
+                                      "função com retorno '%s' exige um valor em 'return'",
+                                      ebuf);
+                }
+            } else {
+                SemaType val_type = analyze_node(sema, value);
+                if (!type_is_error(expected)) {
+                    if (expected_is_void) {
+                        sema_report_error(sema, value->span,
+                                          "função com retorno 'void' não pode retornar um valor");
+                    } else if (!type_is_error(val_type) &&
+                               !type_is_assignable(expected, val_type)) {
+                        char vbuf[64], ebuf[64];
+                        sema_type_format(val_type, vbuf, sizeof vbuf);
+                        sema_type_format(expected, ebuf, sizeof ebuf);
+                        sema_report_error(sema, value->span,
+                                          "não é possível retornar '%s' em função com retorno '%s'",
+                                          vbuf, ebuf);
+                    }
+                }
+            }
+
+            return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
+        }
+
+        case AST_CALL: {
+            ASTList *args = node->as.call.args;
+            if (args != NULL) {
+                for (size_t i = 0; i < args->size && !sema->oom; i++)
+                    analyze_node(sema, args->items[i]);
+            }
+
+            ASTNode *callee = node->as.call.callee;
+            if (callee == NULL || callee->kind != AST_IDENTIFIER) {
+                sema_report_error(sema,
+                                  callee != NULL ? callee->span : node->span,
+                                  "expressão não é chamável");
+                return set_resolved(node, sema_type_error());
+            }
+
+            const Token *name = &callee->as.identifier.name;
+            const SemaSymbol *sym = sema_lookup(sema, name);
+            if (sym == NULL) {
+                sema_report_error(sema, callee->span,
+                                  "função '%.*s' não declarada",
+                                  (int)name->length,
+                                  name->text != NULL ? name->text : "");
+                set_resolved(callee, sema_type_error());
+                return set_resolved(node, sema_type_error());
+            }
+            if (sym->kind != SEMA_SYMBOL_FUNC || sym->declaration == NULL ||
+                sym->declaration->kind != AST_FUNC) {
+                sema_report_error(sema, callee->span,
+                                  "'%.*s' não é uma função",
+                                  (int)name->length,
+                                  name->text != NULL ? name->text : "");
+                set_resolved(callee, sema_type_error());
+                return set_resolved(node, sema_type_error());
+            }
+
+            ASTNode *fn = sym->declaration;
+            if (!fn->as.func_decl.defined)
+                fn->as.func_decl.needs_prototype = 1;
+
+            ASTList *params = fn->as.func_decl.params;
+            size_t arg_count = args != NULL ? args->size : 0;
+            size_t param_count = params != NULL ? params->size : 0;
+            if (arg_count != param_count) {
+                sema_report_error(sema, node->span,
+                                  "função '%.*s' espera %zu argumento(s), mas recebeu %zu",
+                                  (int)name->length,
+                                  name->text != NULL ? name->text : "",
+                                  param_count, arg_count);
+                set_resolved(callee, sema_type_error());
+                return set_resolved(node, sema_type_error());
+            }
+
+            int arg_error = 0;
+            for (size_t i = 0; i < param_count; i++) {
+                SemaType ptype = params->items[i]->resolved_type;
+                SemaType atype = args->items[i]->resolved_type;
+                if (!type_is_error(ptype) && !type_is_error(atype) &&
+                    !type_is_assignable(ptype, atype)) {
+                    char pbuf[64], abuf[64];
+                    sema_type_format(ptype, pbuf, sizeof pbuf);
+                    sema_type_format(atype, abuf, sizeof abuf);
+                    sema_report_error(sema, args->items[i]->span,
+                                      "argumento %zu incompatível para '%.*s': esperado '%s', recebido '%s'",
+                                      i + 1, (int)name->length,
+                                      name->text != NULL ? name->text : "",
+                                      pbuf, abuf);
+                    arg_error = 1;
+                }
+            }
+
+            if (arg_error) {
+                set_resolved(callee, sema_type_error());
+                return set_resolved(node, sema_type_error());
+            }
+
+            SemaType ret_type = fn->as.func_decl.resolved_return_type;
+            set_resolved(callee, ret_type);
+            return set_resolved(node, ret_type);
+        }
+
         case AST_OPERATOR:
             if (node->as.operator.left == NULL &&
                 node->as.operator.right != NULL)
@@ -770,9 +972,49 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
     }
 }
 
+static void predeclare_function(Sema *sema, ASTNode *node) {
+    if (sema == NULL || node == NULL || node->kind != AST_FUNC || sema->oom)
+        return;
+
+    ASTList *params = node->as.func_decl.params;
+    if (params != NULL) {
+        for (size_t i = 0; i < params->size && !sema->oom; i++) {
+            ASTNode *param = params->items[i];
+            if (param == NULL || param->kind != AST_PARAM)
+                continue;
+            SemaType ptype = sema_resolve_type(sema, param->as.param.declared_type);
+            if (ptype.kind == SEMA_TYPE_VOID && ptype.pointer_level == 0) {
+                const Token *pname = &param->as.param.name;
+                sema_report_error(sema, param->as.param.declared_type->span,
+                                  "parâmetro '%.*s' não pode ter tipo 'void'",
+                                  (int)pname->length,
+                                  pname->text != NULL ? pname->text : "");
+                ptype = sema_type_error();
+            }
+            set_resolved(param, ptype);
+        }
+    }
+
+    SemaType ret_type;
+    if (node->as.func_decl.return_type != NULL)
+        ret_type = sema_resolve_type(sema, node->as.func_decl.return_type);
+    else
+        ret_type = sema_type_make(SEMA_TYPE_VOID, 0);
+
+    node->as.func_decl.resolved_return_type = ret_type;
+
+    if (!sema_declare_func(sema, node->as.func_decl.name, ret_type, node))
+        node->as.func_decl.duplicate = 1;
+}
+
 int sema_analyze(Sema *sema, ASTList *program) {
     if (sema == NULL || program == NULL)
         return 0;
+
+    for (size_t i = 0; i < program->size && !sema->oom; i++) {
+        if (program->items[i] != NULL && program->items[i]->kind == AST_FUNC)
+            predeclare_function(sema, program->items[i]);
+    }
 
     for (size_t i = 0; i < program->size && !sema->oom; i++)
         analyze_node(sema, program->items[i]);

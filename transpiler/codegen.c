@@ -269,36 +269,42 @@ int codegen_add_include(Codegen *cg, const char *header_name) {
 
 /*================================ EMITTERS =================================*/
 
-static int emit_token(Codegen *cg, Token token) {
+static int emit_token_buf(Codegen *cg, CodegenBuffer *buf, Token token) {
     if (token.text == NULL)
         return 0;
-    return codegen_write_n(cg, token.text, token.length);
+    return buf_append_n(cg, buf, token.text, token.length);
 }
 
-int codegen_emit_type(Codegen *cg, SemaType type) {
+static int emit_token(Codegen *cg, Token token) {
     if (cg == NULL)
+        return 0;
+    return emit_token_buf(cg, &cg->body, token);
+}
+
+static int emit_type_buf(Codegen *cg, CodegenBuffer *buf, SemaType type) {
+    if (cg == NULL || buf == NULL)
         return 0;
 
     switch (type.kind) {
         case SEMA_TYPE_VOID:
-            if (!codegen_write(cg, "void")) return 0;
+            if (!buf_append(cg, buf, "void")) return 0;
             break;
         case SEMA_TYPE_CHAR:
-            if (!codegen_write(cg, "char")) return 0;
+            if (!buf_append(cg, buf, "char")) return 0;
             break;
         case SEMA_TYPE_INT:
-            if (!codegen_write(cg, "int")) return 0;
+            if (!buf_append(cg, buf, "int")) return 0;
             break;
         case SEMA_TYPE_FLOAT:
-            if (!codegen_write(cg, "float")) return 0;
+            if (!buf_append(cg, buf, "float")) return 0;
             break;
         case SEMA_TYPE_DOUBLE:
-            if (!codegen_write(cg, "double")) return 0;
+            if (!buf_append(cg, buf, "double")) return 0;
             break;
         case SEMA_TYPE_NAMED:
             if (type.name.text == NULL || type.name.length == 0)
                 return 0;
-            if (!emit_token(cg, type.name))
+            if (!emit_token_buf(cg, buf, type.name))
                 return 0;
             break;
         case SEMA_TYPE_UNRESOLVED:
@@ -308,15 +314,80 @@ int codegen_emit_type(Codegen *cg, SemaType type) {
     }
 
     if (type.pointer_level > 0) {
-        if (!buf_append_char(cg, &cg->body, ' '))
+        if (!buf_append_char(cg, buf, ' '))
             return 0;
         for (unsigned int i = 0; i < type.pointer_level; i++) {
-            if (!buf_append_char(cg, &cg->body, '*'))
+            if (!buf_append_char(cg, buf, '*'))
                 return 0;
         }
     }
 
     return 1;
+}
+
+int codegen_emit_type(Codegen *cg, SemaType type) {
+    if (cg == NULL)
+        return 0;
+    return emit_type_buf(cg, &cg->body, type);
+}
+
+static int emit_func_signature_buf(Codegen *cg, CodegenBuffer *buf,
+                                   const ASTNode *node) {
+    if (cg == NULL || buf == NULL || node == NULL || node->kind != AST_FUNC)
+        return 0;
+
+    SemaType ret = node->as.func_decl.resolved_return_type;
+    if (ret.kind == SEMA_TYPE_UNRESOLVED || ret.kind == SEMA_TYPE_ERROR) {
+        codegen_report_error(cg, node->span,
+                             "tipo de retorno não resolvido para a função '%.*s'",
+                             (int)node->as.func_decl.name.length,
+                             node->as.func_decl.name.text != NULL
+                                 ? node->as.func_decl.name.text
+                                 : "");
+        return 0;
+    }
+
+    if (!emit_type_buf(cg, buf, ret))
+        return 0;
+    if (ret.pointer_level == 0 && !buf_append_char(cg, buf, ' '))
+        return 0;
+    if (!emit_token_buf(cg, buf, node->as.func_decl.name))
+        return 0;
+    if (!buf_append_char(cg, buf, '('))
+        return 0;
+
+    const ASTList *params = node->as.func_decl.params;
+    if (params == NULL || params->size == 0) {
+        if (!buf_append(cg, buf, "void"))
+            return 0;
+    } else {
+        for (size_t i = 0; i < params->size; i++) {
+            const ASTNode *param = params->items[i];
+            if (i > 0 && !buf_append(cg, buf, ", "))
+                return 0;
+            if (param == NULL || param->kind != AST_PARAM)
+                return 0;
+            SemaType ptype = param->resolved_type;
+            if (ptype.kind == SEMA_TYPE_UNRESOLVED ||
+                ptype.kind == SEMA_TYPE_ERROR) {
+                codegen_report_error(cg, param->span,
+                                     "tipo não resolvido para o parâmetro '%.*s'",
+                                     (int)param->as.param.name.length,
+                                     param->as.param.name.text != NULL
+                                         ? param->as.param.name.text
+                                         : "");
+                return 0;
+            }
+            if (!emit_type_buf(cg, buf, ptype))
+                return 0;
+            if (ptype.pointer_level == 0 && !buf_append_char(cg, buf, ' '))
+                return 0;
+            if (!emit_token_buf(cg, buf, param->as.param.name))
+                return 0;
+        }
+    }
+
+    return buf_append_char(cg, buf, ')');
 }
 
 static int needs_unary_space(TokenKind op_kind, const ASTNode *right) {
@@ -352,6 +423,23 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
             if (!codegen_emit_expression(cg, node->as.group.expression))
                 return 0;
             return buf_append_char(cg, &cg->body, ')');
+
+        case AST_CALL: {
+            if (!codegen_emit_expression(cg, node->as.call.callee))
+                return 0;
+            if (!buf_append_char(cg, &cg->body, '('))
+                return 0;
+            const ASTList *args = node->as.call.args;
+            if (args != NULL) {
+                for (size_t i = 0; i < args->size; i++) {
+                    if (i > 0 && !codegen_write(cg, ", "))
+                        return 0;
+                    if (!codegen_emit_expression(cg, args->items[i]))
+                        return 0;
+                }
+            }
+            return buf_append_char(cg, &cg->body, ')');
+        }
 
         case AST_OPERATOR: {
             const ASTNode *left = node->as.operator.left;
@@ -593,10 +681,31 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
         case AST_FOR:
             return emit_for(cg, node);
 
+        case AST_FUNC:
+            if (!codegen_write_indent(cg))
+                return 0;
+            if (!emit_func_signature_buf(cg, &cg->body, node))
+                return 0;
+            if (!codegen_write(cg, " "))
+                return 0;
+            return emit_block_inline(cg, node->as.func_decl.body, 1);
+
+        case AST_RETURN:
+            if (!codegen_write_indent(cg))
+                return 0;
+            if (node->as.return_stmt.value == NULL)
+                return codegen_write(cg, "return;\n");
+            if (!codegen_write(cg, "return "))
+                return 0;
+            if (!codegen_emit_expression(cg, node->as.return_stmt.value))
+                return 0;
+            return codegen_write(cg, ";\n");
+
         case AST_LITERAL:
         case AST_IDENTIFIER:
         case AST_OPERATOR:
         case AST_GROUP:
+        case AST_CALL:
             if (!codegen_write_indent(cg))
                 return 0;
             if (!codegen_emit_expression(cg, node))
@@ -604,6 +713,7 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
             return codegen_write(cg, ";\n");
 
         case AST_TYPE:
+        case AST_PARAM:
             codegen_report_error(cg, node->span,
                                  "tipo isolado não pode ser emitido como instrução");
             return 0;
@@ -638,7 +748,17 @@ int codegen_generate(Codegen *cg, const ASTList *program) {
     cg->has_error = 0;
     cg->oom = 0;
 
-    for (size_t i = 0; i < program->size && !cg->oom; i++)
+    for (size_t i = 0; i < program->size && !cg->oom && !cg->has_error; i++) {
+        const ASTNode *node = program->items[i];
+        if (node != NULL && node->kind == AST_FUNC &&
+            node->as.func_decl.needs_prototype) {
+            if (!emit_func_signature_buf(cg, &cg->header, node) ||
+                !buf_append(cg, &cg->header, ";\n"))
+                break;
+        }
+    }
+
+    for (size_t i = 0; i < program->size && !cg->oom && !cg->has_error; i++)
         codegen_emit_statement(cg, program->items[i]);
 
     if (cg->has_error || cg->oom)

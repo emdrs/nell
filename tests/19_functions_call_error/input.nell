@@ -1,0 +1,8 @@
+func soma(a: int, b: int) -> int {
+    return a + b
+}
+
+func usa_ptr(p: int*) { }
+
+var r1 := soma(1)
+usa_ptr(10)

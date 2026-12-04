@@ -1,0 +1,9 @@
+func v() {
+    return 10
+}
+
+func r() -> int {
+    return
+}
+
+return 1

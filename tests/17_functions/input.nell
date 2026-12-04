@@ -1,0 +1,40 @@
+func noop() { }
+
+func early(flag: int) {
+    if flag == 0 {
+        return
+    }
+}
+
+func soma(a: int, b: int) -> int {
+    return a + b
+}
+
+func inc(p: int*) -> int* {
+    *p = *p + 1
+    return p
+}
+
+func fatorial(n: int) -> int {
+    if n <= 1 {
+        return 1
+    }
+    return n * fatorial(n - 1)
+}
+
+func main() -> int {
+    noop()
+    early(0)
+    var x := soma(10, 5)
+    var ptr := inc(&x)
+    var f := fatorial(5)
+    var d := dobro(4)
+    if *ptr != 16 { return 1 }
+    if f != 120 { return 2 }
+    if d != 8 { return 3 }
+    return 0
+}
+
+func dobro(v: int) -> int {
+    return v * 2
+}

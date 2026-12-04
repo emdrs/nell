@@ -6,11 +6,13 @@
 #include <string.h>
 
 static const Keyword keywords[] = {
-    { "var",   TOKEN_KW_VAR },
-    { "if",    TOKEN_KW_IF },
-    { "else",  TOKEN_KW_ELSE },
-    { "while", TOKEN_KW_WHILE },
-    { "for",   TOKEN_KW_FOR },
+    { "var",    TOKEN_KW_VAR },
+    { "if",     TOKEN_KW_IF },
+    { "else",   TOKEN_KW_ELSE },
+    { "while",  TOKEN_KW_WHILE },
+    { "for",    TOKEN_KW_FOR },
+    { "func",   TOKEN_KW_FUNC },
+    { "return", TOKEN_KW_RETURN },
 };
 
 /*================================== LEXER ==================================*/
@@ -96,6 +98,9 @@ Token lexer_next(Lexer *l) {
             } else if (lexer_peek(l, 1) == '=') {
                 operator_kind = TOKEN_MINUS_ASSIGN;
                 operator_length = 2;
+            } else if (lexer_peek(l, 1) == '>') {
+                operator_kind = TOKEN_ARROW;
+                operator_length = 2;
             } else {
                 operator_kind = TOKEN_MINUS;
             }
@@ -160,6 +165,7 @@ Token lexer_next(Lexer *l) {
         case ')': symbol_kind = TOKEN_RPAREN; break;
         case '{': symbol_kind = TOKEN_LBRACE; break;
         case '}': symbol_kind = TOKEN_RBRACE; break;
+        case ',': symbol_kind = TOKEN_COMMA; break;
     }
 
     lexer_advance(l);
@@ -279,6 +285,8 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_KW_ELSE:       return "KW_ELSE";
         case TOKEN_KW_WHILE:      return "KW_WHILE";
         case TOKEN_KW_FOR:        return "KW_FOR";
+        case TOKEN_KW_FUNC:       return "KW_FUNC";
+        case TOKEN_KW_RETURN:     return "KW_RETURN";
         case TOKEN_NAMED_BLOCK:   return "NAMED_BLOCK";
         case TOKEN_PLUS:          return "PLUS";
         case TOKEN_MINUS:         return "MINUS";
@@ -307,6 +315,8 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_COLON_ASSIGN:  return "COLON_ASSIGN";
         case TOKEN_AMPERSAND:     return "AMPERSAND";
         case TOKEN_DOT_DOT:       return "DOT_DOT";
+        case TOKEN_ARROW:         return "ARROW";
+        case TOKEN_COMMA:         return "COMMA";
         default:                  return "CUSTOM";
     }
 }
