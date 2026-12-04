@@ -1,0 +1,15 @@
+int x = 10;
+int *p = &x;
+int **pp = &p;
+int *q = &x;
+int v = **pp;
+*p = 20;
+*(p + 1) = 40;
+int *r = p + 2;
+int *s = 2 + p;
+int diff = r - p;
+p += 1;
+p++;
+++*p;
+void *vp = p;
+double *p2 = vp;

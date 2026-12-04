@@ -1,0 +1,13 @@
+var x := 5
+var y := (x + 2) * 3
+var a := - -x
+var b := + +x
+var p := &x
+var c := y / *p
+var cmp := x < y
+var eq := x == 5
+var neg := !x
+x += 2
+x -= 1
+x *= 3
+x /= 2

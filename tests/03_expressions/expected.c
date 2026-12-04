@@ -1,0 +1,13 @@
+int x = 5;
+int y = (x + 2) * 3;
+int a = - -x;
+int b = + +x;
+int *p = &x;
+int c = y / *p;
+int cmp = x < y;
+int eq = x == 5;
+int neg = !x;
+x += 2;
+x -= 1;
+x *= 3;
+x /= 2;

@@ -1,0 +1,15 @@
+var x := 10
+var p: int * = &x
+var pp: int** = &p
+var q: int*=&x
+var v := **pp
+*p = 20
+*(p + 1) = 40
+var r := p + 2
+var s := 2 + p
+var diff := r - p
+p += 1
+p++
+++*p
+var vp: void* = p
+var p2: double* = vp
