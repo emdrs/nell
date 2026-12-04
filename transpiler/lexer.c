@@ -1,5 +1,6 @@
 #include "lexer.h"
 #include "api.h"
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,8 +11,10 @@ static const Keyword keywords[] = {
 
 /*================================== LEXER ==================================*/
 
+static Token lex_named_block(Lexer *l, size_t start, unsigned line, unsigned col);
+
 void lexer_init(Lexer *l, const DiagnosticSource *source,
-                DiagnosticList *diagnostics) {
+                DiagnosticList *diagnostics, const NellAPI *api) {
     l->source = source->text;
     l->length = source->length;
     l->pos    = 0;
@@ -19,6 +22,7 @@ void lexer_init(Lexer *l, const DiagnosticSource *source,
     l->column = 1;
     l->diagnostic_source = source;
     l->diagnostics = diagnostics;
+    l->api = api;
 }
 
 int lexer_peek(const Lexer *l, size_t offset) {
@@ -55,6 +59,9 @@ Token lexer_next(Lexer *l) {
 
     if (c == '"')
         return lex_string(l, start, line, col);
+
+    if (c == '#')
+        return lex_named_block(l, start, line, col);
 
     if (is_ident_start(c)) {
         while (is_ident_part(lexer_peek(l, 0)))
@@ -208,9 +215,14 @@ int token_list_push(TokenList *list, Token token) {
 
 void token_list_free(TokenList *list) {
     if (list == NULL) return;
-        
-    for (size_t i = 0; i < list->size; i++)
-        token_list_free(list->items[i].token_list);
+
+    for (size_t i = 0; i < list->size; i++) {
+        if (list->items[i].token_list != NULL) {
+            token_list_free(list->items[i].token_list);
+            free(list->items[i].token_list);
+            list->items[i].token_list = NULL;
+        }
+    }
 
     free(list->items);
     token_list_init(list);
@@ -455,4 +467,178 @@ Token lex_string(Lexer *l, size_t start, unsigned line, unsigned col) {
     }
 
     return make_token(l, TOKEN_STRING, start, line, col);
+}
+
+static void lexer_report_error(Lexer *l, SourceSpan span,
+                               const char *format, ...) {
+    if (l == NULL || l->diagnostics == NULL || format == NULL)
+        return;
+
+    char message[160];
+    va_list args;
+    va_start(args, format);
+    int result = vsnprintf(message, sizeof message, format, args);
+    va_end(args);
+    if (result < 0)
+        return;
+
+    diagnostics_add(l->diagnostics, l->diagnostic_source, DIAGNOSTIC_LEXER,
+                    DIAGNOSTIC_ERROR, span, "%s", message);
+}
+
+static Token lex_named_block(Lexer *l, size_t start, unsigned line, unsigned col) {
+    lexer_advance(l); /* '#' */
+
+    if (!is_ident_start(lexer_peek(l, 0))) {
+        SourceSpan span = {
+            .offset = start,
+            .length = l->pos - start,
+            .line = line,
+            .column = col
+        };
+        lexer_report_error(l, span, "esperado nome de bloco após '#'");
+        return make_token(l, TOKEN_ERROR, start, line, col);
+    }
+
+    size_t name_start = l->pos;
+    while (is_ident_part(lexer_peek(l, 0)))
+        lexer_advance(l);
+    size_t name_len = l->pos - name_start;
+    const char *name = l->source + name_start;
+
+    const NamedBlock *block = nell_find_block(l->api, name, name_len);
+    if (block == NULL) {
+        SourceSpan span = {
+            .offset = start,
+            .length = l->pos - start,
+            .line = line,
+            .column = col
+        };
+        lexer_report_error(l, span, "bloco nomeado '#%.*s' não registrado",
+                           (int)name_len, name);
+        return make_token(l, TOKEN_ERROR, start, line, col);
+    }
+
+    skip_trivia(l);
+    if (lexer_peek(l, 0) != '{') {
+        SourceSpan span = {
+            .offset = l->pos,
+            .length = lexer_peek(l, 0) == -1 ? 0 : 1,
+            .line = l->line,
+            .column = l->column
+        };
+        lexer_report_error(l, span,
+                "esperado '{' após o nome de um bloco nomeado '#%.*s'",
+                (int)name_len, name);
+        return make_token(l, TOKEN_ERROR, start, line, col);
+    }
+
+    size_t brace_offset = l->pos;
+    unsigned int brace_line = l->line;
+    unsigned int brace_col = l->column;
+    lexer_advance(l); /* '{' */
+
+    size_t body_start = l->pos;
+    unsigned int body_line = l->line;
+    unsigned int body_col = l->column;
+    size_t body_end = body_start;
+    size_t depth = 1;
+
+    while (depth > 0) {
+        int ch = lexer_peek(l, 0);
+        if (ch == -1)
+            break;
+
+        if (ch == '/' && lexer_peek(l, 1) == '/') {
+            lexer_advance(l);
+            lexer_advance(l);
+            while (lexer_peek(l, 0) != -1 && lexer_peek(l, 0) != '\n')
+                lexer_advance(l);
+            continue;
+        }
+
+        if (ch == '/' && lexer_peek(l, 1) == '*') {
+            lexer_advance(l);
+            lexer_advance(l);
+            while (lexer_peek(l, 0) != -1 &&
+                   !(lexer_peek(l, 0) == '*' && lexer_peek(l, 1) == '/'))
+                lexer_advance(l);
+            if (lexer_peek(l, 0) != -1) {
+                lexer_advance(l);
+                lexer_advance(l);
+            }
+            continue;
+        }
+
+        if (ch == '"' || ch == '\'') {
+            int quote = ch;
+            lexer_advance(l);
+            while ((ch = lexer_peek(l, 0)) != -1 && ch != '\n') {
+                if (ch == '\\') {
+                    lexer_advance(l);
+                    if (lexer_peek(l, 0) != -1)
+                        lexer_advance(l);
+                    continue;
+                }
+                lexer_advance(l);
+                if (ch == quote)
+                    break;
+            }
+            continue;
+        }
+
+        if (ch == '{') {
+            depth++;
+            lexer_advance(l);
+            continue;
+        }
+
+        if (ch == '}') {
+            depth--;
+            if (depth == 0)
+                body_end = l->pos;
+            lexer_advance(l);
+            continue;
+        }
+
+        lexer_advance(l);
+    }
+
+    if (depth > 0) {
+        SourceSpan span = {
+            .offset = brace_offset,
+            .length = 1,
+            .line = brace_line,
+            .column = brace_col
+        };
+        lexer_report_error(l, span,
+                           "bloco nomeado '#%.*s' sem '}' de fechamento",
+                           (int)name_len, name);
+        return make_token(l, TOKEN_ERROR, start, line, col);
+    }
+
+    Lexer sub_lexer = {
+        .source = l->source,
+        .length = body_end,
+        .pos = body_start,
+        .line = body_line,
+        .column = body_col,
+        .diagnostic_source = l->diagnostic_source,
+        .diagnostics = l->diagnostics,
+        .api = l->api
+    };
+
+    TokenList *sub_tokens = NULL;
+    if (block->lex != NULL && !block->lex(block, &sub_lexer, &sub_tokens)) {
+        if (sub_tokens != NULL) {
+            token_list_free(sub_tokens);
+            free(sub_tokens);
+        }
+        return make_token(l, TOKEN_ERROR, start, line, col);
+    }
+
+    Token token = make_token(l, TOKEN_NAMED_BLOCK, start, line, col);
+    token.block = block;
+    token.token_list = sub_tokens;
+    return token;
 }

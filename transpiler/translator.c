@@ -1,3 +1,4 @@
+#include "blocks/c_block.h"
 #include "codegen.h"
 #include "sema.h"
 #include <errno.h>
@@ -173,9 +174,16 @@ int main(int argc, char **argv) {
 
     NellAPI api;
     nell_init(&api);
+    if (!nell_register_c_block(&api)) {
+        fprintf(stderr, "Erro: não foi possível registrar o bloco nomeado '#C'.\n");
+        diagnostics_clear(&diagnostics);
+        nell_clear(&api);
+        free(code);
+        return 1;
+    }
 
     Lexer lexer;
-    lexer_init(&lexer, &source, &diagnostics);
+    lexer_init(&lexer, &source, &diagnostics, &api);
 
     TokenList token_list;
     token_list_init(&token_list);

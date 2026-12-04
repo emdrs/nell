@@ -1,3 +1,10 @@
 var v := 10
 
-v += v++
+#C {
+#include <stdio.h>
+
+int main () {
+    printf("Hello, Named Blocks!\nv: %d", v);
+    return 0;
+}
+}

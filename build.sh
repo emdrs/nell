@@ -19,6 +19,7 @@ mkdir -p "$BUILD_DIR"
     "$ROOT_DIR/transpiler/parser.c" \
     "$ROOT_DIR/transpiler/sema.c" \
     "$ROOT_DIR/transpiler/codegen.c" \
+    "$ROOT_DIR/transpiler/blocks/c_block.c" \
     "$ROOT_DIR/transpiler/diagnostics.c" \
     -o "$OUTPUT"
 

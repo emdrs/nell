@@ -44,6 +44,11 @@ enum {
 
 /*================================== LEXER ==================================*/
 
+typedef struct token Token;
+typedef struct token_list TokenList;
+typedef struct named_block NamedBlock;
+typedef struct nell_api NellAPI;
+
 typedef struct lexer {
     const char *source;  /* Código */
     size_t length;       /* Tamanho do código */
@@ -52,14 +57,11 @@ typedef struct lexer {
     unsigned int column; /* Coluna atual */
     const DiagnosticSource *diagnostic_source;
     DiagnosticList *diagnostics;
+    const NellAPI *api;
 } Lexer;
 
-typedef struct token Token;
-typedef struct token_list TokenList;
-typedef struct named_block NamedBlock;
-
 void  lexer_init(Lexer *l, const DiagnosticSource *source,
-                DiagnosticList *diagnostics);
+                DiagnosticList *diagnostics, const NellAPI *api);
 Token lexer_next(Lexer *l);                    /* Captura o próximo Token */
 /* Coleta tokens até TOKEN_EOF. Retorna 1 em sucesso (ou apenas warnings)
    e 0 em erro léxico ou falta de memória. */
