@@ -299,29 +299,19 @@ int main(int argc, char **argv) {
                 input_arg);
         goto cleanup_early;
     }
-    if (output_arg != NULL && has_extension(output_arg, ".c"))
-        nell_config_set_emit_c_only(&api, 1);
-
-    if (output_arg == NULL) {
-        output_arg = nell_config_get_emit_c_only(&api)
-            ? DEFAULT_C_OUTPUT_FILE
-            : DEFAULT_BIN_OUTPUT_FILE;
-    }
-    if (output_arg[0] == '\0') {
-        fprintf(stderr, "Erro: nome de arquivo de saída inválido.\n");
-        goto cleanup_early;
+    if (output_arg != NULL) {
+        if (!nell_config_set_output(&api, output_arg)) {
+            fprintf(stderr, "Erro: nome de arquivo de saída inválido.\n");
+            goto cleanup_early;
+        }
+        if (has_extension(output_arg, ".c"))
+            nell_config_set_emit_c_only(&api, 1);
     }
 
     char source_path[8192];
-    char output_path[8192];
 
     if (!resolve_path(working_directory, input_arg, source_path, sizeof source_path)) {
         fprintf(stderr, "Erro: caminho do source excede o limite suportado.\n");
-        goto cleanup_early;
-    }
-
-    if (!resolve_path(working_directory, output_arg, output_path, sizeof output_path)) {
-        fprintf(stderr, "Erro: caminho de saída excede o limite suportado.\n");
         goto cleanup_early;
     }
 
@@ -387,6 +377,19 @@ int main(int argc, char **argv) {
     }
 
     diagnostics_print(&diagnostics);
+
+    const char *final_output = nell_config_get_output(&api);
+    if (final_output == NULL) {
+        final_output = nell_config_get_emit_c_only(&api)
+            ? DEFAULT_C_OUTPUT_FILE
+            : DEFAULT_BIN_OUTPUT_FILE;
+    }
+
+    char output_path[8192];
+    if (!resolve_path(working_directory, final_output, output_path, sizeof output_path)) {
+        fprintf(stderr, "Erro: caminho de saída excede o limite suportado.\n");
+        goto cleanup_all;
+    }
 
     if (nell_config_get_emit_c_only(&api)) {
         if (!codegen_write_file(&codegen, output_path)) {

@@ -104,6 +104,8 @@ void nell_clear(NellAPI *api) {
                             &api->config.c_arg_capacity);
     free(api->config.c_output_path);
     api->config.c_output_path = NULL;
+    free(api->config.output_path);
+    api->config.output_path = NULL;
     api->config.emit_c_only = 0;
     api->config.keep_c_file = 0;
 }
@@ -209,13 +211,10 @@ int nell_config_get_keep_c(const NellAPI *api) {
     return api != NULL ? api->config.keep_c_file : 0;
 }
 
-int nell_config_set_c_output(NellAPI *api, const char *path) {
-    if (api == NULL)
-        return 0;
-
+static int set_optional_config_cstr(char **slot, const char *path) {
     if (path == NULL) {
-        free(api->config.c_output_path);
-        api->config.c_output_path = NULL;
+        free(*slot);
+        *slot = NULL;
         return 1;
     }
     if (path[0] == '\0')
@@ -225,13 +224,29 @@ int nell_config_set_c_output(NellAPI *api, const char *path) {
     if (copy == NULL)
         return 0;
 
-    free(api->config.c_output_path);
-    api->config.c_output_path = copy;
+    free(*slot);
+    *slot = copy;
     return 1;
+}
+
+int nell_config_set_c_output(NellAPI *api, const char *path) {
+    if (api == NULL)
+        return 0;
+    return set_optional_config_cstr(&api->config.c_output_path, path);
 }
 
 const char *nell_config_get_c_output(const NellAPI *api) {
     return api != NULL ? api->config.c_output_path : NULL;
+}
+
+int nell_config_set_output(NellAPI *api, const char *path) {
+    if (api == NULL)
+        return 0;
+    return set_optional_config_cstr(&api->config.output_path, path);
+}
+
+const char *nell_config_get_output(const NellAPI *api) {
+    return api != NULL ? api->config.output_path : NULL;
 }
 
 const NamedBlock *nell_find_block(const NellAPI *api, const char *name,

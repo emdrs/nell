@@ -25,6 +25,7 @@ struct translator_config {
     int emit_c_only;       /* 1 = só gera o arquivo .c, sem invocar o compilador C */
     int keep_c_file;       /* 1 = mantém o arquivo .c intermediário */
     char *c_output_path;   /* caminho explícito do .c intermediário (opcional) */
+    char *output_path;     /* caminho do executável ou saída final (opcional) */
 };
 
 struct named_block {
@@ -102,6 +103,9 @@ int         nell_config_get_keep_c(const NellAPI *api);
 
 int         nell_config_set_c_output(NellAPI *api, const char *path);
 const char *nell_config_get_c_output(const NellAPI *api);
+
+int         nell_config_set_output(NellAPI *api, const char *path);
+const char *nell_config_get_output(const NellAPI *api);
 
 /* Ponteiro genérico para callbacks passados por blocos #run */
 typedef void (*NellCallbackFn)(void);

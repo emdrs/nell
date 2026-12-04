@@ -1,6 +1,7 @@
 #run {
     import "stdio"
     println("Opa");
+    api.set_output("opa")
 }
 
 struct Vector2 {
