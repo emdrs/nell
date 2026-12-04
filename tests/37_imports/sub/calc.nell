@@ -1,0 +1,5 @@
+import "../lib.nell"
+
+func calc(x: int) -> int {
+    return soma_lib(x, 1) * FATOR
+}

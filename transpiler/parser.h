@@ -31,6 +31,7 @@ enum {
     AST_MEMBER,
     AST_CAST,
     AST_EXTENSION,
+    AST_IMPORT,
     AST_CUSTOM,
     AST_USER_BASE = 256
 };
@@ -51,6 +52,7 @@ typedef enum {
 typedef struct sema_type {
     SemaTypeKind kind;
     Token name;
+    struct ast_node *struct_decl; /* AST_STRUCT canônico para SEMA_TYPE_NAMED */
     unsigned int pointer_level;
 } SemaType;
 
@@ -65,9 +67,10 @@ struct ast_node {
             struct ast_node *initializer;
             int infer_type;
             const struct ast_node *resolved_struct; /* AST_STRUCT não pertencente */
+            const char *c_prefix;
         } variable;
         struct { Token value; }                                                 literal;
-        struct { Token name; }                                                  identifier;
+        struct { Token name; const struct ast_node *resolved_decl; }            identifier;
         struct { Token symbol; struct ast_node *left; struct ast_node *right; } operator;
         struct { struct ast_node *expression; }                                 group;
         struct { ASTList *statements; }                                         block;
@@ -86,7 +89,7 @@ struct ast_node {
             struct ast_node *body; /* AST_BLOCK */
             SemaType iter_type;
         } for_stmt;
-        struct { Token name; unsigned int pointer_level; }                      type;
+        struct { Token namespace_name; Token name; unsigned int pointer_level; } type;
         struct {
             Token name;
             struct ast_node *declared_type; /* AST_TYPE */
@@ -99,6 +102,9 @@ struct ast_node {
             struct ast_node *body;        /* AST_BLOCK */
             SemaType resolved_return_type;
             const struct ast_node *owner_struct; /* AST_STRUCT não pertencente */
+            const char *c_prefix;
+            const DiagnosticSource *owner_source;
+            struct sema_scope *owner_scope;
             int defined;
             int needs_prototype;
             int duplicate;
@@ -118,6 +124,8 @@ struct ast_node {
             Token name;
             struct ast_node *declared_type; /* AST_TYPE */
             struct ast_node *default_value; /* NULL se sem valor inicial */
+            const DiagnosticSource *owner_source;
+            struct sema_scope *owner_scope;
         } field;
         struct {
             Token name;
@@ -125,12 +133,14 @@ struct ast_node {
             const struct ast_node *base_struct;  /* AST_STRUCT não pertencente */
             ASTList *fields;  /* lista de AST_FIELD */
             ASTList *methods; /* lista de AST_FUNC */
+            const char *c_prefix;
             int duplicate;
         } struct_decl;
         struct {
             struct ast_node *object;
             Token op;     /* TOKEN_DOT ou TOKEN_ARROW */
             Token member; /* TOKEN_IDENTIFIER */
+            const struct ast_node *resolved_decl;
             int emit_as_arrow;
             unsigned int base_depth;
         } member;
@@ -140,10 +150,17 @@ struct ast_node {
             int struct_value_cast;
         } cast;
         struct {
+            Token namespace_name;
             Token target_name;
             ASTList *fields;  /* lista de AST_FIELD */
             ASTList *methods; /* lista de AST_FUNC */
         } extension_decl;
+        struct {
+            Token path;            /* TOKEN_STRING */
+            Token alias;           /* TOKEN_IDENTIFIER quando has_alias == 1 */
+            int has_alias;
+            void *resolved_module; /* Module* não pertencente */
+        } import_stmt;
         struct {
             const NamedBlock *block;
             void *data;
@@ -212,6 +229,7 @@ ASTNode *parse_func(Parser *parser);
 ASTNode *parse_return(Parser *parser);
 ASTNode *parse_struct(Parser *parser);
 ASTNode *parse_extension(Parser *parser);
+ASTNode *parse_import(Parser *parser);
 ASTNode *parse_variable(Parser *parser);
 ASTNode *parse_type(Parser *parser);
 ASTNode *parse_expression(Parser *parser);

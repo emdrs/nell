@@ -1,0 +1,51 @@
+import "stdio" as stdio
+import "math" as m
+import "a.nell" as a
+import "b.nell" as b
+import "c1.nell" as c1
+
+extension a.Ponto {
+    z: int = 5
+
+    func total() -> int {
+        return self.get_x() + self.z
+    }
+}
+
+struct Sub: a.Ponto {
+    extra: int = 2
+}
+
+func somar_a(p: a.Ponto *) -> int {
+    return p->total()
+}
+
+func main() -> int {
+    var pa: a.Ponto = a.criar(4)
+    if pa.get_x() != 4 { return 1 }
+    if pa.total() != 9 { return 2 }
+
+    var ptr_a: a.Ponto * = &pa
+    if somar_a(ptr_a) != 9 { return 3 }
+
+    var pb: b.Ponto = b.criar()
+    if pb.soma() != 30 { return 4 }
+
+    var sub: Sub = Sub(6, 7, 8)
+    var cast_ptr: a.Ponto * = (a.Ponto *) &sub
+    if cast_ptr->total() != 13 { return 5 }
+
+    if a.VALOR != 100 { return 6 }
+    a.VALOR = 105
+    if a.VALOR != 105 { return 7 }
+    if b.VALOR != 200 { return 8 }
+
+    if m.abs_int(-9) != 9 { return 9 }
+    var raiz: double = m.sqrt(16.0)
+    if raiz != 4.0 { return 10 }
+
+    if c1.ping(4) != 4 { return 11 }
+
+    stdio.print_int(pa.total())
+    return 0
+}

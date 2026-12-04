@@ -9,7 +9,8 @@
 typedef enum {
     SEMA_SYMBOL_VAR = 0,
     SEMA_SYMBOL_FUNC,
-    SEMA_SYMBOL_STRUCT
+    SEMA_SYMBOL_STRUCT,
+    SEMA_SYMBOL_NAMESPACE
 } SemaSymbolKind;
 
 typedef struct sema_symbol {
@@ -17,7 +18,9 @@ typedef struct sema_symbol {
     Token name;
     SemaType type;
     ASTNode *declaration;
+    struct sema_scope *namespace_scope;
     int is_self;
+    int is_imported;
     struct sema_symbol *next;
 } SemaSymbol;
 
@@ -26,12 +29,23 @@ typedef struct sema_scope {
     struct sema_scope *parent;
 } SemaScope;
 
+typedef struct {
+    void *module_key; /* ponteiro opaco (Module*) para casar com AST_IMPORT.resolved_module */
+    const DiagnosticSource *source;
+    ASTList *ast;
+    const char *c_prefix;
+    SemaScope *scope; /* preenchido internamente por sema_analyze_modules */
+} SemaModuleUnit;
+
 struct sema {
     const DiagnosticSource *source;
     DiagnosticList *diagnostics;
     NellAPI *api;
     SemaScope *global_scope;
     SemaScope *current_scope;
+    SemaScope **owned_scopes;
+    size_t owned_scope_count;
+    size_t owned_scope_capacity;
     int in_function;
     SemaType current_return_type;
     unsigned int loop_depth;
@@ -50,6 +64,7 @@ void sema_clear(Sema *sema);
 /* Analisa a AST na ordem das instruções, registrando símbolos e persistindo
    resolved_type em cada nó. Retorna 1 se não houver erros nem OOM. */
 int sema_analyze(Sema *sema, ASTList *program);
+int sema_analyze_modules(Sema *sema, SemaModuleUnit *units, size_t count);
 
 int  sema_push_scope(Sema *sema);
 void sema_pop_scope(Sema *sema);

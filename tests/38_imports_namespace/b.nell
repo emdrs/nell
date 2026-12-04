@@ -1,0 +1,14 @@
+struct Ponto {
+    x: int = 2
+    y: int = 3
+
+    func soma() -> int {
+        return self.x + self.y
+    }
+}
+
+var VALOR: int = 200
+
+func criar() -> Ponto {
+    return Ponto(10, 20)
+}

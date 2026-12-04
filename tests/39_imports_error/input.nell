@@ -1,0 +1,18 @@
+import "a.nell"
+import "b.nell"
+import "a.nell" as ns
+import "b.nell" as ns
+import "a.nell" as a2
+import "b.nell" as b2
+
+func dentro() {
+    import "a.nell"
+}
+
+func main() -> int {
+    var x := ns.inexistente()
+    var y := ns->criar(1)
+    var z := ns
+    var pa: a2.Ponto = b2.criar()
+    return 0
+}

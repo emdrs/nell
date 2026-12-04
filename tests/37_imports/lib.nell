@@ -1,0 +1,13 @@
+struct Caixa {
+    valor: int = 10
+
+    func dobro() -> int {
+        return self.valor * 2
+    }
+}
+
+var FATOR: int = 3
+
+func soma_lib(a: int, b: int) -> int {
+    return a + b
+}

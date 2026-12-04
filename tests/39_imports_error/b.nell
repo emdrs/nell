@@ -1,0 +1,10 @@
+struct Ponto {
+    x: int
+    y: int
+}
+
+var VALOR: int = 2
+
+func criar() -> Ponto {
+    return Ponto(1, 2)
+}

@@ -24,19 +24,24 @@ for test_dir in "$TESTS_DIR"/*/; do
     test_name="$(basename "$test_dir")"
     total=$((total + 1))
 
-    nell_files=("$test_dir"*.nell)
-    if [[ ! -e "${nell_files[0]}" ]]; then
-        echo "[FAIL] $test_name (nenhum arquivo .nell encontrado)"
-        failed=$((failed + 1))
-        continue
+    if [[ -f "${test_dir}input.nell" ]]; then
+        nell_file="${test_dir}input.nell"
+    elif [[ -f "${test_dir}main.nell" ]]; then
+        nell_file="${test_dir}main.nell"
+    else
+        nell_files=("$test_dir"*.nell)
+        if [[ ! -e "${nell_files[0]}" ]]; then
+            echo "[FAIL] $test_name (nenhum arquivo .nell encontrado)"
+            failed=$((failed + 1))
+            continue
+        fi
+        if [[ ${#nell_files[@]} -gt 1 ]]; then
+            echo "[FAIL] $test_name (mais de um arquivo .nell encontrado)"
+            failed=$((failed + 1))
+            continue
+        fi
+        nell_file="${nell_files[0]}"
     fi
-    if [[ ${#nell_files[@]} -gt 1 ]]; then
-        echo "[FAIL] $test_name (mais de um arquivo .nell encontrado)"
-        failed=$((failed + 1))
-        continue
-    fi
-
-    nell_file="${nell_files[0]}"
     expected_c="$test_dir/expected.c"
     expected_err="$test_dir/expected.err"
     actual_c="$TMP_DIR/${test_name}.c"

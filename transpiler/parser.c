@@ -136,6 +136,7 @@ void ast_node_clear(ASTNode *node) {
         case AST_TYPE:
         case AST_BREAK:
         case AST_CONTINUE:
+        case AST_IMPORT:
             break;
         case AST_CUSTOM:
         default:
@@ -216,6 +217,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_MEMBER:     fputs("AST_MEMBER", stdout);     break;
         case AST_CAST:       fputs("AST_CAST", stdout);       break;
         case AST_EXTENSION:  fputs("AST_EXTENSION", stdout);  break;
+        case AST_IMPORT:     fputs("AST_IMPORT", stdout);     break;
         case AST_CUSTOM:     fputs("AST_CUSTOM", stdout);     break;
         default:
             if (node->kind >= AST_USER_BASE)
@@ -236,14 +238,31 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_PARAM:      token = node->as.param.name;      break;
         case AST_STRUCT:     token = node->as.struct_decl.name;       break;
         case AST_EXTENSION:  token = node->as.extension_decl.target_name; break;
+        case AST_IMPORT:     token = node->as.import_stmt.path;       break;
         case AST_FIELD:      token = node->as.field.name;             break;
         case AST_MEMBER:     token = node->as.member.member;   break;
         default: break;
     }
     if (token.text != NULL) {
-        printf(" [%.*s", (int)token.length, token.text);
+        fputs(" [", stdout);
+        if (node->kind == AST_TYPE &&
+            node->as.type.namespace_name.text != NULL) {
+            printf("%.*s.", (int)node->as.type.namespace_name.length,
+                   node->as.type.namespace_name.text);
+        } else if (node->kind == AST_EXTENSION &&
+                   node->as.extension_decl.namespace_name.text != NULL) {
+            printf("%.*s.",
+                   (int)node->as.extension_decl.namespace_name.length,
+                   node->as.extension_decl.namespace_name.text);
+        }
+        printf("%.*s", (int)token.length, token.text);
         if (node->kind == AST_VARIABLE && node->as.variable.infer_type)
             fputs(": inferred", stdout);
+        if (node->kind == AST_IMPORT && node->as.import_stmt.has_alias &&
+            node->as.import_stmt.alias.text != NULL) {
+            printf(" as %.*s", (int)node->as.import_stmt.alias.length,
+                   node->as.import_stmt.alias.text);
+        }
         if (node->kind == AST_TYPE) {
             for (unsigned int i = 0; i < node->as.type.pointer_level; i++)
                 fputc('*', stdout);
@@ -258,7 +277,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         node->kind != AST_FOR && node->kind != AST_FUNC &&
         node->kind != AST_RETURN && node->kind != AST_BREAK &&
         node->kind != AST_CONTINUE && node->kind != AST_STRUCT &&
-        node->kind != AST_EXTENSION &&
+        node->kind != AST_EXTENSION && node->kind != AST_IMPORT &&
         node->resolved_type.kind != SEMA_TYPE_UNRESOLVED &&
         node->resolved_type.kind != SEMA_TYPE_ERROR) {
         fputs(" : ", stdout);
@@ -632,19 +651,48 @@ static int type_add_pointer(Parser *parser, ASTNode *type,
     return 1;
 }
 
+static int parse_qualified_name(Parser *parser, const char *first_msg,
+                                Token *out_ns, Token *out_name,
+                                SourceSpan *out_span) {
+    const Token *first = parser_expect(parser, TOKEN_IDENTIFIER, first_msg);
+    if (first == NULL)
+        return 0;
+
+    Token ns = {0};
+    Token name = *first;
+    SourceSpan span = span_from_token(first);
+
+    if (!parser_has_line_break(parser) && parser_match(parser, TOKEN_DOT)) {
+        const Token *member = parser_expect(parser, TOKEN_IDENTIFIER,
+                                            "esperado nome do tipo após '.'");
+        if (member == NULL)
+            return 0;
+        ns = *first;
+        name = *member;
+        span = span_merge(span_from_token(first), span_from_token(member));
+    }
+
+    *out_ns = ns;
+    *out_name = name;
+    *out_span = span;
+    return 1;
+}
+
 ASTNode *parse_type(Parser *parser) {
     if (parser == NULL)
         return NULL;
 
-    const Token *name_tok = parser_expect(parser, TOKEN_IDENTIFIER,
-                                          "esperado um tipo");
-    if (name_tok == NULL)
+    Token ns = {0};
+    Token name = {0};
+    SourceSpan span = {0};
+    if (!parse_qualified_name(parser, "esperado um tipo", &ns, &name, &span))
         return NULL;
 
-    ASTNode *type = new_ast_node(AST_TYPE, span_from_token(name_tok));
+    ASTNode *type = new_ast_node(AST_TYPE, span);
     if (type == NULL)
         return NULL;
-    type->as.type.name = *name_tok;
+    type->as.type.namespace_name = ns;
+    type->as.type.name = name;
 
     while (!parser_has_line_break(parser) && parser_match(parser, TOKEN_STAR)) {
         const Token *star_tok = &parser->token_list->items[parser->pos - 1];
@@ -1361,14 +1409,18 @@ ASTNode *parse_struct(Parser *parser) {
 
     ASTNode *base_type = NULL;
     if (parser_match(parser, TOKEN_COLON)) {
-        const Token *base_tok = parser_expect(parser, TOKEN_IDENTIFIER,
-                                              "esperado nome da struct base após ':'");
-        if (base_tok == NULL)
+        Token ns = {0};
+        Token bname = {0};
+        SourceSpan bspan = {0};
+        if (!parse_qualified_name(parser,
+                                  "esperado nome da struct base após ':'",
+                                  &ns, &bname, &bspan))
             return NULL;
-        base_type = new_ast_node(AST_TYPE, span_from_token(base_tok));
+        base_type = new_ast_node(AST_TYPE, bspan);
         if (base_type == NULL)
             return NULL;
-        base_type->as.type.name = *base_tok;
+        base_type->as.type.namespace_name = ns;
+        base_type->as.type.name = bname;
     }
 
     ASTList *fields = NULL;
@@ -1403,9 +1455,12 @@ ASTNode *parse_extension(Parser *parser) {
         return NULL;
 
     const Token *ext_tok = &parser->token_list->items[parser->pos - 1];
-    const Token *name_tok = parser_expect(parser, TOKEN_IDENTIFIER,
-                                          "esperado um nome de struct depois de 'extension'");
-    if (name_tok == NULL)
+    Token ns = {0};
+    Token target_name = {0};
+    SourceSpan target_span = {0};
+    if (!parse_qualified_name(parser,
+                              "esperado um nome de struct depois de 'extension'",
+                              &ns, &target_name, &target_span))
         return NULL;
 
     ASTList *fields = NULL;
@@ -1426,10 +1481,45 @@ ASTNode *parse_extension(Parser *parser) {
         ast_list_destroy(methods);
         return NULL;
     }
-    ext_node->as.extension_decl.target_name = *name_tok;
+    ext_node->as.extension_decl.namespace_name = ns;
+    ext_node->as.extension_decl.target_name = target_name;
     ext_node->as.extension_decl.fields = fields;
     ext_node->as.extension_decl.methods = methods;
     return ext_node;
+}
+
+ASTNode *parse_import(Parser *parser) {
+    if (parser == NULL || !parser_match(parser, TOKEN_KW_IMPORT))
+        return NULL;
+
+    const Token *import_tok = &parser->token_list->items[parser->pos - 1];
+    const Token *path_tok = parser_expect(parser, TOKEN_STRING,
+                                          "esperado caminho do módulo entre aspas após 'import'");
+    if (path_tok == NULL)
+        return NULL;
+
+    Token alias = {0};
+    int has_alias = 0;
+    SourceSpan end_span = span_from_token(path_tok);
+    if (!parser_has_line_break(parser) && parser_match(parser, TOKEN_KW_AS)) {
+        const Token *alias_tok = parser_expect(parser, TOKEN_IDENTIFIER,
+                                               "esperado nome do namespace após 'as'");
+        if (alias_tok == NULL)
+            return NULL;
+        alias = *alias_tok;
+        has_alias = 1;
+        end_span = span_from_token(alias_tok);
+    }
+
+    ASTNode *node = new_ast_node(AST_IMPORT,
+                                 span_merge(span_from_token(import_tok),
+                                            end_span));
+    if (node == NULL)
+        return NULL;
+    node->as.import_stmt.path = *path_tok;
+    node->as.import_stmt.alias = alias;
+    node->as.import_stmt.has_alias = has_alias;
+    return node;
 }
 
 int parse_statement(Parser *parser, ASTNode **out) {
@@ -1534,10 +1624,15 @@ int parse_statement(Parser *parser, ASTNode **out) {
         return 1;
     }
 
-    if (token->kind == TOKEN_KW_STRUCT || token->kind == TOKEN_KW_EXTENSION) {
-        ASTNode *decl = token->kind == TOKEN_KW_STRUCT
-            ? parse_struct(parser)
-            : parse_extension(parser);
+    if (token->kind == TOKEN_KW_STRUCT || token->kind == TOKEN_KW_EXTENSION ||
+        token->kind == TOKEN_KW_IMPORT) {
+        ASTNode *decl = NULL;
+        if (token->kind == TOKEN_KW_STRUCT)
+            decl = parse_struct(parser);
+        else if (token->kind == TOKEN_KW_EXTENSION)
+            decl = parse_extension(parser);
+        else
+            decl = parse_import(parser);
         if (decl == NULL)
             return 0;
         if (!match_statement_end(parser)) {
@@ -1722,6 +1817,15 @@ static int is_cast_ahead(const Parser *parser) {
         return 0;
 
     size_t offset = 2;
+    int is_qualified = 0;
+    const Token *t2 = parser_peek_offset(parser, 2);
+    const Token *t3 = parser_peek_offset(parser, 3);
+    if (t2 != NULL && t2->kind == TOKEN_DOT &&
+        t3 != NULL && t3->kind == TOKEN_IDENTIFIER) {
+        is_qualified = 1;
+        offset = 4;
+    }
+
     size_t star_count = 0;
     for (;;) {
         const Token *tok = parser_peek_offset(parser, offset);
@@ -1757,7 +1861,7 @@ static int is_cast_ahead(const Parser *parser) {
     if (!starts_prefix)
         return 0;
 
-    if (star_count > 0 || is_builtin_type_token(t1))
+    if (star_count > 0 || (!is_qualified && is_builtin_type_token(t1)))
         return 1;
 
     return after->kind == TOKEN_IDENTIFIER ||

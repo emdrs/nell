@@ -17,6 +17,8 @@ static const Keyword keywords[] = {
     { "continue",  TOKEN_KW_CONTINUE },
     { "struct",    TOKEN_KW_STRUCT },
     { "extension", TOKEN_KW_EXTENSION },
+    { "import",    TOKEN_KW_IMPORT },
+    { "as",        TOKEN_KW_AS },
 };
 
 /*================================== LEXER ==================================*/
@@ -297,6 +299,8 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_KW_CONTINUE:   return "KW_CONTINUE";
         case TOKEN_KW_STRUCT:     return "KW_STRUCT";
         case TOKEN_KW_EXTENSION:  return "KW_EXTENSION";
+        case TOKEN_KW_IMPORT:     return "KW_IMPORT";
+        case TOKEN_KW_AS:         return "KW_AS";
         case TOKEN_NAMED_BLOCK:   return "NAMED_BLOCK";
         case TOKEN_PLUS:          return "PLUS";
         case TOKEN_MINUS:         return "MINUS";

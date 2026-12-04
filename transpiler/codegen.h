@@ -23,11 +23,19 @@ struct codegen {
     int oom;
 };
 
+typedef struct {
+    const DiagnosticSource *source;
+    const ASTList *ast;
+} CodegenModuleUnit;
+
 void codegen_init(Codegen *cg, const DiagnosticSource *source,
                   DiagnosticList *diagnostics, NellAPI *api);
 void codegen_clear(Codegen *cg);
 
 int         codegen_generate(Codegen *cg, const ASTList *program);
+int         codegen_generate_modules(Codegen *cg,
+                                     const CodegenModuleUnit *units,
+                                     size_t count);
 const char *codegen_output(const Codegen *cg);
 int         codegen_write_file(const Codegen *cg, const char *path);
 

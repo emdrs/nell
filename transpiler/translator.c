@@ -1,5 +1,6 @@
 #include "blocks/c_block.h"
 #include "codegen.h"
+#include "module.h"
 #include "sema.h"
 #include <errno.h>
 #include <stdio.h>
@@ -46,40 +47,6 @@ static int resolve_path(const char *working_directory, const char *path,
         written = snprintf(out, out_size, "%s/%s", working_directory, path);
 
     return written >= 0 && (size_t)written < out_size;
-}
-
-static char *read_source_file(const char *path, size_t *length) {
-    FILE *file = fopen(path, "rb");
-    if (file == NULL)
-        return NULL;
-
-    if (fseek(file, 0, SEEK_END) != 0) {
-        fclose(file);
-        return NULL;
-    }
-    long file_size = ftell(file);
-    if (file_size < 0 || fseek(file, 0, SEEK_SET) != 0) {
-        fclose(file);
-        return NULL;
-    }
-
-    char *contents = malloc((size_t)file_size + 1);
-    if (contents == NULL) {
-        fclose(file);
-        return NULL;
-    }
-
-    size_t bytes_read = fread(contents, 1, (size_t)file_size, file);
-    if (bytes_read != (size_t)file_size || ferror(file)) {
-        free(contents);
-        fclose(file);
-        return NULL;
-    }
-    fclose(file);
-
-    contents[bytes_read] = '\0';
-    *length = bytes_read;
-    return contents;
 }
 
 int main(int argc, char **argv) {
@@ -157,18 +124,6 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    size_t code_length;
-    char *code = read_source_file(source_path, &code_length);
-    if (code == NULL) {
-        fprintf(stderr, "Erro ao ler '%s': %s\n", source_path, strerror(errno));
-        return 1;
-    }
-
-    DiagnosticSource source = {
-        .path = source_path,
-        .text = code,
-        .length = code_length
-    };
     DiagnosticList diagnostics;
     diagnostics_init(&diagnostics);
 
@@ -178,71 +133,75 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Erro: não foi possível registrar o bloco nomeado '#C'.\n");
         diagnostics_clear(&diagnostics);
         nell_clear(&api);
-        free(code);
         return 1;
     }
 
-    Lexer lexer;
-    lexer_init(&lexer, &source, &diagnostics, &api);
-
-    TokenList token_list;
-    token_list_init(&token_list);
-    if (!lexer_tokenize(&lexer, &token_list)) {
+    ModuleLoader loader;
+    module_loader_init(&loader, working_directory, program_name,
+                       &diagnostics, &api);
+    if (!module_loader_load_root(&loader, source_path) ||
+        loader.emit_count == 0) {
         diagnostics_print(&diagnostics);
-        if (!diagnostics_has_errors(&diagnostics))
-            fprintf(stderr, "Erro: não foi possível alocar a lista de tokens.\n");
-        token_list_free(&token_list);
+        if (loader.oom)
+            fprintf(stderr, "Erro: falha de memória durante o carregamento dos módulos.\n");
+        module_loader_clear(&loader);
         diagnostics_clear(&diagnostics);
         nell_clear(&api);
-        free(code);
         return 1;
     }
 
-    Parser parser;
-    parser_init(&parser, &token_list, &source, &diagnostics, &api);
-
-    ASTList ast;
-    ast_list_init(&ast);
-    if (!parser_parse(&parser, &ast)) {
-        diagnostics_print(&diagnostics);
-        if (!diagnostics_has_errors(&diagnostics))
-            fprintf(stderr, "Erro: falha de memória durante o parsing.\n");
-        ast_list_clear(&ast);
-        token_list_free(&token_list);
+    Module *root = loader.emit_order[loader.emit_count - 1];
+    SemaModuleUnit *sema_units = calloc(loader.emit_count, sizeof *sema_units);
+    CodegenModuleUnit *cg_units = calloc(loader.emit_count, sizeof *cg_units);
+    if (sema_units == NULL || cg_units == NULL) {
+        fprintf(stderr, "Erro: falha de memória ao preparar módulos.\n");
+        free(sema_units);
+        free(cg_units);
+        module_loader_clear(&loader);
         diagnostics_clear(&diagnostics);
         nell_clear(&api);
-        free(code);
         return 1;
+    }
+
+    for (size_t i = 0; i < loader.emit_count; i++) {
+        Module *m = loader.emit_order[i];
+        sema_units[i].module_key = m;
+        sema_units[i].source = &m->source;
+        sema_units[i].ast = &m->ast;
+        sema_units[i].c_prefix = m->c_prefix;
+
+        cg_units[i].source = &m->source;
+        cg_units[i].ast = &m->ast;
     }
 
     Sema sema;
-    if (!sema_init(&sema, &source, &diagnostics, &api) ||
-        !sema_analyze(&sema, &ast)) {
+    if (!sema_init(&sema, &root->source, &diagnostics, &api) ||
+        !sema_analyze_modules(&sema, sema_units, loader.emit_count)) {
         diagnostics_print(&diagnostics);
         if (!diagnostics_has_errors(&diagnostics))
             fprintf(stderr, "Erro: falha de memória durante a análise semântica.\n");
         sema_clear(&sema);
-        ast_list_clear(&ast);
-        token_list_free(&token_list);
+        free(sema_units);
+        free(cg_units);
+        module_loader_clear(&loader);
         diagnostics_clear(&diagnostics);
         nell_clear(&api);
-        free(code);
         return 1;
     }
 
     Codegen codegen;
-    codegen_init(&codegen, &source, &diagnostics, &api);
-    if (!codegen_generate(&codegen, &ast)) {
+    codegen_init(&codegen, &root->source, &diagnostics, &api);
+    if (!codegen_generate_modules(&codegen, cg_units, loader.emit_count)) {
         diagnostics_print(&diagnostics);
         if (!diagnostics_has_errors(&diagnostics))
             fprintf(stderr, "Erro: falha de memória durante a geração de código.\n");
         codegen_clear(&codegen);
         sema_clear(&sema);
-        ast_list_clear(&ast);
-        token_list_free(&token_list);
+        free(sema_units);
+        free(cg_units);
+        module_loader_clear(&loader);
         diagnostics_clear(&diagnostics);
         nell_clear(&api);
-        free(code);
         return 1;
     }
 
@@ -250,11 +209,11 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Erro ao escrever '%s': %s\n", output_path, strerror(errno));
         codegen_clear(&codegen);
         sema_clear(&sema);
-        ast_list_clear(&ast);
-        token_list_free(&token_list);
+        free(sema_units);
+        free(cg_units);
+        module_loader_clear(&loader);
         diagnostics_clear(&diagnostics);
         nell_clear(&api);
-        free(code);
         return 1;
     }
 
@@ -262,11 +221,11 @@ int main(int argc, char **argv) {
 
     codegen_clear(&codegen);
     sema_clear(&sema);
-    ast_list_clear(&ast);
-    token_list_free(&token_list);
+    free(sema_units);
+    free(cg_units);
+    module_loader_clear(&loader);
     diagnostics_clear(&diagnostics);
     nell_clear(&api);
-    free(code);
 
     return 0;
 }

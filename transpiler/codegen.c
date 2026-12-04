@@ -275,6 +275,15 @@ static int emit_token_buf(Codegen *cg, CodegenBuffer *buf, Token token) {
     return buf_append_n(cg, buf, token.text, token.length);
 }
 
+static int emit_prefixed_token_buf(Codegen *cg, CodegenBuffer *buf,
+                                   const char *c_prefix, Token token) {
+    if (c_prefix != NULL && c_prefix[0] != '\0') {
+        if (!buf_append(cg, buf, c_prefix) || !buf_append(cg, buf, "__"))
+            return 0;
+    }
+    return emit_token_buf(cg, buf, token);
+}
+
 static int emit_token(Codegen *cg, Token token) {
     if (cg == NULL)
         return 0;
@@ -301,12 +310,16 @@ static int emit_type_buf(Codegen *cg, CodegenBuffer *buf, SemaType type) {
         case SEMA_TYPE_DOUBLE:
             if (!buf_append(cg, buf, "double")) return 0;
             break;
-        case SEMA_TYPE_NAMED:
+        case SEMA_TYPE_NAMED: {
+            const char *c_prefix = NULL;
             if (type.name.text == NULL || type.name.length == 0)
                 return 0;
-            if (!emit_token_buf(cg, buf, type.name))
+            if (type.struct_decl != NULL && type.struct_decl->kind == AST_STRUCT)
+                c_prefix = type.struct_decl->as.struct_decl.c_prefix;
+            if (!emit_prefixed_token_buf(cg, buf, c_prefix, type.name))
                 return 0;
             break;
+        }
         case SEMA_TYPE_UNRESOLVED:
         case SEMA_TYPE_ERROR:
         default:
@@ -354,19 +367,23 @@ static int emit_func_signature_buf(Codegen *cg, CodegenBuffer *buf,
 
     const ASTNode *owner = node->as.func_decl.owner_struct;
     if (owner != NULL && owner->kind == AST_STRUCT) {
-        if (!emit_token_buf(cg, buf, owner->as.struct_decl.name) ||
-            !buf_append_char(cg, buf, '_'))
+        if (!emit_prefixed_token_buf(cg, buf, owner->as.struct_decl.c_prefix,
+                                     owner->as.struct_decl.name) ||
+            !buf_append_char(cg, buf, '_') ||
+            !emit_token_buf(cg, buf, node->as.func_decl.name))
+            return 0;
+    } else {
+        if (!emit_prefixed_token_buf(cg, buf, node->as.func_decl.c_prefix,
+                                     node->as.func_decl.name))
             return 0;
     }
-
-    if (!emit_token_buf(cg, buf, node->as.func_decl.name))
-        return 0;
     if (!buf_append_char(cg, buf, '('))
         return 0;
 
     size_t c_params = 0;
     if (owner != NULL && owner->kind == AST_STRUCT) {
-        if (!emit_token_buf(cg, buf, owner->as.struct_decl.name) ||
+        if (!emit_prefixed_token_buf(cg, buf, owner->as.struct_decl.c_prefix,
+                                     owner->as.struct_decl.name) ||
             !buf_append(cg, buf, " *self"))
             return 0;
         c_params++;
@@ -534,8 +551,18 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
         case AST_LITERAL:
             return emit_token(cg, node->as.literal.value);
 
-        case AST_IDENTIFIER:
-            return emit_token(cg, node->as.identifier.name);
+        case AST_IDENTIFIER: {
+            const char *c_prefix = NULL;
+            const ASTNode *decl = node->as.identifier.resolved_decl;
+            if (decl != NULL) {
+                if (decl->kind == AST_VARIABLE)
+                    c_prefix = decl->as.variable.c_prefix;
+                else if (decl->kind == AST_FUNC)
+                    c_prefix = decl->as.func_decl.c_prefix;
+            }
+            return emit_prefixed_token_buf(cg, &cg->body, c_prefix,
+                                           node->as.identifier.name);
+        }
 
         case AST_GROUP:
             if (!buf_append_char(cg, &cg->body, '('))
@@ -548,7 +575,9 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
             if (node->as.call.resolved_struct != NULL) {
                 const ASTNode *st = node->as.call.resolved_struct;
                 if (!buf_append_char(cg, &cg->body, '(') ||
-                    !emit_token(cg, st->as.struct_decl.name) ||
+                    !emit_prefixed_token_buf(cg, &cg->body,
+                                             st->as.struct_decl.c_prefix,
+                                             st->as.struct_decl.name) ||
                     !buf_append_char(cg, &cg->body, ')'))
                     return 0;
                 return emit_struct_init_list(cg, st, node->as.call.args);
@@ -563,14 +592,18 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
                 fn->as.func_decl.owner_struct != NULL &&
                 callee != NULL && callee->kind == AST_MEMBER) {
                 const ASTNode *owner = fn->as.func_decl.owner_struct;
-                if (!emit_token(cg, owner->as.struct_decl.name) ||
+                if (!emit_prefixed_token_buf(cg, &cg->body,
+                                             owner->as.struct_decl.c_prefix,
+                                             owner->as.struct_decl.name) ||
                     !buf_append_char(cg, &cg->body, '_') ||
                     !emit_token(cg, fn->as.func_decl.name) ||
                     !buf_append_char(cg, &cg->body, '('))
                     return 0;
                 if (node->as.call.receiver_needs_cast) {
                     if (!buf_append_char(cg, &cg->body, '(') ||
-                        !emit_token(cg, owner->as.struct_decl.name) ||
+                        !emit_prefixed_token_buf(cg, &cg->body,
+                                                 owner->as.struct_decl.c_prefix,
+                                                 owner->as.struct_decl.name) ||
                         !codegen_write(cg, " *)"))
                         return 0;
                 }
@@ -623,6 +656,19 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
         }
 
         case AST_MEMBER:
+            if (node->as.member.resolved_decl != NULL) {
+                const ASTNode *decl = node->as.member.resolved_decl;
+                if (decl->kind == AST_FUNC) {
+                    return emit_prefixed_token_buf(cg, &cg->body,
+                                                   decl->as.func_decl.c_prefix,
+                                                   decl->as.func_decl.name);
+                }
+                if (decl->kind == AST_VARIABLE) {
+                    return emit_prefixed_token_buf(cg, &cg->body,
+                                                   decl->as.variable.c_prefix,
+                                                   decl->as.variable.name);
+                }
+            }
             if (!codegen_emit_expression(cg, node->as.member.object))
                 return 0;
             if (node->as.member.emit_as_arrow) {
@@ -841,17 +887,18 @@ static int emit_struct(Codegen *cg, const ASTNode *node) {
         return 0;
 
     Token name = node->as.struct_decl.name;
+    const char *c_prefix = node->as.struct_decl.c_prefix;
     if (!codegen_write_indent(cg) ||
         !codegen_write(cg, "typedef struct ") ||
-        !emit_token(cg, name) ||
+        !emit_prefixed_token_buf(cg, &cg->body, c_prefix, name) ||
         !codegen_write(cg, " ") ||
-        !emit_token(cg, name) ||
+        !emit_prefixed_token_buf(cg, &cg->body, c_prefix, name) ||
         !codegen_write(cg, ";\n"))
         return 0;
 
     if (!codegen_write_indent(cg) ||
         !codegen_write(cg, "struct ") ||
-        !emit_token(cg, name) ||
+        !emit_prefixed_token_buf(cg, &cg->body, c_prefix, name) ||
         !codegen_write(cg, " {\n"))
         return 0;
 
@@ -859,7 +906,9 @@ static int emit_struct(Codegen *cg, const ASTNode *node) {
     const ASTNode *base = node->as.struct_decl.base_struct;
     if (base != NULL) {
         if (!codegen_write_indent(cg) ||
-            !emit_token(cg, base->as.struct_decl.name) ||
+            !emit_prefixed_token_buf(cg, &cg->body,
+                                     base->as.struct_decl.c_prefix,
+                                     base->as.struct_decl.name) ||
             !codegen_write(cg, " base;\n")) {
             cg->indent--;
             return 0;
@@ -958,7 +1007,8 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
             }
             if (type.pointer_level == 0 && !buf_append_char(cg, &cg->body, ' '))
                 return 0;
-            if (!emit_token(cg, name))
+            if (!emit_prefixed_token_buf(cg, &cg->body,
+                                         node->as.variable.c_prefix, name))
                 return 0;
 
             if (node->as.variable.initializer != NULL) {
@@ -1004,6 +1054,7 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
             return emit_struct(cg, node);
 
         case AST_EXTENSION:
+        case AST_IMPORT:
             return 1;
 
         case AST_RETURN:
@@ -1061,8 +1112,33 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
     }
 }
 
-int codegen_generate(Codegen *cg, const ASTList *program) {
-    if (cg == NULL || program == NULL)
+static int emit_forward_typedef_if_named(Codegen *cg, SemaType t,
+                                         const ASTNode **emitted,
+                                         size_t *emitted_count,
+                                         size_t max_emitted) {
+    if (t.kind != SEMA_TYPE_NAMED || t.struct_decl == NULL ||
+        t.struct_decl->kind != AST_STRUCT)
+        return 1;
+
+    for (size_t i = 0; i < *emitted_count; i++) {
+        if (emitted[i] == t.struct_decl)
+            return 1;
+    }
+    if (*emitted_count < max_emitted)
+        emitted[(*emitted_count)++] = t.struct_decl;
+
+    const char *c_prefix = t.struct_decl->as.struct_decl.c_prefix;
+    Token name = t.struct_decl->as.struct_decl.name;
+    return buf_append(cg, &cg->header, "typedef struct ") &&
+           emit_prefixed_token_buf(cg, &cg->header, c_prefix, name) &&
+           buf_append(cg, &cg->header, " ") &&
+           emit_prefixed_token_buf(cg, &cg->header, c_prefix, name) &&
+           buf_append(cg, &cg->header, ";\n");
+}
+
+int codegen_generate_modules(Codegen *cg, const CodegenModuleUnit *units,
+                             size_t count) {
+    if (cg == NULL || (count > 0 && units == NULL))
         return 0;
 
     buf_reset(&cg->header);
@@ -1073,18 +1149,59 @@ int codegen_generate(Codegen *cg, const ASTList *program) {
     cg->has_error = 0;
     cg->oom = 0;
 
-    for (size_t i = 0; i < program->size && !cg->oom && !cg->has_error; i++) {
-        const ASTNode *node = program->items[i];
-        if (node != NULL && node->kind == AST_FUNC &&
-            node->as.func_decl.needs_prototype) {
-            if (!emit_func_signature_buf(cg, &cg->header, node) ||
-                !buf_append(cg, &cg->header, ";\n"))
+    const DiagnosticSource *orig_source = cg->source;
+    const ASTNode *emitted_typedefs[256];
+    size_t emitted_typedef_count = 0;
+
+    for (size_t u = 0; u < count && !cg->oom && !cg->has_error; u++) {
+        const ASTList *program = units[u].ast;
+        cg->source = units[u].source;
+        for (size_t i = 0; program != NULL && i < program->size &&
+                           !cg->oom && !cg->has_error; i++) {
+            const ASTNode *node = program->items[i];
+            if (node == NULL || node->kind != AST_FUNC ||
+                !node->as.func_decl.needs_prototype)
+                continue;
+            if (!emit_forward_typedef_if_named(
+                    cg, node->as.func_decl.resolved_return_type,
+                    emitted_typedefs, &emitted_typedef_count, 256))
                 break;
+            const ASTList *params = node->as.func_decl.params;
+            for (size_t p = 0; params != NULL && p < params->size; p++) {
+                const ASTNode *param = params->items[p];
+                if (param != NULL &&
+                    !emit_forward_typedef_if_named(
+                        cg, param->resolved_type,
+                        emitted_typedefs, &emitted_typedef_count, 256))
+                    break;
+            }
         }
     }
 
-    for (size_t i = 0; i < program->size && !cg->oom && !cg->has_error; i++)
-        codegen_emit_statement(cg, program->items[i]);
+    for (size_t u = 0; u < count && !cg->oom && !cg->has_error; u++) {
+        const ASTList *program = units[u].ast;
+        cg->source = units[u].source;
+        for (size_t i = 0; program != NULL && i < program->size &&
+                           !cg->oom && !cg->has_error; i++) {
+            const ASTNode *node = program->items[i];
+            if (node != NULL && node->kind == AST_FUNC &&
+                node->as.func_decl.needs_prototype) {
+                if (!emit_func_signature_buf(cg, &cg->header, node) ||
+                    !buf_append(cg, &cg->header, ";\n"))
+                    break;
+            }
+        }
+    }
+
+    for (size_t u = 0; u < count && !cg->oom && !cg->has_error; u++) {
+        const ASTList *program = units[u].ast;
+        cg->source = units[u].source;
+        for (size_t i = 0; program != NULL && i < program->size &&
+                           !cg->oom && !cg->has_error; i++)
+            codegen_emit_statement(cg, program->items[i]);
+    }
+
+    cg->source = orig_source;
 
     if (cg->has_error || cg->oom)
         return 0;
@@ -1105,4 +1222,15 @@ int codegen_generate(Codegen *cg, const ASTList *program) {
         return 0;
 
     return !cg->has_error && !cg->oom;
+}
+
+int codegen_generate(Codegen *cg, const ASTList *program) {
+    if (cg == NULL || program == NULL)
+        return 0;
+
+    CodegenModuleUnit unit = {
+        .source = cg->source,
+        .ast = program
+    };
+    return codegen_generate_modules(cg, &unit, 1);
 }

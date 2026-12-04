@@ -66,8 +66,11 @@ static int token_matches_cstr(const Token *token, const char *text) {
 static int type_equals(SemaType a, SemaType b) {
     if (a.kind != b.kind || a.pointer_level != b.pointer_level)
         return 0;
-    if (a.kind == SEMA_TYPE_NAMED)
+    if (a.kind == SEMA_TYPE_NAMED) {
+        if (a.struct_decl != NULL || b.struct_decl != NULL)
+            return a.struct_decl == b.struct_decl;
         return token_text_equals(&a.name, &b.name);
+    }
     return 1;
 }
 
@@ -98,6 +101,7 @@ void sema_type_format(SemaType type, char *buffer, size_t size) {
 
     const char *base = "<indefinido>";
     size_t base_len = 0;
+    const char *ns_prefix = NULL;
 
     switch (type.kind) {
         case SEMA_TYPE_UNRESOLVED: base = "<indefinido>"; break;
@@ -111,6 +115,9 @@ void sema_type_format(SemaType type, char *buffer, size_t size) {
             if (type.name.text != NULL && type.name.length > 0) {
                 base = type.name.text;
                 base_len = type.name.length;
+                if (type.struct_decl != NULL &&
+                    type.struct_decl->kind == AST_STRUCT)
+                    ns_prefix = type.struct_decl->as.struct_decl.c_prefix;
             } else {
                 base = "<nomeado>";
             }
@@ -122,10 +129,22 @@ void sema_type_format(SemaType type, char *buffer, size_t size) {
 
     size_t pos = 0;
     size_t max_content = size - 1;
-    size_t copy_len = base_len < max_content ? base_len : max_content;
+    if (ns_prefix != NULL && ns_prefix[0] != '\0') {
+        size_t ns_len = strlen(ns_prefix);
+        size_t copy_ns = ns_len < max_content ? ns_len : max_content;
+        if (copy_ns > 0) {
+            memcpy(buffer + pos, ns_prefix, copy_ns);
+            pos += copy_ns;
+        }
+        if (pos < max_content)
+            buffer[pos++] = '.';
+    }
+
+    size_t remain = max_content - pos;
+    size_t copy_len = base_len < remain ? base_len : remain;
     if (copy_len > 0) {
-        memcpy(buffer, base, copy_len);
-        pos = copy_len;
+        memcpy(buffer + pos, base, copy_len);
+        pos += copy_len;
     }
 
     for (unsigned int i = 0; i < type.pointer_level && pos < max_content; i++)
@@ -185,14 +204,49 @@ void sema_clear(Sema *sema) {
     if (sema == NULL)
         return;
 
-    SemaScope *scope = sema->current_scope;
-    while (scope != NULL) {
-        SemaScope *parent = scope->parent;
-        scope_free(scope);
-        scope = parent;
+    while (sema->current_scope != NULL &&
+           sema->current_scope != sema->global_scope) {
+        SemaScope *parent = sema->current_scope->parent;
+        scope_free(sema->current_scope);
+        sema->current_scope = parent;
     }
 
+    int global_owned = 0;
+    for (size_t i = 0; i < sema->owned_scope_count; i++) {
+        if (sema->owned_scopes[i] == sema->global_scope)
+            global_owned = 1;
+        scope_free(sema->owned_scopes[i]);
+    }
+    if (!global_owned)
+        scope_free(sema->global_scope);
+
+    free(sema->owned_scopes);
     memset(sema, 0, sizeof *sema);
+}
+
+static SemaScope *create_owned_scope(Sema *sema) {
+    if (sema == NULL)
+        return NULL;
+
+    if (sema->owned_scope_count == sema->owned_scope_capacity) {
+        size_t new_cap = sema->owned_scope_capacity == 0
+            ? 8 : sema->owned_scope_capacity * 2;
+        SemaScope **next = realloc(sema->owned_scopes, new_cap * sizeof *next);
+        if (next == NULL) {
+            sema->oom = 1;
+            return NULL;
+        }
+        sema->owned_scopes = next;
+        sema->owned_scope_capacity = new_cap;
+    }
+
+    SemaScope *scope = calloc(1, sizeof *scope);
+    if (scope == NULL) {
+        sema->oom = 1;
+        return NULL;
+    }
+    sema->owned_scopes[sema->owned_scope_count++] = scope;
+    return scope;
 }
 
 int sema_push_scope(Sema *sema) {
@@ -230,6 +284,14 @@ static const SemaSymbol *scope_find(const SemaScope *scope, const Token *name) {
             return sym;
     }
     return NULL;
+}
+
+static const SemaSymbol *scope_find_exported(const SemaScope *scope,
+                                             const Token *name) {
+    const SemaSymbol *sym = scope_find(scope, name);
+    if (sym != NULL && sym->is_imported)
+        return NULL;
+    return sym;
 }
 
 const SemaSymbol *sema_lookup_local(const Sema *sema, const Token *name) {
@@ -274,7 +336,9 @@ static int declare_symbol(Sema *sema, SemaSymbolKind kind, Token name,
     symbol->name = name;
     symbol->type = type;
     symbol->declaration = declaration;
+    symbol->namespace_scope = NULL;
     symbol->is_self = 0;
+    symbol->is_imported = 0;
     symbol->next = sema->current_scope->buckets[bucket];
     sema->current_scope->buckets[bucket] = symbol;
     return 1;
@@ -296,8 +360,79 @@ int sema_declare_func(Sema *sema, Token name, SemaType return_type,
 int sema_declare_struct(Sema *sema, Token name, ASTNode *declaration) {
     SemaType type = sema_type_make(SEMA_TYPE_NAMED, 0);
     type.name = name;
+    type.struct_decl = declaration;
     return declare_symbol(sema, SEMA_SYMBOL_STRUCT, name, type, declaration,
                           "struct '%.*s' já foi declarada neste escopo");
+}
+
+static int sema_declare_namespace(Sema *sema, Token alias,
+                                  SemaScope *ns_scope) {
+    if (sema == NULL || sema->current_scope == NULL || alias.text == NULL ||
+        ns_scope == NULL)
+        return 0;
+
+    const SemaSymbol *existing = scope_find(sema->current_scope, &alias);
+    if (existing != NULL) {
+        if (existing->kind == SEMA_SYMBOL_NAMESPACE &&
+            existing->namespace_scope == ns_scope)
+            return 1;
+        sema_report_error(sema, span_from_token(&alias),
+                          existing->kind == SEMA_SYMBOL_NAMESPACE
+                              ? "namespace '%.*s' já foi declarado neste escopo"
+                              : "conflito de nome '%.*s' ao importar namespace",
+                          (int)alias.length, alias.text);
+        return 0;
+    }
+
+    SemaSymbol *symbol = calloc(1, sizeof *symbol);
+    if (symbol == NULL) {
+        sema->oom = 1;
+        return 0;
+    }
+
+    size_t bucket = hash_token(&alias);
+    symbol->kind = SEMA_SYMBOL_NAMESPACE;
+    symbol->name = alias;
+    symbol->type = sema_type_make(SEMA_TYPE_UNRESOLVED, 0);
+    symbol->namespace_scope = ns_scope;
+    symbol->is_imported = 1;
+    symbol->next = sema->current_scope->buckets[bucket];
+    sema->current_scope->buckets[bucket] = symbol;
+    return 1;
+}
+
+static int bind_imported_symbol(Sema *sema, SemaScope *target_scope,
+                                const SemaSymbol *src, SourceSpan err_span) {
+    if (sema == NULL || target_scope == NULL || src == NULL ||
+        src->name.text == NULL)
+        return 0;
+
+    const SemaSymbol *existing = scope_find(target_scope, &src->name);
+    if (existing != NULL) {
+        if (existing->kind == src->kind &&
+            existing->declaration == src->declaration)
+            return 1;
+        sema_report_error(sema, err_span,
+                          "conflito de nome '%.*s' ao importar módulo",
+                          (int)src->name.length, src->name.text);
+        return 0;
+    }
+
+    SemaSymbol *symbol = calloc(1, sizeof *symbol);
+    if (symbol == NULL) {
+        sema->oom = 1;
+        return 0;
+    }
+
+    size_t bucket = hash_token(&src->name);
+    symbol->kind = src->kind;
+    symbol->name = src->name;
+    symbol->type = src->type;
+    symbol->declaration = src->declaration;
+    symbol->is_imported = 1;
+    symbol->next = target_scope->buckets[bucket];
+    target_scope->buckets[bucket] = symbol;
+    return 1;
 }
 
 static int declare_self_symbol(Sema *sema, Token name, SemaType type,
@@ -341,34 +476,89 @@ static SemaType set_resolved(ASTNode *node, SemaType type) {
     return type;
 }
 
+static const SemaSymbol *lookup_maybe_qualified(Sema *sema,
+                                                const Token *ns_tok,
+                                                const Token *name_tok,
+                                                SourceSpan span,
+                                                int *out_reported) {
+    if (out_reported != NULL)
+        *out_reported = 0;
+    if (sema == NULL || name_tok == NULL)
+        return NULL;
+
+    if (ns_tok != NULL && ns_tok->text != NULL && ns_tok->length > 0) {
+        const SemaSymbol *ns_sym = sema_lookup(sema, ns_tok);
+        if (ns_sym == NULL) {
+            sema_report_error(sema, span,
+                              "namespace '%.*s' não declarado",
+                              (int)ns_tok->length, ns_tok->text);
+            if (out_reported != NULL)
+                *out_reported = 1;
+            return NULL;
+        }
+        if (ns_sym->kind != SEMA_SYMBOL_NAMESPACE ||
+            ns_sym->namespace_scope == NULL) {
+            sema_report_error(sema, span,
+                              "'%.*s' não é um namespace",
+                              (int)ns_tok->length, ns_tok->text);
+            if (out_reported != NULL)
+                *out_reported = 1;
+            return NULL;
+        }
+        return scope_find_exported(ns_sym->namespace_scope, name_tok);
+    }
+
+    return sema_lookup(sema, name_tok);
+}
+
 SemaType sema_resolve_type(Sema *sema, ASTNode *type_node) {
     if (sema == NULL || type_node == NULL || type_node->kind != AST_TYPE)
         return sema_type_error();
 
+    Token ns = type_node->as.type.namespace_name;
     Token name = type_node->as.type.name;
     SemaTypeKind kind = SEMA_TYPE_UNRESOLVED;
+    ASTNode *struct_decl = NULL;
+    int reported = 0;
 
-    if (token_matches_cstr(&name, "void"))        kind = SEMA_TYPE_VOID;
-    else if (token_matches_cstr(&name, "char"))   kind = SEMA_TYPE_CHAR;
-    else if (token_matches_cstr(&name, "int"))    kind = SEMA_TYPE_INT;
-    else if (token_matches_cstr(&name, "float"))  kind = SEMA_TYPE_FLOAT;
-    else if (token_matches_cstr(&name, "double")) kind = SEMA_TYPE_DOUBLE;
-
-    if (kind == SEMA_TYPE_UNRESOLVED) {
-        const SemaSymbol *sym = sema_lookup(sema, &name);
-        if (sym != NULL && sym->kind == SEMA_SYMBOL_STRUCT)
-            kind = SEMA_TYPE_NAMED;
+    if (ns.length == 0) {
+        if (token_matches_cstr(&name, "void"))        kind = SEMA_TYPE_VOID;
+        else if (token_matches_cstr(&name, "char"))   kind = SEMA_TYPE_CHAR;
+        else if (token_matches_cstr(&name, "int"))    kind = SEMA_TYPE_INT;
+        else if (token_matches_cstr(&name, "float"))  kind = SEMA_TYPE_FLOAT;
+        else if (token_matches_cstr(&name, "double")) kind = SEMA_TYPE_DOUBLE;
     }
 
     if (kind == SEMA_TYPE_UNRESOLVED) {
-        sema_report_error(sema, type_node->span,
-                          "tipo desconhecido '%.*s'",
-                          (int)name.length, name.text != NULL ? name.text : "");
+        const SemaSymbol *sym =
+            lookup_maybe_qualified(sema, &ns, &name, type_node->span, &reported);
+        if (sym != NULL && sym->kind == SEMA_SYMBOL_STRUCT) {
+            kind = SEMA_TYPE_NAMED;
+            struct_decl = sym->declaration;
+        }
+    }
+
+    if (kind == SEMA_TYPE_UNRESOLVED) {
+        if (!reported) {
+            if (ns.text != NULL && ns.length > 0) {
+                sema_report_error(sema, type_node->span,
+                                  "tipo '%.*s' não encontrado no namespace '%.*s'",
+                                  (int)name.length,
+                                  name.text != NULL ? name.text : "",
+                                  (int)ns.length, ns.text);
+            } else {
+                sema_report_error(sema, type_node->span,
+                                  "tipo desconhecido '%.*s'",
+                                  (int)name.length,
+                                  name.text != NULL ? name.text : "");
+            }
+        }
         return set_resolved(type_node, sema_type_error());
     }
 
     SemaType resolved = sema_type_make(kind, type_node->as.type.pointer_level);
     resolved.name = name;
+    resolved.struct_decl = struct_decl;
     return set_resolved(type_node, resolved);
 }
 
@@ -534,6 +724,16 @@ static void analyze_struct_field_defaults(Sema *sema, const ASTList *fields,
             field->as.field.default_value == NULL)
             continue;
 
+        const DiagnosticSource *prev_source = sema->source;
+        SemaScope *prev_global = sema->global_scope;
+        SemaScope *prev_current = sema->current_scope;
+        if (field->as.field.owner_source != NULL)
+            sema->source = field->as.field.owner_source;
+        if (field->as.field.owner_scope != NULL) {
+            sema->global_scope = field->as.field.owner_scope;
+            sema->current_scope = field->as.field.owner_scope;
+        }
+
         int prev_in_default = sema->in_default_param;
         sema->in_default_param = 1;
         SemaType def_type =
@@ -554,6 +754,10 @@ static void analyze_struct_field_defaults(Sema *sema, const ASTList *fields,
                               fname->text != NULL ? fname->text : "",
                               fbuf);
         }
+
+        sema->source = prev_source;
+        sema->global_scope = prev_global;
+        sema->current_scope = prev_current;
     }
 }
 
@@ -563,6 +767,16 @@ static SemaType analyze_func_body(Sema *sema, ASTNode *node,
         return sema_type_error();
 
     node->as.func_decl.defined = 1;
+
+    const DiagnosticSource *prev_source = sema->source;
+    SemaScope *prev_global = sema->global_scope;
+    SemaScope *prev_current = sema->current_scope;
+    if (node->as.func_decl.owner_source != NULL)
+        sema->source = node->as.func_decl.owner_source;
+    if (node->as.func_decl.owner_scope != NULL) {
+        sema->global_scope = node->as.func_decl.owner_scope;
+        sema->current_scope = node->as.func_decl.owner_scope;
+    }
 
     ASTList *params = node->as.func_decl.params;
     if (params != NULL) {
@@ -594,8 +808,12 @@ static SemaType analyze_func_body(Sema *sema, ASTNode *node,
         }
     }
 
-    if (!sema_push_scope(sema))
+    if (!sema_push_scope(sema)) {
+        sema->source = prev_source;
+        sema->global_scope = prev_global;
+        sema->current_scope = prev_current;
         return set_resolved(node, sema_type_error());
+    }
 
     if (owner_struct != NULL) {
         static const char self_name[] = "self";
@@ -611,6 +829,7 @@ static SemaType analyze_func_body(Sema *sema, ASTNode *node,
         };
         SemaType self_type = sema_type_make(SEMA_TYPE_NAMED, 1);
         self_type.name = owner_struct->as.struct_decl.name;
+        self_type.struct_decl = owner_struct;
         declare_self_symbol(sema, self_tok, self_type, owner_struct);
     }
 
@@ -663,7 +882,57 @@ static SemaType analyze_func_body(Sema *sema, ASTNode *node,
     sema->current_return_type = prev_return_type;
     sema->loop_depth = prev_loop_depth;
     sema_pop_scope(sema);
+    sema->source = prev_source;
+    sema->global_scope = prev_global;
+    sema->current_scope = prev_current;
     return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
+}
+
+static SemaType validate_struct_ctor_call(Sema *sema, ASTNode *call_node,
+                                          ASTNode *callee, ASTNode *st,
+                                          const Token *name, ASTList *args) {
+    size_t arg_count = args != NULL ? args->size : 0;
+    size_t field_count = count_total_struct_fields(st);
+    if (arg_count > field_count) {
+        sema_report_error(sema, call_node->span,
+                          "struct '%.*s' aceita no máximo %zu argumento(s), mas recebeu %zu",
+                          (int)name->length,
+                          name->text != NULL ? name->text : "",
+                          field_count, arg_count);
+        set_resolved(callee, sema_type_error());
+        return set_resolved(call_node, sema_type_error());
+    }
+
+    int arg_error = 0;
+    for (size_t i = 0; i < arg_count; i++) {
+        const ASTNode *field = get_struct_field_at(st, i);
+        SemaType ftype = field != NULL ? field->resolved_type : sema_type_error();
+        SemaType atype = args->items[i]->resolved_type;
+        if (!type_is_error(ftype) && !type_is_error(atype) &&
+            !type_is_assignable(ftype, atype)) {
+            char fbuf[64], abuf[64];
+            sema_type_format(ftype, fbuf, sizeof fbuf);
+            sema_type_format(atype, abuf, sizeof abuf);
+            sema_report_error(sema, args->items[i]->span,
+                              "argumento %zu incompatível para struct '%.*s': esperado '%s', recebido '%s'",
+                              i + 1, (int)name->length,
+                              name->text != NULL ? name->text : "",
+                              fbuf, abuf);
+            arg_error = 1;
+        }
+    }
+
+    if (arg_error) {
+        set_resolved(callee, sema_type_error());
+        return set_resolved(call_node, sema_type_error());
+    }
+
+    call_node->as.call.resolved_struct = st;
+    SemaType st_type = sema_type_make(SEMA_TYPE_NAMED, 0);
+    st_type.name = st->as.struct_decl.name;
+    st_type.struct_decl = st;
+    set_resolved(callee, st_type);
+    return set_resolved(call_node, st_type);
 }
 
 static SemaType validate_call_args(Sema *sema, ASTNode *call_node,
@@ -725,6 +994,8 @@ static SemaType validate_call_args(Sema *sema, ASTNode *call_node,
     }
 
     call_node->as.call.resolved_func = fn;
+    if (callee != NULL && callee->kind == AST_IDENTIFIER)
+        callee->as.identifier.resolved_decl = fn;
     SemaType ret_type = fn->as.func_decl.resolved_return_type;
     set_resolved(callee, ret_type);
     return set_resolved(call_node, ret_type);
@@ -982,12 +1253,7 @@ static SemaType analyze_variable(Sema *sema, ASTNode *node) {
             }
         } else if (var_type.kind == SEMA_TYPE_NAMED &&
                    var_type.pointer_level == 0) {
-            const SemaSymbol *sym = sema_lookup(sema, &var_type.name);
-            if (sym != NULL && sym->kind == SEMA_SYMBOL_STRUCT &&
-                sym->declaration != NULL &&
-                sym->declaration->kind == AST_STRUCT) {
-                node->as.variable.resolved_struct = sym->declaration;
-            }
+            node->as.variable.resolved_struct = var_type.struct_decl;
         }
     } else if (node->as.variable.initializer != NULL) {
         SemaType init_type = analyze_node(sema, node->as.variable.initializer);
@@ -1046,6 +1312,14 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                                   name->text != NULL ? name->text : "");
                 return set_resolved(node, sema_type_error());
             }
+            if (sym->kind == SEMA_SYMBOL_NAMESPACE) {
+                sema_report_error(sema, node->span,
+                                  "namespace '%.*s' não pode ser usado como valor",
+                                  (int)name->length,
+                                  name->text != NULL ? name->text : "");
+                return set_resolved(node, sema_type_error());
+            }
+            node->as.identifier.resolved_decl = sym->declaration;
             return set_resolved(node, sym->type);
         }
 
@@ -1242,6 +1516,57 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             ASTNode *callee = node->as.call.callee;
             if (callee != NULL && callee->kind == AST_MEMBER) {
                 ASTNode *obj = callee->as.member.object;
+                if (obj != NULL && obj->kind == AST_IDENTIFIER) {
+                    const SemaSymbol *ns_sym =
+                        sema_lookup(sema, &obj->as.identifier.name);
+                    if (ns_sym != NULL && ns_sym->kind == SEMA_SYMBOL_NAMESPACE) {
+                        if (callee->as.member.op.kind != TOKEN_DOT) {
+                            sema_report_error(sema, callee->span,
+                                              "operador '->' não pode ser usado em namespace");
+                            set_resolved(callee, sema_type_error());
+                            return set_resolved(node, sema_type_error());
+                        }
+                        const Token *nsname = &obj->as.identifier.name;
+                        const Token *mname = &callee->as.member.member;
+                        const SemaSymbol *msym =
+                            scope_find_exported(ns_sym->namespace_scope, mname);
+                        if (msym == NULL) {
+                            sema_report_error(sema, span_from_token(mname),
+                                              "'%.*s' não encontrado no namespace '%.*s'",
+                                              (int)mname->length,
+                                              mname->text != NULL ? mname->text : "",
+                                              (int)nsname->length,
+                                              nsname->text != NULL ? nsname->text : "");
+                            set_resolved(callee, sema_type_error());
+                            return set_resolved(node, sema_type_error());
+                        }
+                        if (msym->kind == SEMA_SYMBOL_STRUCT &&
+                            msym->declaration != NULL &&
+                            msym->declaration->kind == AST_STRUCT) {
+                            return validate_struct_ctor_call(sema, node, callee,
+                                                             msym->declaration,
+                                                             mname, args);
+                        }
+                        if (msym->kind != SEMA_SYMBOL_FUNC ||
+                            msym->declaration == NULL ||
+                            msym->declaration->kind != AST_FUNC) {
+                            sema_report_error(sema, span_from_token(mname),
+                                              "'%.*s' não é uma função",
+                                              (int)mname->length,
+                                              mname->text != NULL ? mname->text : "");
+                            set_resolved(callee, sema_type_error());
+                            return set_resolved(node, sema_type_error());
+                        }
+
+                        ASTNode *fn = msym->declaration;
+                        if (!fn->as.func_decl.defined || sema->in_default_param)
+                            fn->as.func_decl.needs_prototype = 1;
+                        callee->as.member.resolved_decl = fn;
+                        return validate_call_args(sema, node, callee, fn, mname,
+                                                  args, "função");
+                    }
+                }
+
                 SemaType obj_type = analyze_node(sema, obj);
                 if (type_is_error(obj_type)) {
                     set_resolved(callee, sema_type_error());
@@ -1290,10 +1615,15 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                     return set_resolved(node, sema_type_error());
                 }
 
-                const SemaSymbol *sym = sema_lookup(sema, &obj_type.name);
-                if (sym == NULL || sym->kind != SEMA_SYMBOL_STRUCT ||
-                    sym->declaration == NULL ||
-                    sym->declaration->kind != AST_STRUCT) {
+                ASTNode *st = obj_type.struct_decl;
+                if (st == NULL || st->kind != AST_STRUCT) {
+                    const SemaSymbol *sym = sema_lookup(sema, &obj_type.name);
+                    if (sym != NULL && sym->kind == SEMA_SYMBOL_STRUCT &&
+                        sym->declaration != NULL &&
+                        sym->declaration->kind == AST_STRUCT)
+                        st = sym->declaration;
+                }
+                if (st == NULL) {
                     sema_report_error(sema, callee->span,
                                       "tipo struct '%.*s' não declarado",
                                       (int)obj_type.name.length,
@@ -1304,7 +1634,6 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                     return set_resolved(node, sema_type_error());
                 }
 
-                ASTNode *st = sym->declaration;
                 const Token *mname = &callee->as.member.member;
                 ASTNode *method = find_struct_method_inherited(st, mname);
                 if (method == NULL) {
@@ -1365,49 +1694,8 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             }
             if (sym->kind == SEMA_SYMBOL_STRUCT && sym->declaration != NULL &&
                 sym->declaration->kind == AST_STRUCT) {
-                ASTNode *st = sym->declaration;
-                size_t arg_count = args != NULL ? args->size : 0;
-                size_t field_count = count_total_struct_fields(st);
-                if (arg_count > field_count) {
-                    sema_report_error(sema, node->span,
-                                      "struct '%.*s' aceita no máximo %zu argumento(s), mas recebeu %zu",
-                                      (int)name->length,
-                                      name->text != NULL ? name->text : "",
-                                      field_count, arg_count);
-                    set_resolved(callee, sema_type_error());
-                    return set_resolved(node, sema_type_error());
-                }
-
-                int arg_error = 0;
-                for (size_t i = 0; i < arg_count; i++) {
-                    const ASTNode *field = get_struct_field_at(st, i);
-                    SemaType ftype = field != NULL ? field->resolved_type
-                                                   : sema_type_error();
-                    SemaType atype = args->items[i]->resolved_type;
-                    if (!type_is_error(ftype) && !type_is_error(atype) &&
-                        !type_is_assignable(ftype, atype)) {
-                        char fbuf[64], abuf[64];
-                        sema_type_format(ftype, fbuf, sizeof fbuf);
-                        sema_type_format(atype, abuf, sizeof abuf);
-                        sema_report_error(sema, args->items[i]->span,
-                                          "argumento %zu incompatível para struct '%.*s': esperado '%s', recebido '%s'",
-                                          i + 1, (int)name->length,
-                                          name->text != NULL ? name->text : "",
-                                          fbuf, abuf);
-                        arg_error = 1;
-                    }
-                }
-
-                if (arg_error) {
-                    set_resolved(callee, sema_type_error());
-                    return set_resolved(node, sema_type_error());
-                }
-
-                node->as.call.resolved_struct = st;
-                SemaType st_type = sema_type_make(SEMA_TYPE_NAMED, 0);
-                st_type.name = st->as.struct_decl.name;
-                set_resolved(callee, st_type);
-                return set_resolved(node, st_type);
+                return validate_struct_ctor_call(sema, node, callee,
+                                                 sym->declaration, name, args);
             }
 
             if (sym->kind != SEMA_SYMBOL_FUNC || sym->declaration == NULL ||
@@ -1454,7 +1742,49 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
         }
 
         case AST_MEMBER: {
-            SemaType obj_type = analyze_node(sema, node->as.member.object);
+            ASTNode *obj = node->as.member.object;
+            if (obj != NULL && obj->kind == AST_IDENTIFIER) {
+                const SemaSymbol *ns_sym =
+                    sema_lookup(sema, &obj->as.identifier.name);
+                if (ns_sym != NULL && ns_sym->kind == SEMA_SYMBOL_NAMESPACE) {
+                    if (node->as.member.op.kind != TOKEN_DOT) {
+                        sema_report_error(sema, node->span,
+                                          "operador '->' não pode ser usado em namespace");
+                        return set_resolved(node, sema_type_error());
+                    }
+                    const Token *nsname = &obj->as.identifier.name;
+                    const Token *mname = &node->as.member.member;
+                    const SemaSymbol *msym =
+                        scope_find_exported(ns_sym->namespace_scope, mname);
+                    if (msym == NULL) {
+                        sema_report_error(sema, span_from_token(mname),
+                                          "'%.*s' não encontrado no namespace '%.*s'",
+                                          (int)mname->length,
+                                          mname->text != NULL ? mname->text : "",
+                                          (int)nsname->length,
+                                          nsname->text != NULL ? nsname->text : "");
+                        return set_resolved(node, sema_type_error());
+                    }
+                    if (msym->kind == SEMA_SYMBOL_FUNC) {
+                        sema_report_error(sema, node->span,
+                                          "função '%.*s' deve ser chamada com '()'",
+                                          (int)mname->length,
+                                          mname->text != NULL ? mname->text : "");
+                        return set_resolved(node, sema_type_error());
+                    }
+                    if (msym->kind == SEMA_SYMBOL_STRUCT) {
+                        sema_report_error(sema, node->span,
+                                          "tipo struct '%.*s' não pode ser usado como valor",
+                                          (int)mname->length,
+                                          mname->text != NULL ? mname->text : "");
+                        return set_resolved(node, sema_type_error());
+                    }
+                    node->as.member.resolved_decl = msym->declaration;
+                    return set_resolved(node, msym->type);
+                }
+            }
+
+            SemaType obj_type = analyze_node(sema, obj);
             if (type_is_error(obj_type))
                 return set_resolved(node, sema_type_error());
 
@@ -1487,9 +1817,15 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 return set_resolved(node, sema_type_error());
             }
 
-            const SemaSymbol *sym = sema_lookup(sema, &obj_type.name);
-            if (sym == NULL || sym->kind != SEMA_SYMBOL_STRUCT ||
-                sym->declaration == NULL || sym->declaration->kind != AST_STRUCT) {
+            const ASTNode *st = obj_type.struct_decl;
+            if (st == NULL || st->kind != AST_STRUCT) {
+                const SemaSymbol *sym = sema_lookup(sema, &obj_type.name);
+                if (sym != NULL && sym->kind == SEMA_SYMBOL_STRUCT &&
+                    sym->declaration != NULL &&
+                    sym->declaration->kind == AST_STRUCT)
+                    st = sym->declaration;
+            }
+            if (st == NULL) {
                 sema_report_error(sema, node->span,
                                   "tipo struct '%.*s' não declarado",
                                   (int)obj_type.name.length,
@@ -1499,12 +1835,12 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
 
             unsigned int base_depth = 0;
             const ASTNode *field =
-                find_struct_field_with_depth(sym->declaration,
+                find_struct_field_with_depth(st,
                                              &node->as.member.member,
                                              &base_depth);
             if (field == NULL) {
                 const Token *mname = &node->as.member.member;
-                if (find_struct_method_inherited(sym->declaration, mname) != NULL) {
+                if (find_struct_method_inherited(st, mname) != NULL) {
                     sema_report_error(sema, span_from_token(mname),
                                       "método '%.*s' da struct '%.*s' deve ser chamado com '()'",
                                       (int)mname->length,
@@ -1571,6 +1907,14 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             }
             return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
 
+        case AST_IMPORT:
+            if (sema->current_scope != sema->global_scope) {
+                sema_report_error(sema, node->span,
+                                  "declaração de import só é permitida no escopo global");
+                return set_resolved(node, sema_type_error());
+            }
+            return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
+
         case AST_OPERATOR:
             if (node->as.operator.left == NULL &&
                 node->as.operator.right != NULL)
@@ -1599,10 +1943,12 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
     }
 }
 
-static void predeclare_struct_name(Sema *sema, ASTNode *node) {
+static void predeclare_struct_name(Sema *sema, ASTNode *node,
+                                   const char *c_prefix) {
     if (sema == NULL || node == NULL || node->kind != AST_STRUCT || sema->oom)
         return;
 
+    node->as.struct_decl.c_prefix = c_prefix;
     if (!sema_declare_struct(sema, node->as.struct_decl.name, node))
         node->as.struct_decl.duplicate = 1;
 }
@@ -1616,13 +1962,26 @@ static void predeclare_struct_base(Sema *sema, ASTNode *node) {
     if (base_type == NULL)
         return;
 
+    const Token *ns = &base_type->as.type.namespace_name;
     const Token *bname = &base_type->as.type.name;
-    const SemaSymbol *sym = sema_lookup(sema, bname);
+    int reported = 0;
+    const SemaSymbol *sym =
+        lookup_maybe_qualified(sema, ns, bname, base_type->span, &reported);
     if (sym == NULL) {
-        sema_report_error(sema, base_type->span,
-                          "struct base '%.*s' não declarada",
-                          (int)bname->length,
-                          bname->text != NULL ? bname->text : "");
+        if (!reported) {
+            if (ns->text != NULL && ns->length > 0) {
+                sema_report_error(sema, base_type->span,
+                                  "struct base '%.*s' não declarada no namespace '%.*s'",
+                                  (int)bname->length,
+                                  bname->text != NULL ? bname->text : "",
+                                  (int)ns->length, ns->text);
+            } else {
+                sema_report_error(sema, base_type->span,
+                                  "struct base '%.*s' não declarada",
+                                  (int)bname->length,
+                                  bname->text != NULL ? bname->text : "");
+            }
+        }
         set_resolved(base_type, sema_type_error());
         return;
     }
@@ -1674,6 +2033,16 @@ static void check_struct_inheritance_cycles(Sema *sema, ASTNode *node) {
 }
 
 static void resolve_struct_field_type(Sema *sema, ASTNode *field) {
+    const DiagnosticSource *prev_source = sema->source;
+    SemaScope *prev_global = sema->global_scope;
+    SemaScope *prev_current = sema->current_scope;
+    if (field->as.field.owner_source != NULL)
+        sema->source = field->as.field.owner_source;
+    if (field->as.field.owner_scope != NULL) {
+        sema->global_scope = field->as.field.owner_scope;
+        sema->current_scope = field->as.field.owner_scope;
+    }
+
     const Token *fname = &field->as.field.name;
     SemaType ftype = sema_resolve_type(sema, field->as.field.declared_type);
     if (ftype.kind == SEMA_TYPE_VOID && ftype.pointer_level == 0) {
@@ -1684,6 +2053,10 @@ static void resolve_struct_field_type(Sema *sema, ASTNode *field) {
         ftype = sema_type_error();
     }
     set_resolved(field, ftype);
+
+    sema->source = prev_source;
+    sema->global_scope = prev_global;
+    sema->current_scope = prev_current;
 }
 
 static void predeclare_struct_fields(Sema *sema, ASTNode *node) {
@@ -1700,6 +2073,10 @@ static void predeclare_struct_fields(Sema *sema, ASTNode *node) {
         ASTNode *field = fields->items[i];
         if (field == NULL || field->kind != AST_FIELD)
             continue;
+
+        const DiagnosticSource *prev_source = sema->source;
+        if (field->as.field.owner_source != NULL)
+            sema->source = field->as.field.owner_source;
 
         const Token *fname = &field->as.field.name;
         if (base != NULL) {
@@ -1729,6 +2106,7 @@ static void predeclare_struct_fields(Sema *sema, ASTNode *node) {
             }
         }
 
+        sema->source = prev_source;
         resolve_struct_field_type(sema, field);
     }
 }
@@ -1763,11 +2141,14 @@ static int struct_contains_target(const Sema *sema, const ASTNode *target,
             continue;
         SemaType ftype = field->resolved_type;
         if (ftype.kind == SEMA_TYPE_NAMED && ftype.pointer_level == 0) {
-            const SemaSymbol *sym = sema_lookup(sema, &ftype.name);
-            if (sym != NULL && sym->kind == SEMA_SYMBOL_STRUCT &&
-                sym->declaration != NULL &&
-                struct_contains_target(sema, target, sym->declaration,
-                                       stack, depth + 1))
+            const ASTNode *dep = ftype.struct_decl;
+            if (dep == NULL) {
+                const SemaSymbol *sym = sema_lookup(sema, &ftype.name);
+                if (sym != NULL && sym->kind == SEMA_SYMBOL_STRUCT)
+                    dep = sym->declaration;
+            }
+            if (dep != NULL &&
+                struct_contains_target(sema, target, dep, stack, depth + 1))
                 return 1;
         }
     }
@@ -1784,11 +2165,19 @@ static void check_struct_field_cycle(Sema *sema, const ASTNode *owner_struct,
     if (ftype.kind != SEMA_TYPE_NAMED || ftype.pointer_level != 0)
         return;
 
-    const SemaSymbol *sym = sema_lookup(sema, &ftype.name);
+    const ASTNode *dep = ftype.struct_decl;
+    if (dep == NULL) {
+        const SemaSymbol *sym = sema_lookup(sema, &ftype.name);
+        if (sym != NULL && sym->kind == SEMA_SYMBOL_STRUCT)
+            dep = sym->declaration;
+    }
     const ASTNode *stack[64];
-    if (sym != NULL && sym->kind == SEMA_SYMBOL_STRUCT &&
-        sym->declaration != NULL &&
-        struct_contains_target(sema, owner_struct, sym->declaration, stack, 0)) {
+    if (dep != NULL &&
+        struct_contains_target(sema, owner_struct, dep, stack, 0)) {
+        const DiagnosticSource *prev_source = sema->source;
+        if (field->as.field.owner_source != NULL)
+            sema->source = field->as.field.owner_source;
+
         const Token *fname = &field->as.field.name;
         const Token *sname = &owner_struct->as.struct_decl.name;
         sema_report_error(sema, field->span,
@@ -1798,6 +2187,7 @@ static void check_struct_field_cycle(Sema *sema, const ASTNode *owner_struct,
                           (int)sname->length,
                           sname->text != NULL ? sname->text : "");
         set_resolved(field, sema_type_error());
+        sema->source = prev_source;
     }
 }
 
@@ -1872,6 +2262,16 @@ static void predeclare_struct_methods(Sema *sema, ASTNode *node) {
         if (method == NULL || method->kind != AST_FUNC)
             continue;
 
+        const DiagnosticSource *prev_source = sema->source;
+        SemaScope *prev_global = sema->global_scope;
+        SemaScope *prev_current = sema->current_scope;
+        if (method->as.func_decl.owner_source != NULL)
+            sema->source = method->as.func_decl.owner_source;
+        if (method->as.func_decl.owner_scope != NULL) {
+            sema->global_scope = method->as.func_decl.owner_scope;
+            sema->current_scope = method->as.func_decl.owner_scope;
+        }
+
         method->as.func_decl.owner_struct = node;
         const Token *mname = &method->as.func_decl.name;
 
@@ -1901,6 +2301,10 @@ static void predeclare_struct_methods(Sema *sema, ASTNode *node) {
         }
 
         predeclare_func_signature(sema, method);
+
+        sema->source = prev_source;
+        sema->global_scope = prev_global;
+        sema->current_scope = prev_current;
     }
 }
 
@@ -1908,13 +2312,26 @@ static void merge_extension_decl(Sema *sema, ASTNode *node) {
     if (sema == NULL || node == NULL || node->kind != AST_EXTENSION || sema->oom)
         return;
 
+    const Token *ns = &node->as.extension_decl.namespace_name;
     const Token *tname = &node->as.extension_decl.target_name;
-    const SemaSymbol *sym = sema_lookup(sema, tname);
+    int reported = 0;
+    const SemaSymbol *sym =
+        lookup_maybe_qualified(sema, ns, tname, span_from_token(tname), &reported);
     if (sym == NULL) {
-        sema_report_error(sema, span_from_token(tname),
-                          "struct '%.*s' não declarada para extension",
-                          (int)tname->length,
-                          tname->text != NULL ? tname->text : "");
+        if (!reported) {
+            if (ns->text != NULL && ns->length > 0) {
+                sema_report_error(sema, span_from_token(tname),
+                                  "struct '%.*s' não declarada no namespace '%.*s'",
+                                  (int)tname->length,
+                                  tname->text != NULL ? tname->text : "",
+                                  (int)ns->length, ns->text);
+            } else {
+                sema_report_error(sema, span_from_token(tname),
+                                  "struct '%.*s' não declarada para extension",
+                                  (int)tname->length,
+                                  tname->text != NULL ? tname->text : "");
+            }
+        }
         set_resolved(node, sema_type_error());
         return;
     }
@@ -1935,6 +2352,8 @@ static void merge_extension_decl(Sema *sema, ASTNode *node) {
             ASTNode *field = ext_fields->items[i];
             if (field == NULL)
                 continue;
+            field->as.field.owner_source = sema->source;
+            field->as.field.owner_scope = sema->global_scope;
             if (!ast_list_push(target->as.struct_decl.fields, field)) {
                 sema->oom = 1;
                 return;
@@ -1949,6 +2368,9 @@ static void merge_extension_decl(Sema *sema, ASTNode *node) {
             ASTNode *method = ext_methods->items[i];
             if (method == NULL)
                 continue;
+            method->as.func_decl.owner_source = sema->source;
+            method->as.func_decl.owner_scope = sema->global_scope;
+            method->as.func_decl.c_prefix = target->as.struct_decl.c_prefix;
             if (!ast_list_push(target->as.struct_decl.methods, method)) {
                 sema->oom = 1;
                 return;
@@ -1958,10 +2380,13 @@ static void merge_extension_decl(Sema *sema, ASTNode *node) {
     }
 }
 
-static void predeclare_function(Sema *sema, ASTNode *node) {
+static void predeclare_function(Sema *sema, ASTNode *node, const char *c_prefix) {
     if (sema == NULL || node == NULL || node->kind != AST_FUNC || sema->oom)
         return;
 
+    node->as.func_decl.c_prefix = c_prefix;
+    node->as.func_decl.owner_source = sema->source;
+    node->as.func_decl.owner_scope = sema->global_scope;
     predeclare_func_signature(sema, node);
 
     if (!sema_declare_func(sema, node->as.func_decl.name,
@@ -1969,54 +2394,201 @@ static void predeclare_function(Sema *sema, ASTNode *node) {
         node->as.func_decl.duplicate = 1;
 }
 
+static const SemaModuleUnit *find_unit_by_key(const SemaModuleUnit *units,
+                                              size_t count,
+                                              const void *module_key) {
+    if (module_key == NULL)
+        return NULL;
+    for (size_t i = 0; i < count; i++) {
+        if (units[i].module_key == module_key)
+            return &units[i];
+    }
+    return NULL;
+}
+
+static void bind_module_imports(Sema *sema, const SemaModuleUnit *unit,
+                                const SemaModuleUnit *units, size_t count,
+                                SemaSymbolKind filter_kind, int bind_aliases) {
+    if (unit->ast == NULL || unit->scope == NULL)
+        return;
+
+    sema->source = unit->source;
+    sema->global_scope = unit->scope;
+    sema->current_scope = unit->scope;
+
+    for (size_t i = 0; i < unit->ast->size && !sema->oom; i++) {
+        const ASTNode *stmt = unit->ast->items[i];
+        if (stmt == NULL || stmt->kind != AST_IMPORT)
+            continue;
+
+        const SemaModuleUnit *dep =
+            find_unit_by_key(units, count, stmt->as.import_stmt.resolved_module);
+        if (dep == NULL || dep->scope == NULL)
+            continue;
+
+        if (stmt->as.import_stmt.has_alias) {
+            if (bind_aliases)
+                sema_declare_namespace(sema, stmt->as.import_stmt.alias,
+                                       dep->scope);
+            continue;
+        }
+
+        if (bind_aliases)
+            continue;
+
+        SourceSpan err_span = span_from_token(&stmt->as.import_stmt.path);
+        for (size_t b = 0; b < SEMA_SCOPE_BUCKET_COUNT && !sema->oom; b++) {
+            for (const SemaSymbol *sym = dep->scope->buckets[b]; sym != NULL;
+                 sym = sym->next) {
+                if (sym->is_imported || sym->kind != filter_kind)
+                    continue;
+                bind_imported_symbol(sema, unit->scope, sym, err_span);
+            }
+        }
+    }
+}
+
+int sema_analyze_modules(Sema *sema, SemaModuleUnit *units, size_t count) {
+    if (sema == NULL || (count > 0 && units == NULL))
+        return 0;
+
+    const DiagnosticSource *orig_source = sema->source;
+    SemaScope *orig_global = sema->global_scope;
+    SemaScope *orig_current = sema->current_scope;
+
+    for (size_t u = 0; u < count && !sema->oom; u++) {
+        units[u].scope = create_owned_scope(sema);
+    }
+
+    for (size_t u = 0; u < count && !sema->oom; u++) {
+        sema->source = units[u].source;
+        sema->global_scope = units[u].scope;
+        sema->current_scope = units[u].scope;
+        ASTList *ast = units[u].ast;
+        for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
+            if (ast->items[i] != NULL && ast->items[i]->kind == AST_STRUCT)
+                predeclare_struct_name(sema, ast->items[i], units[u].c_prefix);
+        }
+    }
+
+    for (size_t u = 0; u < count && !sema->oom; u++)
+        bind_module_imports(sema, &units[u], units, count, SEMA_SYMBOL_STRUCT, 1);
+
+    for (size_t u = 0; u < count && !sema->oom; u++)
+        bind_module_imports(sema, &units[u], units, count, SEMA_SYMBOL_STRUCT, 0);
+
+    for (size_t u = 0; u < count && !sema->oom; u++) {
+        sema->source = units[u].source;
+        sema->global_scope = units[u].scope;
+        sema->current_scope = units[u].scope;
+        ASTList *ast = units[u].ast;
+        for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
+            if (ast->items[i] != NULL && ast->items[i]->kind == AST_FUNC)
+                predeclare_function(sema, ast->items[i], units[u].c_prefix);
+        }
+    }
+
+    for (size_t u = 0; u < count && !sema->oom; u++)
+        bind_module_imports(sema, &units[u], units, count, SEMA_SYMBOL_FUNC, 0);
+
+    for (size_t u = 0; u < count && !sema->oom; u++) {
+        sema->source = units[u].source;
+        sema->global_scope = units[u].scope;
+        sema->current_scope = units[u].scope;
+        ASTList *ast = units[u].ast;
+        for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
+            if (ast->items[i] != NULL && ast->items[i]->kind == AST_STRUCT)
+                predeclare_struct_base(sema, ast->items[i]);
+        }
+    }
+
+    for (size_t u = 0; u < count && !sema->oom; u++) {
+        sema->source = units[u].source;
+        sema->global_scope = units[u].scope;
+        sema->current_scope = units[u].scope;
+        ASTList *ast = units[u].ast;
+        for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
+            if (ast->items[i] != NULL && ast->items[i]->kind == AST_STRUCT)
+                check_struct_inheritance_cycles(sema, ast->items[i]);
+        }
+    }
+
+    for (size_t u = 0; u < count && !sema->oom; u++) {
+        sema->source = units[u].source;
+        sema->global_scope = units[u].scope;
+        sema->current_scope = units[u].scope;
+        ASTList *ast = units[u].ast;
+        for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
+            if (ast->items[i] != NULL && ast->items[i]->kind == AST_EXTENSION)
+                merge_extension_decl(sema, ast->items[i]);
+        }
+    }
+
+    for (size_t u = 0; u < count && !sema->oom; u++) {
+        sema->source = units[u].source;
+        sema->global_scope = units[u].scope;
+        sema->current_scope = units[u].scope;
+        ASTList *ast = units[u].ast;
+        for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
+            if (ast->items[i] != NULL && ast->items[i]->kind == AST_STRUCT)
+                predeclare_struct_fields(sema, ast->items[i]);
+        }
+    }
+
+    for (size_t u = 0; u < count && !sema->oom; u++) {
+        sema->source = units[u].source;
+        sema->global_scope = units[u].scope;
+        sema->current_scope = units[u].scope;
+        ASTList *ast = units[u].ast;
+        for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
+            if (ast->items[i] != NULL && ast->items[i]->kind == AST_STRUCT)
+                check_struct_cycles(sema, ast->items[i]);
+        }
+    }
+
+    for (size_t u = 0; u < count && !sema->oom; u++) {
+        sema->source = units[u].source;
+        sema->global_scope = units[u].scope;
+        sema->current_scope = units[u].scope;
+        ASTList *ast = units[u].ast;
+        for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
+            if (ast->items[i] != NULL && ast->items[i]->kind == AST_STRUCT)
+                predeclare_struct_methods(sema, ast->items[i]);
+        }
+    }
+
+    for (size_t u = 0; u < count && !sema->oom; u++) {
+        bind_module_imports(sema, &units[u], units, count, SEMA_SYMBOL_VAR, 0);
+        sema->source = units[u].source;
+        sema->global_scope = units[u].scope;
+        sema->current_scope = units[u].scope;
+        ASTList *ast = units[u].ast;
+        for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
+            ASTNode *stmt = ast->items[i];
+            if (stmt != NULL && stmt->kind == AST_VARIABLE)
+                stmt->as.variable.c_prefix = units[u].c_prefix;
+            analyze_node(sema, stmt);
+        }
+    }
+
+    sema->source = orig_source;
+    sema->global_scope = orig_global;
+    sema->current_scope = orig_current;
+    return !sema->has_error && !sema->oom;
+}
+
 int sema_analyze(Sema *sema, ASTList *program) {
     if (sema == NULL || program == NULL)
         return 0;
 
-    for (size_t i = 0; i < program->size && !sema->oom; i++) {
-        if (program->items[i] != NULL && program->items[i]->kind == AST_STRUCT)
-            predeclare_struct_name(sema, program->items[i]);
-    }
-
-    for (size_t i = 0; i < program->size && !sema->oom; i++) {
-        if (program->items[i] != NULL && program->items[i]->kind == AST_FUNC)
-            predeclare_function(sema, program->items[i]);
-    }
-
-    for (size_t i = 0; i < program->size && !sema->oom; i++) {
-        if (program->items[i] != NULL && program->items[i]->kind == AST_STRUCT)
-            predeclare_struct_base(sema, program->items[i]);
-    }
-
-    for (size_t i = 0; i < program->size && !sema->oom; i++) {
-        if (program->items[i] != NULL && program->items[i]->kind == AST_STRUCT)
-            check_struct_inheritance_cycles(sema, program->items[i]);
-    }
-
-    for (size_t i = 0; i < program->size && !sema->oom; i++) {
-        if (program->items[i] != NULL && program->items[i]->kind == AST_EXTENSION)
-            merge_extension_decl(sema, program->items[i]);
-    }
-
-    for (size_t i = 0; i < program->size && !sema->oom; i++) {
-        if (program->items[i] != NULL && program->items[i]->kind == AST_STRUCT)
-            predeclare_struct_fields(sema, program->items[i]);
-    }
-
-    for (size_t i = 0; i < program->size && !sema->oom; i++) {
-        if (program->items[i] != NULL && program->items[i]->kind == AST_STRUCT)
-            check_struct_cycles(sema, program->items[i]);
-    }
-
-    for (size_t i = 0; i < program->size && !sema->oom; i++) {
-        if (program->items[i] != NULL && program->items[i]->kind == AST_STRUCT)
-            predeclare_struct_methods(sema, program->items[i]);
-    }
-
-    for (size_t i = 0; i < program->size && !sema->oom; i++)
-        analyze_node(sema, program->items[i]);
-
-    return !sema->has_error && !sema->oom;
+    SemaModuleUnit unit = {
+        .module_key = NULL,
+        .source = sema->source,
+        .ast = program,
+        .c_prefix = NULL,
+        .scope = NULL
+    };
+    return sema_analyze_modules(sema, &unit, 1);
 }
 
 void sema_show(const Sema *sema) {

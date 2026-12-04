@@ -1,0 +1,8 @@
+import "c1.nell" as c1
+
+func pong(n: int) -> int {
+    if n <= 0 {
+        return 0
+    }
+    return c1.ping(n - 1) + 1
+}

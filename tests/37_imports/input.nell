@@ -1,0 +1,14 @@
+import "lib.nell"
+import "helper"
+import "sub/calc.nell"
+import "lib.nell"
+
+func main() -> int {
+    var c := Caixa(7)
+    if c.dobro() != 14 { return 1 }
+    if soma_lib(2, 3) != 5 { return 2 }
+    if triplo(4) != 12 { return 3 }
+    if calc(4) != 15 { return 4 }
+    if FATOR != 3 { return 5 }
+    return 0
+}
