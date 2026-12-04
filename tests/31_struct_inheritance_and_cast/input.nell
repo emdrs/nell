@@ -1,0 +1,71 @@
+struct Base {
+    x: int = 1
+
+    func get_x() -> int {
+        return self.x
+    }
+
+    func set_x(v: int) {
+        self.x = v
+    }
+}
+
+struct Derived: Base {
+    y: int = 10
+
+    func soma() -> int {
+        return self.x + self.y
+    }
+}
+
+struct Grand: Derived {
+    z: int
+
+    func total() -> int {
+        return self.soma() + self.z
+    }
+}
+
+func unsafe_example(b: Base) -> Derived {
+    return (Derived) b
+}
+
+func main() -> int {
+    var d := Derived(5, 15)
+    if d.x != 5 { return 1 }
+    if d.y != 15 { return 2 }
+    if d.get_x() != 5 { return 3 }
+
+    d.set_x(7)
+    if d.soma() != 22 { return 4 }
+
+    var base: Base* = (Base *) &d
+    if base->x != 7 { return 5 }
+    base->set_x(9)
+    if d.x != 9 { return 6 }
+
+    var back: Derived* = (Derived *) base
+    if back->soma() != 24 { return 7 }
+
+    var b_copy := (Base) d
+    if b_copy.x != 9 { return 8 }
+
+    var d_from_ptr := (Derived) (*base)
+    if d_from_ptr.soma() != 24 { return 9 }
+
+    var g := Grand(2, 3, 4)
+    if g.x != 2 { return 10 }
+    if g.total() != 9 { return 11 }
+    if g.get_x() != 2 { return 12 }
+
+    var n: int = (int) 3.9
+    var doubled := (n) * 2
+    if doubled != 6 { return 13 }
+
+    var b_tmp := Base(11)
+    if 0 {
+        var u := unsafe_example(b_tmp)
+        (void) u
+    }
+    return 0
+}

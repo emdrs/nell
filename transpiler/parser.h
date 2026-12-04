@@ -29,6 +29,7 @@ enum {
     AST_STRUCT,
     AST_FIELD,
     AST_MEMBER,
+    AST_CAST,
     AST_CUSTOM,
     AST_USER_BASE = 256
 };
@@ -110,6 +111,7 @@ struct ast_node {
             const struct ast_node *resolved_func;   /* AST_FUNC não pertencente */
             const struct ast_node *resolved_struct; /* AST_STRUCT não pertencente */
             int receiver_is_pointer;
+            int receiver_needs_cast;
         } call;
         struct {
             Token name;
@@ -118,6 +120,8 @@ struct ast_node {
         } field;
         struct {
             Token name;
+            struct ast_node *base_type;          /* AST_TYPE ou NULL */
+            const struct ast_node *base_struct;  /* AST_STRUCT não pertencente */
             ASTList *fields;  /* lista de AST_FIELD */
             ASTList *methods; /* lista de AST_FUNC */
             int duplicate;
@@ -127,7 +131,13 @@ struct ast_node {
             Token op;     /* TOKEN_DOT ou TOKEN_ARROW */
             Token member; /* TOKEN_IDENTIFIER */
             int emit_as_arrow;
+            unsigned int base_depth;
         } member;
+        struct {
+            struct ast_node *target_type; /* AST_TYPE */
+            struct ast_node *expression;
+            int struct_value_cast;
+        } cast;
         struct {
             const NamedBlock *block;
             void *data;

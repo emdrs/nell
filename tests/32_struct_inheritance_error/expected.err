@@ -1,0 +1,5 @@
+erro[semantica]: struct base 'NaoExiste' não declarada
+erro[semantica]: ciclo de herança detectado envolvendo a struct 'C1'
+erro[semantica]: campo 'base' é reservado em structs com herança
+erro[semantica]: campo 'x' já foi definido na struct base
+erro[semantica]: não é possível converter 'BaseOk' para 'int'

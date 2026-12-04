@@ -1,0 +1,23 @@
+struct Falta: NaoExiste {
+    x: int
+}
+
+struct C1: C2 {
+    a: int
+}
+
+struct C2: C1 {
+    b: int
+}
+
+struct BaseOk {
+    x: int
+}
+
+struct SubBad: BaseOk {
+    base: int
+    x: int
+}
+
+var b := BaseOk(1)
+var bad_cast := (int) b

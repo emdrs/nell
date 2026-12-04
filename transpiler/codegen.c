@@ -407,43 +407,78 @@ static int emit_func_signature_buf(Codegen *cg, CodegenBuffer *buf,
     return buf_append_char(cg, buf, ')');
 }
 
-static int emit_struct_init_list(Codegen *cg, const ASTNode *st,
-                                 const ASTList *args) {
-    if (cg == NULL || st == NULL || st->kind != AST_STRUCT)
+static int struct_has_any_default(const ASTNode *st, unsigned int depth) {
+    if (st == NULL || st->kind != AST_STRUCT || depth >= 64)
         return 0;
 
-    const ASTList *fields = st->as.struct_decl.fields;
-    size_t field_count = fields != NULL ? fields->size : 0;
-    size_t arg_count = args != NULL ? args->size : 0;
+    if (st->as.struct_decl.base_struct != NULL &&
+        struct_has_any_default(st->as.struct_decl.base_struct, depth + 1))
+        return 1;
 
-    int has_any = 0;
-    for (size_t i = 0; i < field_count; i++) {
-        const ASTNode *field = fields->items[i];
-        if (i < arg_count ||
-            (field != NULL && field->kind == AST_FIELD &&
-             field->as.field.default_value != NULL)) {
-            has_any = 1;
-            break;
+    const ASTList *fields = st->as.struct_decl.fields;
+    if (fields != NULL) {
+        for (size_t i = 0; i < fields->size; i++) {
+            const ASTNode *field = fields->items[i];
+            if (field != NULL && field->kind == AST_FIELD &&
+                field->as.field.default_value != NULL)
+                return 1;
         }
     }
+    return 0;
+}
 
-    if (!has_any)
-        return codegen_write(cg, "{0}");
+static size_t count_struct_fields_cg(const ASTNode *st, unsigned int depth) {
+    if (st == NULL || st->kind != AST_STRUCT || depth >= 64)
+        return 0;
+
+    size_t count = st->as.struct_decl.fields != NULL
+        ? st->as.struct_decl.fields->size
+        : 0;
+    if (st->as.struct_decl.base_struct != NULL)
+        count += count_struct_fields_cg(st->as.struct_decl.base_struct,
+                                         depth + 1);
+    return count;
+}
+
+static int emit_struct_init_list_at(Codegen *cg, const ASTNode *st,
+                                    const ASTList *args, size_t *arg_pos,
+                                    unsigned int depth) {
+    if (cg == NULL || st == NULL || st->kind != AST_STRUCT || depth >= 64)
+        return 0;
+
+    size_t arg_count = args != NULL ? args->size : 0;
+    const ASTNode *base = st->as.struct_decl.base_struct;
+    size_t base_fields = base != NULL ? count_struct_fields_cg(base, depth + 1)
+                                      : 0;
+    int emit_base = base != NULL &&
+                    ((base_fields > 0 && *arg_pos < arg_count) ||
+                     struct_has_any_default(base, depth + 1));
 
     if (!codegen_write(cg, "{ "))
         return 0;
 
     size_t emitted = 0;
+    if (emit_base) {
+        if (!codegen_write(cg, ".base = ") ||
+            !emit_struct_init_list_at(cg, base, args, arg_pos, depth + 1))
+            return 0;
+        emitted++;
+    }
+
+    const ASTList *fields = st->as.struct_decl.fields;
+    size_t field_count = fields != NULL ? fields->size : 0;
     for (size_t i = 0; i < field_count; i++) {
         const ASTNode *field = fields->items[i];
         if (field == NULL || field->kind != AST_FIELD)
             continue;
 
         const ASTNode *val = NULL;
-        if (i < arg_count)
-            val = args->items[i];
-        else if (field->as.field.default_value != NULL)
+        if (*arg_pos < arg_count) {
+            val = args->items[*arg_pos];
+            (*arg_pos)++;
+        } else if (field->as.field.default_value != NULL) {
             val = field->as.field.default_value;
+        }
 
         if (val == NULL)
             continue;
@@ -459,6 +494,20 @@ static int emit_struct_init_list(Codegen *cg, const ASTNode *st,
     }
 
     return codegen_write(cg, " }");
+}
+
+static int emit_struct_init_list(Codegen *cg, const ASTNode *st,
+                                 const ASTList *args) {
+    if (cg == NULL || st == NULL || st->kind != AST_STRUCT)
+        return 0;
+
+    size_t arg_count = args != NULL ? args->size : 0;
+    size_t total_fields = count_struct_fields_cg(st, 0);
+    if ((total_fields == 0 || arg_count == 0) && !struct_has_any_default(st, 0))
+        return codegen_write(cg, "{0}");
+
+    size_t arg_pos = 0;
+    return emit_struct_init_list_at(cg, st, args, &arg_pos, 0);
 }
 
 static int needs_unary_space(TokenKind op_kind, const ASTNode *right) {
@@ -519,6 +568,12 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
                     !emit_token(cg, fn->as.func_decl.name) ||
                     !buf_append_char(cg, &cg->body, '('))
                     return 0;
+                if (node->as.call.receiver_needs_cast) {
+                    if (!buf_append_char(cg, &cg->body, '(') ||
+                        !emit_token(cg, owner->as.struct_decl.name) ||
+                        !codegen_write(cg, " *)"))
+                        return 0;
+                }
                 if (!node->as.call.receiver_is_pointer &&
                     !buf_append_char(cg, &cg->body, '&'))
                     return 0;
@@ -576,7 +631,25 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
             } else if (!emit_token(cg, node->as.member.op)) {
                 return 0;
             }
+            for (unsigned int i = 0; i < node->as.member.base_depth; i++) {
+                if (!codegen_write(cg, "base."))
+                    return 0;
+            }
             return emit_token(cg, node->as.member.member);
+
+        case AST_CAST:
+            if (node->as.cast.struct_value_cast) {
+                if (!codegen_write(cg, "*(") ||
+                    !codegen_emit_type(cg, node->resolved_type) ||
+                    !codegen_write(cg, " *)&"))
+                    return 0;
+                return codegen_emit_expression(cg, node->as.cast.expression);
+            }
+            if (!buf_append_char(cg, &cg->body, '(') ||
+                !codegen_emit_type(cg, node->resolved_type) ||
+                !buf_append_char(cg, &cg->body, ')'))
+                return 0;
+            return codegen_emit_expression(cg, node->as.cast.expression);
 
         case AST_OPERATOR: {
             const ASTNode *left = node->as.operator.left;
@@ -783,14 +856,24 @@ static int emit_struct(Codegen *cg, const ASTNode *node) {
         return 0;
 
     cg->indent++;
+    const ASTNode *base = node->as.struct_decl.base_struct;
+    if (base != NULL) {
+        if (!codegen_write_indent(cg) ||
+            !emit_token(cg, base->as.struct_decl.name) ||
+            !codegen_write(cg, " base;\n")) {
+            cg->indent--;
+            return 0;
+        }
+    }
+
     const ASTList *fields = node->as.struct_decl.fields;
-    if (fields == NULL || fields->size == 0) {
+    if (base == NULL && (fields == NULL || fields->size == 0)) {
         if (!codegen_write_indent(cg) ||
             !codegen_write(cg, "char _nell_empty;\n")) {
             cg->indent--;
             return 0;
         }
-    } else {
+    } else if (fields != NULL) {
         for (size_t i = 0; i < fields->size; i++) {
             const ASTNode *field = fields->items[i];
             if (field == NULL || field->kind != AST_FIELD)
@@ -943,6 +1026,7 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
         case AST_GROUP:
         case AST_CALL:
         case AST_MEMBER:
+        case AST_CAST:
             if (!codegen_write_indent(cg))
                 return 0;
             if (!codegen_emit_expression(cg, node))

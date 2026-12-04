@@ -372,8 +372,8 @@ SemaType sema_resolve_type(Sema *sema, ASTNode *type_node) {
     return set_resolved(type_node, resolved);
 }
 
-static ASTNode *find_struct_field(const ASTNode *struct_node,
-                                  const Token *field_name) {
+static ASTNode *find_own_struct_field(const ASTNode *struct_node,
+                                      const Token *field_name) {
     if (struct_node == NULL || struct_node->kind != AST_STRUCT ||
         field_name == NULL || struct_node->as.struct_decl.fields == NULL)
         return NULL;
@@ -388,20 +388,93 @@ static ASTNode *find_struct_field(const ASTNode *struct_node,
     return NULL;
 }
 
-static ASTNode *find_struct_method(const ASTNode *struct_node,
-                                   const Token *method_name) {
-    if (struct_node == NULL || struct_node->kind != AST_STRUCT ||
-        method_name == NULL || struct_node->as.struct_decl.methods == NULL)
-        return NULL;
-
-    const ASTList *methods = struct_node->as.struct_decl.methods;
-    for (size_t i = 0; i < methods->size; i++) {
-        ASTNode *method = methods->items[i];
-        if (method != NULL && method->kind == AST_FUNC &&
-            token_text_equals(&method->as.func_decl.name, method_name))
-            return method;
+static ASTNode *find_struct_field_with_depth(const ASTNode *struct_node,
+                                             const Token *field_name,
+                                             unsigned int *out_depth) {
+    const ASTNode *cur = struct_node;
+    unsigned int depth = 0;
+    while (cur != NULL && cur->kind == AST_STRUCT && depth < 64) {
+        ASTNode *field = find_own_struct_field(cur, field_name);
+        if (field != NULL) {
+            if (out_depth != NULL)
+                *out_depth = depth;
+            return field;
+        }
+        cur = cur->as.struct_decl.base_struct;
+        depth++;
     }
     return NULL;
+}
+
+static ASTNode *find_struct_field(const ASTNode *struct_node,
+                                  const Token *field_name) {
+    return find_struct_field_with_depth(struct_node, field_name, NULL);
+}
+
+static ASTNode *find_struct_method_inherited(const ASTNode *struct_node,
+                                             const Token *method_name) {
+    const ASTNode *cur = struct_node;
+    unsigned int depth = 0;
+    while (cur != NULL && cur->kind == AST_STRUCT && depth < 64) {
+        if (cur->as.struct_decl.methods != NULL && method_name != NULL) {
+            const ASTList *methods = cur->as.struct_decl.methods;
+            for (size_t i = 0; i < methods->size; i++) {
+                ASTNode *method = methods->items[i];
+                if (method != NULL && method->kind == AST_FUNC &&
+                    token_text_equals(&method->as.func_decl.name, method_name))
+                    return method;
+            }
+        }
+        cur = cur->as.struct_decl.base_struct;
+        depth++;
+    }
+    return NULL;
+}
+
+static size_t count_total_struct_fields_depth(const ASTNode *struct_node,
+                                              unsigned int depth) {
+    if (struct_node == NULL || struct_node->kind != AST_STRUCT || depth >= 64)
+        return 0;
+
+    size_t count = struct_node->as.struct_decl.fields != NULL
+        ? struct_node->as.struct_decl.fields->size
+        : 0;
+    if (struct_node->as.struct_decl.base_struct != NULL) {
+        count += count_total_struct_fields_depth(
+            struct_node->as.struct_decl.base_struct, depth + 1);
+    }
+    return count;
+}
+
+static size_t count_total_struct_fields(const ASTNode *struct_node) {
+    return count_total_struct_fields_depth(struct_node, 0);
+}
+
+static const ASTNode *get_struct_field_at_depth(const ASTNode *struct_node,
+                                                size_t index,
+                                                unsigned int depth) {
+    if (struct_node == NULL || struct_node->kind != AST_STRUCT || depth >= 64)
+        return NULL;
+
+    size_t base_count = struct_node->as.struct_decl.base_struct != NULL
+        ? count_total_struct_fields_depth(
+              struct_node->as.struct_decl.base_struct, depth + 1)
+        : 0;
+    if (index < base_count) {
+        return get_struct_field_at_depth(
+            struct_node->as.struct_decl.base_struct, index, depth + 1);
+    }
+
+    const ASTList *fields = struct_node->as.struct_decl.fields;
+    size_t local_idx = index - base_count;
+    if (fields == NULL || local_idx >= fields->size)
+        return NULL;
+    return fields->items[local_idx];
+}
+
+static const ASTNode *get_struct_field_at(const ASTNode *struct_node,
+                                          size_t index) {
+    return get_struct_field_at_depth(struct_node, index, 0);
 }
 
 static int is_self_expr(const Sema *sema, const ASTNode *expr) {
@@ -1189,7 +1262,7 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
 
                 ASTNode *st = sym->declaration;
                 const Token *mname = &callee->as.member.member;
-                ASTNode *method = find_struct_method(st, mname);
+                ASTNode *method = find_struct_method_inherited(st, mname);
                 if (method == NULL) {
                     if (find_struct_field(st, mname) != NULL) {
                         sema_report_error(sema, span_from_token(mname),
@@ -1223,6 +1296,8 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                     method->as.func_decl.needs_prototype = 1;
 
                 node->as.call.receiver_is_pointer = receiver_is_pointer;
+                if (method->as.func_decl.owner_struct != st)
+                    node->as.call.receiver_needs_cast = 1;
                 return validate_call_args(sema, node, callee, method, mname,
                                           args, "método");
             }
@@ -1247,9 +1322,8 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             if (sym->kind == SEMA_SYMBOL_STRUCT && sym->declaration != NULL &&
                 sym->declaration->kind == AST_STRUCT) {
                 ASTNode *st = sym->declaration;
-                ASTList *fields = st->as.struct_decl.fields;
                 size_t arg_count = args != NULL ? args->size : 0;
-                size_t field_count = fields != NULL ? fields->size : 0;
+                size_t field_count = count_total_struct_fields(st);
                 if (arg_count > field_count) {
                     sema_report_error(sema, node->span,
                                       "struct '%.*s' aceita no máximo %zu argumento(s), mas recebeu %zu",
@@ -1262,7 +1336,9 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
 
                 int arg_error = 0;
                 for (size_t i = 0; i < arg_count; i++) {
-                    SemaType ftype = fields->items[i]->resolved_type;
+                    const ASTNode *field = get_struct_field_at(st, i);
+                    SemaType ftype = field != NULL ? field->resolved_type
+                                                   : sema_type_error();
                     SemaType atype = args->items[i]->resolved_type;
                     if (!type_is_error(ftype) && !type_is_error(atype) &&
                         !type_is_assignable(ftype, atype)) {
@@ -1406,11 +1482,14 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 return set_resolved(node, sema_type_error());
             }
 
+            unsigned int base_depth = 0;
             const ASTNode *field =
-                find_struct_field(sym->declaration, &node->as.member.member);
+                find_struct_field_with_depth(sym->declaration,
+                                             &node->as.member.member,
+                                             &base_depth);
             if (field == NULL) {
                 const Token *mname = &node->as.member.member;
-                if (find_struct_method(sym->declaration, mname) != NULL) {
+                if (find_struct_method_inherited(sym->declaration, mname) != NULL) {
                     sema_report_error(sema, span_from_token(mname),
                                       "método '%.*s' da struct '%.*s' deve ser chamado com '()'",
                                       (int)mname->length,
@@ -1432,7 +1511,41 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 return set_resolved(node, sema_type_error());
             }
 
+            node->as.member.base_depth = base_depth;
             return set_resolved(node, field->resolved_type);
+        }
+
+        case AST_CAST: {
+            SemaType target = sema_resolve_type(sema, node->as.cast.target_type);
+            SemaType expr_type = analyze_node(sema, node->as.cast.expression);
+            if (type_is_error(target) || type_is_error(expr_type))
+                return set_resolved(node, sema_type_error());
+
+            if (target.kind == SEMA_TYPE_VOID && target.pointer_level == 0)
+                return set_resolved(node, target);
+
+            if (type_is_scalar(target) && type_is_scalar(expr_type))
+                return set_resolved(node, target);
+
+            if (target.kind == SEMA_TYPE_NAMED && target.pointer_level == 0 &&
+                expr_type.kind == SEMA_TYPE_NAMED &&
+                expr_type.pointer_level == 0) {
+                if (!is_addressable_receiver(node->as.cast.expression)) {
+                    sema_report_error(sema, node->as.cast.expression->span,
+                                      "cast para struct por valor exige operando endereçável");
+                    return set_resolved(node, sema_type_error());
+                }
+                node->as.cast.struct_value_cast = 1;
+                return set_resolved(node, target);
+            }
+
+            char tbuf[64], ebuf[64];
+            sema_type_format(expr_type, ebuf, sizeof ebuf);
+            sema_type_format(target, tbuf, sizeof tbuf);
+            sema_report_error(sema, node->span,
+                              "não é possível converter '%s' para '%s'",
+                              ebuf, tbuf);
+            return set_resolved(node, sema_type_error());
         }
 
         case AST_OPERATOR:
@@ -1471,6 +1584,72 @@ static void predeclare_struct_name(Sema *sema, ASTNode *node) {
         node->as.struct_decl.duplicate = 1;
 }
 
+static void predeclare_struct_base(Sema *sema, ASTNode *node) {
+    if (sema == NULL || node == NULL || node->kind != AST_STRUCT ||
+        node->as.struct_decl.duplicate || sema->oom)
+        return;
+
+    ASTNode *base_type = node->as.struct_decl.base_type;
+    if (base_type == NULL)
+        return;
+
+    const Token *bname = &base_type->as.type.name;
+    const SemaSymbol *sym = sema_lookup(sema, bname);
+    if (sym == NULL) {
+        sema_report_error(sema, base_type->span,
+                          "struct base '%.*s' não declarada",
+                          (int)bname->length,
+                          bname->text != NULL ? bname->text : "");
+        set_resolved(base_type, sema_type_error());
+        return;
+    }
+    if (sym->kind != SEMA_SYMBOL_STRUCT || sym->declaration == NULL ||
+        sym->declaration->kind != AST_STRUCT) {
+        sema_report_error(sema, base_type->span,
+                          "'%.*s' não é uma struct",
+                          (int)bname->length,
+                          bname->text != NULL ? bname->text : "");
+        set_resolved(base_type, sema_type_error());
+        return;
+    }
+
+    sema_resolve_type(sema, base_type);
+    node->as.struct_decl.base_struct = sym->declaration;
+}
+
+static void check_struct_inheritance_cycles(Sema *sema, ASTNode *node) {
+    if (sema == NULL || node == NULL || node->kind != AST_STRUCT ||
+        node->as.struct_decl.duplicate ||
+        node->as.struct_decl.base_struct == NULL || sema->oom)
+        return;
+
+    const ASTNode *visited[64];
+    size_t count = 0;
+    const ASTNode *cur = node->as.struct_decl.base_struct;
+    while (cur != NULL && cur->kind == AST_STRUCT) {
+        if (cur == node) {
+            const Token *sname = &node->as.struct_decl.name;
+            SourceSpan span = node->as.struct_decl.base_type != NULL
+                ? node->as.struct_decl.base_type->span
+                : node->span;
+            sema_report_error(sema, span,
+                              "ciclo de herança detectado envolvendo a struct '%.*s'",
+                              (int)sname->length,
+                              sname->text != NULL ? sname->text : "");
+            node->as.struct_decl.base_struct = NULL;
+            return;
+        }
+        for (size_t i = 0; i < count; i++) {
+            if (visited[i] == cur)
+                return;
+        }
+        if (count >= 64)
+            return;
+        visited[count++] = cur;
+        cur = cur->as.struct_decl.base_struct;
+    }
+}
+
 static void predeclare_struct_fields(Sema *sema, ASTNode *node) {
     if (sema == NULL || node == NULL || node->kind != AST_STRUCT ||
         node->as.struct_decl.duplicate || sema->oom)
@@ -1480,16 +1659,29 @@ static void predeclare_struct_fields(Sema *sema, ASTNode *node) {
     if (fields == NULL)
         return;
 
+    const ASTNode *base = node->as.struct_decl.base_struct;
     for (size_t i = 0; i < fields->size && !sema->oom; i++) {
         ASTNode *field = fields->items[i];
         if (field == NULL || field->kind != AST_FIELD)
             continue;
 
+        const Token *fname = &field->as.field.name;
+        if (base != NULL) {
+            if (token_matches_cstr(fname, "base")) {
+                sema_report_error(sema, span_from_token(fname),
+                                  "campo 'base' é reservado em structs com herança");
+            } else if (find_struct_field(base, fname) != NULL) {
+                sema_report_error(sema, span_from_token(fname),
+                                  "campo '%.*s' já foi definido na struct base",
+                                  (int)fname->length,
+                                  fname->text != NULL ? fname->text : "");
+            }
+        }
+
         for (size_t j = 0; j < i; j++) {
             const ASTNode *prev = fields->items[j];
             if (prev != NULL && prev->kind == AST_FIELD &&
-                token_text_equals(&prev->as.field.name, &field->as.field.name)) {
-                const Token *fname = &field->as.field.name;
+                token_text_equals(&prev->as.field.name, fname)) {
                 const Token *sname = &node->as.struct_decl.name;
                 sema_report_error(sema, span_from_token(fname),
                                   "campo '%.*s' duplicado na struct '%.*s'",
@@ -1503,7 +1695,6 @@ static void predeclare_struct_fields(Sema *sema, ASTNode *node) {
 
         SemaType ftype = sema_resolve_type(sema, field->as.field.declared_type);
         if (ftype.kind == SEMA_TYPE_VOID && ftype.pointer_level == 0) {
-            const Token *fname = &field->as.field.name;
             sema_report_error(sema, field->as.field.declared_type->span,
                               "campo '%.*s' não pode ter tipo 'void'",
                               (int)fname->length,
@@ -1527,6 +1718,12 @@ static int struct_contains_target(const Sema *sema, const ASTNode *target,
             return 0;
     }
     stack[depth] = current;
+
+    if (current->as.struct_decl.base_struct != NULL &&
+        struct_contains_target(sema, target,
+                               current->as.struct_decl.base_struct,
+                               stack, depth + 1))
+        return 1;
 
     const ASTList *fields = current->as.struct_decl.fields;
     if (fields == NULL)
@@ -1691,6 +1888,16 @@ int sema_analyze(Sema *sema, ASTList *program) {
     for (size_t i = 0; i < program->size && !sema->oom; i++) {
         if (program->items[i] != NULL && program->items[i]->kind == AST_STRUCT)
             predeclare_struct_name(sema, program->items[i]);
+    }
+
+    for (size_t i = 0; i < program->size && !sema->oom; i++) {
+        if (program->items[i] != NULL && program->items[i]->kind == AST_STRUCT)
+            predeclare_struct_base(sema, program->items[i]);
+    }
+
+    for (size_t i = 0; i < program->size && !sema->oom; i++) {
+        if (program->items[i] != NULL && program->items[i]->kind == AST_STRUCT)
+            check_struct_inheritance_cycles(sema, program->items[i]);
     }
 
     for (size_t i = 0; i < program->size && !sema->oom; i++) {

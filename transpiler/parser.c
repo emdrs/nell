@@ -107,14 +107,23 @@ void ast_node_clear(ASTNode *node) {
             node->as.field.default_value = NULL;
             break;
         case AST_STRUCT:
+            ast_node_destroy(node->as.struct_decl.base_type);
             ast_list_destroy(node->as.struct_decl.fields);
             ast_list_destroy(node->as.struct_decl.methods);
+            node->as.struct_decl.base_type = NULL;
+            node->as.struct_decl.base_struct = NULL;
             node->as.struct_decl.fields = NULL;
             node->as.struct_decl.methods = NULL;
             break;
         case AST_MEMBER:
             ast_node_destroy(node->as.member.object);
             node->as.member.object = NULL;
+            break;
+        case AST_CAST:
+            ast_node_destroy(node->as.cast.target_type);
+            ast_node_destroy(node->as.cast.expression);
+            node->as.cast.target_type = NULL;
+            node->as.cast.expression = NULL;
             break;
         case AST_LITERAL:
         case AST_IDENTIFIER:
@@ -199,6 +208,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_STRUCT:     fputs("AST_STRUCT", stdout);     break;
         case AST_FIELD:      fputs("AST_FIELD", stdout);      break;
         case AST_MEMBER:     fputs("AST_MEMBER", stdout);     break;
+        case AST_CAST:       fputs("AST_CAST", stdout);       break;
         case AST_CUSTOM:     fputs("AST_CUSTOM", stdout);     break;
         default:
             if (node->kind >= AST_USER_BASE)
@@ -297,11 +307,16 @@ void ast_node_show(const ASTNode *node, size_t depth) {
             ast_node_show(node->as.field.default_value, depth + 1);
             break;
         case AST_STRUCT:
+            ast_node_show(node->as.struct_decl.base_type, depth + 1);
             ast_list_show(node->as.struct_decl.fields, depth + 1);
             ast_list_show(node->as.struct_decl.methods, depth + 1);
             break;
         case AST_MEMBER:
             ast_node_show(node->as.member.object, depth + 1);
+            break;
+        case AST_CAST:
+            ast_node_show(node->as.cast.target_type, depth + 1);
+            ast_node_show(node->as.cast.expression, depth + 1);
             break;
         default:
             break;
@@ -1157,17 +1172,34 @@ ASTNode *parse_struct(Parser *parser) {
     if (name_tok == NULL)
         return NULL;
 
+    ASTNode *base_type = NULL;
+    if (parser_match(parser, TOKEN_COLON)) {
+        const Token *base_tok = parser_expect(parser, TOKEN_IDENTIFIER,
+                                              "esperado nome da struct base após ':'");
+        if (base_tok == NULL)
+            return NULL;
+        base_type = new_ast_node(AST_TYPE, span_from_token(base_tok));
+        if (base_type == NULL)
+            return NULL;
+        base_type->as.type.name = *base_tok;
+    }
+
     if (parser_expect(parser, TOKEN_LBRACE,
-                      "esperado '{' para abrir o corpo da struct") == NULL)
+                      "esperado '{' para abrir o corpo da struct") == NULL) {
+        ast_node_destroy(base_type);
         return NULL;
+    }
 
     ASTList *fields = malloc(sizeof *fields);
-    if (fields == NULL)
+    if (fields == NULL) {
+        ast_node_destroy(base_type);
         return NULL;
+    }
     ast_list_init(fields);
 
     ASTList *methods = malloc(sizeof *methods);
     if (methods == NULL) {
+        ast_node_destroy(base_type);
         ast_list_destroy(fields);
         return NULL;
     }
@@ -1207,6 +1239,7 @@ ASTNode *parse_struct(Parser *parser) {
             }
             if (!ast_list_push(methods, method)) {
                 ast_node_destroy(method);
+                ast_node_destroy(base_type);
                 ast_list_destroy(fields);
                 ast_list_destroy(methods);
                 parser->level--;
@@ -1294,6 +1327,7 @@ ASTNode *parse_struct(Parser *parser) {
         if (field == NULL) {
             ast_node_destroy(default_value);
             ast_node_destroy(field_type);
+            ast_node_destroy(base_type);
             ast_list_destroy(fields);
             ast_list_destroy(methods);
             parser->level--;
@@ -1305,6 +1339,7 @@ ASTNode *parse_struct(Parser *parser) {
 
         if (!ast_list_push(fields, field)) {
             ast_node_destroy(field);
+            ast_node_destroy(base_type);
             ast_list_destroy(fields);
             ast_list_destroy(methods);
             parser->level--;
@@ -1316,6 +1351,7 @@ ASTNode *parse_struct(Parser *parser) {
     const Token *rbrace = parser_expect(parser, TOKEN_RBRACE,
                                         "esperado '}' para fechar a struct");
     if (rbrace == NULL) {
+        ast_node_destroy(base_type);
         ast_list_destroy(fields);
         ast_list_destroy(methods);
         return NULL;
@@ -1325,11 +1361,13 @@ ASTNode *parse_struct(Parser *parser) {
                                         span_merge(span_from_token(struct_tok),
                                                    span_from_token(rbrace)));
     if (struct_node == NULL) {
+        ast_node_destroy(base_type);
         ast_list_destroy(fields);
         ast_list_destroy(methods);
         return NULL;
     }
     struct_node->as.struct_decl.name = *name_tok;
+    struct_node->as.struct_decl.base_type = base_type;
     struct_node->as.struct_decl.fields = fields;
     struct_node->as.struct_decl.methods = methods;
     return struct_node;
@@ -1598,6 +1636,117 @@ static ASTNode *parse_group(Parser *parser) {
     return group;
 }
 
+static int is_builtin_type_token(const Token *tok) {
+    if (tok == NULL || tok->kind != TOKEN_IDENTIFIER || tok->text == NULL)
+        return 0;
+
+    static const char *const builtins[] = {
+        "void", "char", "int", "float", "double"
+    };
+    for (size_t i = 0; i < sizeof builtins / sizeof builtins[0]; i++) {
+        size_t len = strlen(builtins[i]);
+        if (tok->length == len && memcmp(tok->text, builtins[i], len) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+static int is_cast_ahead(const Parser *parser) {
+    const Token *lparen = parser_peek_offset(parser, 0);
+    if (lparen == NULL || lparen->kind != TOKEN_LPAREN)
+        return 0;
+
+    const Token *t1 = parser_peek_offset(parser, 1);
+    if (t1 == NULL || t1->kind != TOKEN_IDENTIFIER)
+        return 0;
+
+    size_t offset = 2;
+    size_t star_count = 0;
+    for (;;) {
+        const Token *tok = parser_peek_offset(parser, offset);
+        if (tok == NULL || tok->kind != TOKEN_STAR)
+            break;
+        star_count++;
+        offset++;
+    }
+
+    const Token *rparen = parser_peek_offset(parser, offset);
+    if (rparen == NULL || rparen->kind != TOKEN_RPAREN)
+        return 0;
+
+    const Token *after = parser_peek_offset(parser, offset + 1);
+    if (after == NULL || after->kind == TOKEN_EOF)
+        return 0;
+    if (parser->group_depth == 0 && after->line > rparen->line)
+        return 0;
+
+    int starts_prefix =
+        after->kind == TOKEN_IDENTIFIER ||
+        after->kind == TOKEN_INT ||
+        after->kind == TOKEN_FLOAT ||
+        after->kind == TOKEN_STRING ||
+        after->kind == TOKEN_LPAREN ||
+        after->kind == TOKEN_NOT ||
+        after->kind == TOKEN_AMPERSAND ||
+        after->kind == TOKEN_PLUS ||
+        after->kind == TOKEN_MINUS ||
+        after->kind == TOKEN_STAR ||
+        after->kind == TOKEN_INCREMENT ||
+        after->kind == TOKEN_DECREMENT;
+    if (!starts_prefix)
+        return 0;
+
+    if (star_count > 0 || is_builtin_type_token(t1))
+        return 1;
+
+    return after->kind == TOKEN_IDENTIFIER ||
+           after->kind == TOKEN_INT ||
+           after->kind == TOKEN_FLOAT ||
+           after->kind == TOKEN_STRING ||
+           after->kind == TOKEN_LPAREN ||
+           after->kind == TOKEN_NOT ||
+           after->kind == TOKEN_AMPERSAND;
+}
+
+static ASTNode *parse_cast(Parser *parser) {
+    if (parser == NULL || !parser_match(parser, TOKEN_LPAREN))
+        return NULL;
+
+    const Token *lparen = &parser->token_list->items[parser->pos - 1];
+    parser->group_depth++;
+    ASTNode *target_type = parse_type(parser);
+    if (target_type == NULL) {
+        parser->group_depth--;
+        return NULL;
+    }
+
+    const Token *rparen = parser_expect(parser, TOKEN_RPAREN,
+                                        "esperado ')' no cast");
+    parser->group_depth--;
+    if (rparen == NULL) {
+        ast_node_destroy(target_type);
+        return NULL;
+    }
+
+    ASTNode *expr = parse_expression_prec(parser, 60);
+    if (expr == NULL) {
+        ast_node_destroy(target_type);
+        return NULL;
+    }
+
+    ASTNode *cast = new_ast_node(AST_CAST,
+                                 span_merge(span_from_token(lparen),
+                                            expr->span));
+    if (cast == NULL) {
+        ast_node_destroy(target_type);
+        ast_node_destroy(expr);
+        return NULL;
+    }
+    cast->as.cast.target_type = target_type;
+    cast->as.cast.expression = expr;
+    return cast;
+}
+
 static ASTNode *parse_prefix(Parser *parser) {
     const Token *token = parser_peek(parser);
     if (token == NULL) {
@@ -1605,8 +1754,11 @@ static ASTNode *parse_prefix(Parser *parser) {
         return NULL;
     }
 
-    if (token->kind == TOKEN_LPAREN)
+    if (token->kind == TOKEN_LPAREN) {
+        if (is_cast_ahead(parser))
+            return parse_cast(parser);
         return parse_group(parser);
+    }
 
     if (is_prefix_operator(token->kind)) {
         const Token *op_tok = parser_advance(parser);

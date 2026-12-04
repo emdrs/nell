@@ -1,10 +1,10 @@
-var v := 10
+var v := (float)10
 
 #C {
 #include <stdio.h>
 
 int main () {
-    printf("Hello, Named Blocks!\nv: %d", v);
+    printf("Hello, Named Blocks!\nv: %f", v);
     return 0;
 }
 }
