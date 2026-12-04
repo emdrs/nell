@@ -31,7 +31,6 @@ typedef enum {
     SEMA_TYPE_INT,
     SEMA_TYPE_FLOAT,
     SEMA_TYPE_DOUBLE,
-    SEMA_TYPE_STR,
     SEMA_TYPE_NAMED
 } SemaTypeKind;
 

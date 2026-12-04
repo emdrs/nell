@@ -81,7 +81,6 @@ static void print_sema_type(SemaType type) {
         case SEMA_TYPE_INT:    fputs("int", stdout);    break;
         case SEMA_TYPE_FLOAT:  fputs("float", stdout);  break;
         case SEMA_TYPE_DOUBLE: fputs("double", stdout); break;
-        case SEMA_TYPE_STR:    fputs("str", stdout);    break;
         case SEMA_TYPE_NAMED:
             if (type.name.text != NULL && type.name.length > 0)
                 printf("%.*s", (int)type.name.length, type.name.text);

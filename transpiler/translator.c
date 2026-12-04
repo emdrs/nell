@@ -1,3 +1,4 @@
+#include "codegen.h"
 #include "sema.h"
 #include <errno.h>
 #include <stdio.h>
@@ -6,6 +7,7 @@
 #include <unistd.h>
 
 #define SOURCE_FILE "examples/test.nell"
+#define OUTPUT_FILE "out.c"
 
 static char *read_source_file(const char *path, size_t *length) {
     FILE *file = fopen(path, "rb");
@@ -44,6 +46,7 @@ static char *read_source_file(const char *path, size_t *length) {
 int main(void) {
     char working_directory[4096];
     char source_path[8192];
+    char output_path[8192];
     if (getcwd(working_directory, sizeof working_directory) == NULL) {
         fprintf(stderr, "Erro ao obter o diretório atual: %s\n", strerror(errno));
         return 1;
@@ -53,6 +56,13 @@ int main(void) {
                                "%s/%s", working_directory, SOURCE_FILE);
     if (path_length < 0 || (size_t)path_length >= sizeof source_path) {
         fprintf(stderr, "Erro: caminho do source excede o limite suportado.\n");
+        return 1;
+    }
+
+    int output_length = snprintf(output_path, sizeof output_path,
+                                 "%s/%s", working_directory, OUTPUT_FILE);
+    if (output_length < 0 || (size_t)output_length >= sizeof output_path) {
+        fprintf(stderr, "Erro: caminho de saída excede o limite suportado.\n");
         return 1;
     }
 
@@ -122,9 +132,37 @@ int main(void) {
         return 1;
     }
 
-    diagnostics_print(&diagnostics);
-    ast_list_show(&ast, 0);
+    Codegen codegen;
+    codegen_init(&codegen, &source, &diagnostics, &api);
+    if (!codegen_generate(&codegen, &ast)) {
+        diagnostics_print(&diagnostics);
+        if (!diagnostics_has_errors(&diagnostics))
+            fprintf(stderr, "Erro: falha de memória durante a geração de código.\n");
+        codegen_clear(&codegen);
+        sema_clear(&sema);
+        ast_list_clear(&ast);
+        token_list_free(&token_list);
+        diagnostics_clear(&diagnostics);
+        nell_clear(&api);
+        free(code);
+        return 1;
+    }
 
+    if (!codegen_write_file(&codegen, output_path)) {
+        fprintf(stderr, "Erro ao escrever '%s': %s\n", output_path, strerror(errno));
+        codegen_clear(&codegen);
+        sema_clear(&sema);
+        ast_list_clear(&ast);
+        token_list_free(&token_list);
+        diagnostics_clear(&diagnostics);
+        nell_clear(&api);
+        free(code);
+        return 1;
+    }
+
+    diagnostics_print(&diagnostics);
+
+    codegen_clear(&codegen);
     sema_clear(&sema);
     ast_list_clear(&ast);
     token_list_free(&token_list);

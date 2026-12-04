@@ -1,0 +1,538 @@
+#include "codegen.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/*================================== BUFFER =================================*/
+
+static void buf_init(CodegenBuffer *buf) {
+    buf->data = NULL;
+    buf->size = 0;
+    buf->capacity = 0;
+}
+
+static void buf_clear(CodegenBuffer *buf) {
+    free(buf->data);
+    buf_init(buf);
+}
+
+static void buf_reset(CodegenBuffer *buf) {
+    buf->size = 0;
+    if (buf->data != NULL)
+        buf->data[0] = '\0';
+}
+
+static int buf_reserve(Codegen *cg, CodegenBuffer *buf, size_t extra) {
+    if (extra > (size_t)-1 - buf->size - 1) {
+        cg->oom = 1;
+        return 0;
+    }
+
+    size_t needed = buf->size + extra + 1;
+    if (needed <= buf->capacity)
+        return 1;
+
+    size_t new_capacity = buf->capacity == 0 ? 128 : buf->capacity;
+    while (new_capacity < needed) {
+        if (new_capacity > (size_t)-1 / 2) {
+            new_capacity = needed;
+            break;
+        }
+        new_capacity *= 2;
+    }
+
+    char *new_data = realloc(buf->data, new_capacity);
+    if (new_data == NULL) {
+        cg->oom = 1;
+        return 0;
+    }
+
+    buf->data = new_data;
+    buf->capacity = new_capacity;
+    if (buf->size == 0)
+        buf->data[0] = '\0';
+    return 1;
+}
+
+static int buf_append_n(Codegen *cg, CodegenBuffer *buf, const char *text,
+                        size_t length) {
+    if (length == 0)
+        return 1;
+    if (text == NULL)
+        return 0;
+    if (!buf_reserve(cg, buf, length))
+        return 0;
+
+    memcpy(buf->data + buf->size, text, length);
+    buf->size += length;
+    buf->data[buf->size] = '\0';
+    return 1;
+}
+
+static int buf_append(Codegen *cg, CodegenBuffer *buf, const char *text) {
+    if (text == NULL)
+        return 0;
+    return buf_append_n(cg, buf, text, strlen(text));
+}
+
+static int buf_append_char(Codegen *cg, CodegenBuffer *buf, char c) {
+    return buf_append_n(cg, buf, &c, 1);
+}
+
+static int buf_appendf_va(Codegen *cg, CodegenBuffer *buf, const char *format,
+                          va_list args) {
+    if (format == NULL)
+        return 0;
+
+    va_list copy;
+    va_copy(copy, args);
+    int needed = vsnprintf(NULL, 0, format, copy);
+    va_end(copy);
+    if (needed < 0)
+        return 0;
+
+    if (!buf_reserve(cg, buf, (size_t)needed))
+        return 0;
+
+    vsnprintf(buf->data + buf->size, (size_t)needed + 1, format, args);
+    buf->size += (size_t)needed;
+    return 1;
+}
+
+/*================================ LIFECYCLE ================================*/
+
+void codegen_init(Codegen *cg, const DiagnosticSource *source,
+                  DiagnosticList *diagnostics, NellAPI *api) {
+    if (cg == NULL)
+        return;
+
+    cg->source = source;
+    cg->diagnostics = diagnostics;
+    cg->api = api;
+    buf_init(&cg->header);
+    buf_init(&cg->body);
+    buf_init(&cg->output);
+    cg->indent = 0;
+    cg->has_error = 0;
+    cg->oom = 0;
+}
+
+void codegen_clear(Codegen *cg) {
+    if (cg == NULL)
+        return;
+
+    buf_clear(&cg->header);
+    buf_clear(&cg->body);
+    buf_clear(&cg->output);
+    cg->source = NULL;
+    cg->diagnostics = NULL;
+    cg->api = NULL;
+    cg->indent = 0;
+    cg->has_error = 0;
+    cg->oom = 0;
+}
+
+const char *codegen_output(const Codegen *cg) {
+    if (cg == NULL || cg->output.data == NULL)
+        return "";
+    return cg->output.data;
+}
+
+int codegen_write_file(const Codegen *cg, const char *path) {
+    if (cg == NULL || path == NULL)
+        return 0;
+
+    FILE *file = fopen(path, "wb");
+    if (file == NULL)
+        return 0;
+
+    size_t size = cg->output.size;
+    if (size > 0) {
+        size_t written = fwrite(cg->output.data, 1, size, file);
+        if (written != size || ferror(file)) {
+            fclose(file);
+            return 0;
+        }
+    }
+
+    if (fclose(file) != 0)
+        return 0;
+
+    return 1;
+}
+
+/*=============================== DIAGNOSTICS ===============================*/
+
+void codegen_report_error(Codegen *cg, SourceSpan span, const char *format, ...) {
+    if (cg == NULL || format == NULL)
+        return;
+
+    cg->has_error = 1;
+    if (cg->diagnostics == NULL)
+        return;
+
+    char message[160];
+    va_list args;
+    va_start(args, format);
+    int result = vsnprintf(message, sizeof message, format, args);
+    va_end(args);
+    if (result < 0)
+        return;
+
+    diagnostics_add(cg->diagnostics, cg->source, DIAGNOSTIC_CODEGEN,
+                    DIAGNOSTIC_ERROR, span, "%s", message);
+}
+
+/*================================ WRITE API ================================*/
+
+int codegen_write(Codegen *cg, const char *text) {
+    if (cg == NULL)
+        return 0;
+    return buf_append(cg, &cg->body, text);
+}
+
+int codegen_write_n(Codegen *cg, const char *text, size_t length) {
+    if (cg == NULL)
+        return 0;
+    return buf_append_n(cg, &cg->body, text, length);
+}
+
+int codegen_writef(Codegen *cg, const char *format, ...) {
+    if (cg == NULL || format == NULL)
+        return 0;
+
+    va_list args;
+    va_start(args, format);
+    int ok = buf_appendf_va(cg, &cg->body, format, args);
+    va_end(args);
+    return ok;
+}
+
+int codegen_write_indent(Codegen *cg) {
+    if (cg == NULL)
+        return 0;
+
+    for (unsigned int i = 0; i < cg->indent; i++) {
+        if (!buf_append_n(cg, &cg->body, "    ", 4))
+            return 0;
+    }
+    return 1;
+}
+
+int codegen_write_header(Codegen *cg, const char *text) {
+    if (cg == NULL)
+        return 0;
+    return buf_append(cg, &cg->header, text);
+}
+
+int codegen_add_include(Codegen *cg, const char *header_name) {
+    if (cg == NULL || header_name == NULL || header_name[0] == '\0')
+        return 0;
+
+    size_t name_len = strlen(header_name);
+    size_t prefix_len = sizeof "#include " - 1;
+    if (name_len > (size_t)-1 - prefix_len - 2) {
+        cg->oom = 1;
+        return 0;
+    }
+
+    size_t line_len = prefix_len + name_len + 1;
+    char *line = malloc(line_len + 1);
+    if (line == NULL) {
+        cg->oom = 1;
+        return 0;
+    }
+
+    memcpy(line, "#include ", prefix_len);
+    memcpy(line + prefix_len, header_name, name_len);
+    line[prefix_len + name_len] = '\n';
+    line[line_len] = '\0';
+
+    if (cg->header.data != NULL && cg->header.size >= line_len) {
+        for (size_t i = 0; i <= cg->header.size - line_len; i++) {
+            if ((i == 0 || cg->header.data[i - 1] == '\n') &&
+                memcmp(cg->header.data + i, line, line_len) == 0) {
+                free(line);
+                return 1;
+            }
+        }
+    }
+
+    int ok = buf_append_n(cg, &cg->header, line, line_len);
+    free(line);
+    return ok;
+}
+
+/*================================ EMITTERS =================================*/
+
+static int emit_token(Codegen *cg, Token token) {
+    if (token.text == NULL)
+        return 0;
+    return codegen_write_n(cg, token.text, token.length);
+}
+
+int codegen_emit_type(Codegen *cg, SemaType type) {
+    if (cg == NULL)
+        return 0;
+
+    switch (type.kind) {
+        case SEMA_TYPE_VOID:
+            if (!codegen_write(cg, "void")) return 0;
+            break;
+        case SEMA_TYPE_CHAR:
+            if (!codegen_write(cg, "char")) return 0;
+            break;
+        case SEMA_TYPE_INT:
+            if (!codegen_write(cg, "int")) return 0;
+            break;
+        case SEMA_TYPE_FLOAT:
+            if (!codegen_write(cg, "float")) return 0;
+            break;
+        case SEMA_TYPE_DOUBLE:
+            if (!codegen_write(cg, "double")) return 0;
+            break;
+        case SEMA_TYPE_NAMED:
+            if (type.name.text == NULL || type.name.length == 0)
+                return 0;
+            if (!emit_token(cg, type.name))
+                return 0;
+            break;
+        case SEMA_TYPE_UNRESOLVED:
+        case SEMA_TYPE_ERROR:
+        default:
+            return 0;
+    }
+
+    if (type.pointer_level > 0) {
+        if (!buf_append_char(cg, &cg->body, ' '))
+            return 0;
+        for (unsigned int i = 0; i < type.pointer_level; i++) {
+            if (!buf_append_char(cg, &cg->body, '*'))
+                return 0;
+        }
+    }
+
+    return 1;
+}
+
+static int needs_unary_space(TokenKind op_kind, const ASTNode *right) {
+    if (right == NULL || right->kind != AST_OPERATOR)
+        return 0;
+    if (right->as.operator.left != NULL || right->as.operator.right == NULL)
+        return 0;
+
+    TokenKind rk = right->as.operator.symbol.kind;
+    if (op_kind == TOKEN_MINUS &&
+        (rk == TOKEN_MINUS || rk == TOKEN_DECREMENT))
+        return 1;
+    if (op_kind == TOKEN_PLUS &&
+        (rk == TOKEN_PLUS || rk == TOKEN_INCREMENT))
+        return 1;
+    return 0;
+}
+
+int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
+    if (cg == NULL || node == NULL)
+        return 0;
+
+    switch (node->kind) {
+        case AST_LITERAL:
+            return emit_token(cg, node->as.literal.value);
+
+        case AST_IDENTIFIER:
+            return emit_token(cg, node->as.identifier.name);
+
+        case AST_GROUP:
+            if (!buf_append_char(cg, &cg->body, '('))
+                return 0;
+            if (!codegen_emit_expression(cg, node->as.group.expression))
+                return 0;
+            return buf_append_char(cg, &cg->body, ')');
+
+        case AST_OPERATOR: {
+            const ASTNode *left = node->as.operator.left;
+            const ASTNode *right = node->as.operator.right;
+            Token op = node->as.operator.symbol;
+
+            if (left == NULL && right != NULL) {
+                if (!emit_token(cg, op))
+                    return 0;
+                if (needs_unary_space(op.kind, right) &&
+                    !buf_append_char(cg, &cg->body, ' '))
+                    return 0;
+                return codegen_emit_expression(cg, right);
+            }
+
+            if (left != NULL && right == NULL) {
+                if (!codegen_emit_expression(cg, left))
+                    return 0;
+                return emit_token(cg, op);
+            }
+
+            if (left != NULL && right != NULL) {
+                if (!codegen_emit_expression(cg, left))
+                    return 0;
+                if (!buf_append_char(cg, &cg->body, ' '))
+                    return 0;
+                if (!emit_token(cg, op))
+                    return 0;
+                if (!buf_append_char(cg, &cg->body, ' '))
+                    return 0;
+                return codegen_emit_expression(cg, right);
+            }
+
+            codegen_report_error(cg, node->span,
+                                 "operador malformado na geração de código");
+            return 0;
+        }
+
+        case AST_CUSTOM:
+        default:
+            if (node->kind == AST_CUSTOM || node->kind >= AST_USER_BASE) {
+                const NamedBlock *block = node->as.custom.block;
+                if (block != NULL && block->emit != NULL) {
+                    if (!block->emit(block, cg, node)) {
+                        cg->has_error = 1;
+                        return 0;
+                    }
+                    return 1;
+                }
+                codegen_report_error(cg, node->span,
+                                     "bloco nomeado não pode ser usado como expressão");
+                return 0;
+            }
+            codegen_report_error(cg, node->span,
+                                 "nó inválido em posição de expressão");
+            return 0;
+    }
+}
+
+int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
+    if (cg == NULL || node == NULL)
+        return 0;
+
+    switch (node->kind) {
+        case AST_VARIABLE: {
+            Token name = node->as.variable.name;
+            SemaType type = node->resolved_type;
+            if (type.kind == SEMA_TYPE_UNRESOLVED ||
+                type.kind == SEMA_TYPE_ERROR) {
+                codegen_report_error(cg, node->span,
+                                     "tipo não resolvido para a variável '%.*s'",
+                                     (int)name.length,
+                                     name.text != NULL ? name.text : "");
+                return 0;
+            }
+
+            if (!codegen_write_indent(cg))
+                return 0;
+            if (!codegen_emit_type(cg, type)) {
+                if (!cg->oom) {
+                    codegen_report_error(cg, node->span,
+                                         "tipo inválido na geração de código");
+                }
+                return 0;
+            }
+            if (type.pointer_level == 0 && !buf_append_char(cg, &cg->body, ' '))
+                return 0;
+            if (!emit_token(cg, name))
+                return 0;
+
+            if (node->as.variable.initializer != NULL) {
+                if (!codegen_write(cg, " = "))
+                    return 0;
+                if (!codegen_emit_expression(cg, node->as.variable.initializer))
+                    return 0;
+            }
+
+            return codegen_write(cg, ";\n");
+        }
+
+        case AST_BLOCK: {
+            if (!codegen_write_indent(cg) || !codegen_write(cg, "{\n"))
+                return 0;
+
+            cg->indent++;
+            const ASTList *stmts = node->as.block.statements;
+            if (stmts != NULL) {
+                for (size_t i = 0; i < stmts->size && !cg->oom; i++) {
+                    if (!codegen_emit_statement(cg, stmts->items[i]))
+                        break;
+                }
+            }
+            cg->indent--;
+
+            if (cg->has_error || cg->oom)
+                return 0;
+            return codegen_write_indent(cg) && codegen_write(cg, "}\n");
+        }
+
+        case AST_LITERAL:
+        case AST_IDENTIFIER:
+        case AST_OPERATOR:
+        case AST_GROUP:
+            if (!codegen_write_indent(cg))
+                return 0;
+            if (!codegen_emit_expression(cg, node))
+                return 0;
+            return codegen_write(cg, ";\n");
+
+        case AST_TYPE:
+            codegen_report_error(cg, node->span,
+                                 "tipo isolado não pode ser emitido como instrução");
+            return 0;
+
+        case AST_CUSTOM:
+        default:
+            if (node->kind == AST_CUSTOM || node->kind >= AST_USER_BASE) {
+                const NamedBlock *block = node->as.custom.block;
+                if (block != NULL && block->emit != NULL) {
+                    if (!block->emit(block, cg, node)) {
+                        cg->has_error = 1;
+                        return 0;
+                    }
+                }
+                return 1;
+            }
+            codegen_report_error(cg, node->span,
+                                 "nó desconhecido na geração de código");
+            return 0;
+    }
+}
+
+int codegen_generate(Codegen *cg, const ASTList *program) {
+    if (cg == NULL || program == NULL)
+        return 0;
+
+    buf_reset(&cg->header);
+    buf_reset(&cg->body);
+    buf_reset(&cg->output);
+    cg->indent = 0;
+    cg->has_error = 0;
+    cg->oom = 0;
+
+    for (size_t i = 0; i < program->size && !cg->oom; i++)
+        codegen_emit_statement(cg, program->items[i]);
+
+    if (cg->has_error || cg->oom)
+        return 0;
+
+    if (cg->header.size > 0 &&
+        !buf_append_n(cg, &cg->output, cg->header.data, cg->header.size))
+        return 0;
+
+    if (cg->header.size > 0 && cg->body.size > 0 &&
+        !buf_append_char(cg, &cg->output, '\n'))
+        return 0;
+
+    if (cg->body.size > 0 &&
+        !buf_append_n(cg, &cg->output, cg->body.data, cg->body.size))
+        return 0;
+
+    if (cg->output.data == NULL && !buf_reserve(cg, &cg->output, 0))
+        return 0;
+
+    return !cg->has_error && !cg->oom;
+}

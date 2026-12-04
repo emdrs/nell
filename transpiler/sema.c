@@ -107,7 +107,6 @@ void sema_type_format(SemaType type, char *buffer, size_t size) {
         case SEMA_TYPE_INT:        base = "int";          break;
         case SEMA_TYPE_FLOAT:      base = "float";        break;
         case SEMA_TYPE_DOUBLE:     base = "double";       break;
-        case SEMA_TYPE_STR:        base = "str";          break;
         case SEMA_TYPE_NAMED:
             if (type.name.text != NULL && type.name.length > 0) {
                 base = type.name.text;
@@ -321,7 +320,6 @@ SemaType sema_resolve_type(Sema *sema, ASTNode *type_node) {
     else if (token_matches_cstr(&name, "int"))    kind = SEMA_TYPE_INT;
     else if (token_matches_cstr(&name, "float"))  kind = SEMA_TYPE_FLOAT;
     else if (token_matches_cstr(&name, "double")) kind = SEMA_TYPE_DOUBLE;
-    else if (token_matches_cstr(&name, "str"))    kind = SEMA_TYPE_STR;
 
     if (kind == SEMA_TYPE_UNRESOLVED) {
         sema_report_error(sema, type_node->span,
@@ -521,9 +519,7 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
             if ((type_is_numeric(left) && type_is_numeric(right)) ||
                 (type_is_pointer(left) && type_is_pointer(right) &&
                  (type_equals(left, right) || type_is_void_pointer(left) ||
-                  type_is_void_pointer(right))) ||
-                (left.pointer_level == 0 && right.pointer_level == 0 &&
-                 left.kind == SEMA_TYPE_STR && right.kind == SEMA_TYPE_STR))
+                  type_is_void_pointer(right))))
                 return set_resolved(node, sema_type_make(SEMA_TYPE_INT, 0));
             return report_incompatible_binary(sema, node, op, left, right);
 
@@ -618,7 +614,7 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 case TOKEN_FLOAT:
                     return set_resolved(node, sema_type_make(SEMA_TYPE_FLOAT, 0));
                 case TOKEN_STRING:
-                    return set_resolved(node, sema_type_make(SEMA_TYPE_STR, 0));
+                    return set_resolved(node, sema_type_make(SEMA_TYPE_CHAR, 1));
                 default:
                     return set_resolved(node, sema_type_error());
             }

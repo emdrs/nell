@@ -6,6 +6,7 @@
 typedef struct lexer Lexer;
 typedef struct parser Parser;
 typedef struct sema Sema;
+typedef struct codegen Codegen;
 typedef struct token Token;
 typedef struct token_list TokenList;
 typedef struct ast_node ASTNode;
@@ -39,7 +40,9 @@ struct named_block {
        falta de memória. */
     int (*sema)(const NamedBlock *self, Sema *sema, ASTNode *node);
 
-    // int (*emit)(const NamedBlock *self, const ASTNode *node, NellAPI *api);
+    /* Retorna 1 em sucesso (nenhum DIAGNOSTIC_ERROR) e 0 em erro de codegen ou
+       falta de memória. Quando NULL, o bloco não emite código C. */
+    int (*emit)(const NamedBlock *self, Codegen *codegen, const ASTNode *node);
 
     /* Callbacks opcionais para inspeção e limpeza dos itens gerados pelo bloco.
        Quando NULL, o tradutor usa o comportamento genérico padrão. */
