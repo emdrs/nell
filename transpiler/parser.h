@@ -96,6 +96,7 @@ struct ast_node {
             struct ast_node *return_type; /* NULL se omitido (void), ou AST_TYPE */
             struct ast_node *body;        /* AST_BLOCK */
             SemaType resolved_return_type;
+            const struct ast_node *owner_struct; /* AST_STRUCT não pertencente */
             int defined;
             int needs_prototype;
             int duplicate;
@@ -108,6 +109,7 @@ struct ast_node {
             ASTList *args;
             const struct ast_node *resolved_func;   /* AST_FUNC não pertencente */
             const struct ast_node *resolved_struct; /* AST_STRUCT não pertencente */
+            int receiver_is_pointer;
         } call;
         struct {
             Token name;
@@ -116,13 +118,15 @@ struct ast_node {
         } field;
         struct {
             Token name;
-            ASTList *fields; /* lista de AST_FIELD */
+            ASTList *fields;  /* lista de AST_FIELD */
+            ASTList *methods; /* lista de AST_FUNC */
             int duplicate;
         } struct_decl;
         struct {
             struct ast_node *object;
             Token op;     /* TOKEN_DOT ou TOKEN_ARROW */
             Token member; /* TOKEN_IDENTIFIER */
+            int emit_as_arrow;
         } member;
         struct {
             const NamedBlock *block;

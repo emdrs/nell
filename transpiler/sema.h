@@ -17,6 +17,7 @@ typedef struct sema_symbol {
     Token name;
     SemaType type;
     ASTNode *declaration;
+    int is_self;
     struct sema_symbol *next;
 } SemaSymbol;
 

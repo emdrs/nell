@@ -1,0 +1,16 @@
+struct S {
+    x: int
+    y: int
+    func x() { }
+    func m(a: int) { }
+    func m() { }
+}
+
+var s := S(1, 2)
+var ptr := &s
+var bad1 := s.m
+s.nao_existe()
+s.y()
+ptr.m(1)
+s->m(1)
+s.m()

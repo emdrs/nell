@@ -351,19 +351,35 @@ static int emit_func_signature_buf(Codegen *cg, CodegenBuffer *buf,
         return 0;
     if (ret.pointer_level == 0 && !buf_append_char(cg, buf, ' '))
         return 0;
+
+    const ASTNode *owner = node->as.func_decl.owner_struct;
+    if (owner != NULL && owner->kind == AST_STRUCT) {
+        if (!emit_token_buf(cg, buf, owner->as.struct_decl.name) ||
+            !buf_append_char(cg, buf, '_'))
+            return 0;
+    }
+
     if (!emit_token_buf(cg, buf, node->as.func_decl.name))
         return 0;
     if (!buf_append_char(cg, buf, '('))
         return 0;
 
+    size_t c_params = 0;
+    if (owner != NULL && owner->kind == AST_STRUCT) {
+        if (!emit_token_buf(cg, buf, owner->as.struct_decl.name) ||
+            !buf_append(cg, buf, " *self"))
+            return 0;
+        c_params++;
+    }
+
     const ASTList *params = node->as.func_decl.params;
-    if (params == NULL || params->size == 0) {
+    if ((params == NULL || params->size == 0) && c_params == 0) {
         if (!buf_append(cg, buf, "void"))
             return 0;
-    } else {
+    } else if (params != NULL) {
         for (size_t i = 0; i < params->size; i++) {
             const ASTNode *param = params->items[i];
-            if (i > 0 && !buf_append(cg, buf, ", "))
+            if (c_params > 0 && !buf_append(cg, buf, ", "))
                 return 0;
             if (param == NULL || param->kind != AST_PARAM)
                 return 0;
@@ -384,6 +400,7 @@ static int emit_func_signature_buf(Codegen *cg, CodegenBuffer *buf,
                 return 0;
             if (!emit_token_buf(cg, buf, param->as.param.name))
                 return 0;
+            c_params++;
         }
     }
 
@@ -488,28 +505,49 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
                 return emit_struct_init_list(cg, st, node->as.call.args);
             }
 
-            if (!codegen_emit_expression(cg, node->as.call.callee))
-                return 0;
-            if (!buf_append_char(cg, &cg->body, '('))
-                return 0;
+            const ASTNode *fn = node->as.call.resolved_func;
+            const ASTNode *callee = node->as.call.callee;
+            size_t c_emitted = 0;
+            size_t explicit_emitted = 0;
 
-            size_t emitted = 0;
+            if (fn != NULL && fn->kind == AST_FUNC &&
+                fn->as.func_decl.owner_struct != NULL &&
+                callee != NULL && callee->kind == AST_MEMBER) {
+                const ASTNode *owner = fn->as.func_decl.owner_struct;
+                if (!emit_token(cg, owner->as.struct_decl.name) ||
+                    !buf_append_char(cg, &cg->body, '_') ||
+                    !emit_token(cg, fn->as.func_decl.name) ||
+                    !buf_append_char(cg, &cg->body, '('))
+                    return 0;
+                if (!node->as.call.receiver_is_pointer &&
+                    !buf_append_char(cg, &cg->body, '&'))
+                    return 0;
+                if (!codegen_emit_expression(cg, callee->as.member.object))
+                    return 0;
+                c_emitted = 1;
+            } else {
+                if (!codegen_emit_expression(cg, callee))
+                    return 0;
+                if (!buf_append_char(cg, &cg->body, '('))
+                    return 0;
+            }
+
             const ASTList *args = node->as.call.args;
             if (args != NULL) {
                 for (size_t i = 0; i < args->size; i++) {
-                    if (emitted > 0 && !codegen_write(cg, ", "))
+                    if (c_emitted > 0 && !codegen_write(cg, ", "))
                         return 0;
                     if (!codegen_emit_expression(cg, args->items[i]))
                         return 0;
-                    emitted++;
+                    c_emitted++;
+                    explicit_emitted++;
                 }
             }
 
-            const ASTNode *fn = node->as.call.resolved_func;
             if (fn != NULL && fn->kind == AST_FUNC &&
                 fn->as.func_decl.params != NULL) {
                 const ASTList *params = fn->as.func_decl.params;
-                for (size_t i = emitted; i < params->size; i++) {
+                for (size_t i = explicit_emitted; i < params->size; i++) {
                     const ASTNode *param = params->items[i];
                     if (param == NULL || param->kind != AST_PARAM ||
                         param->as.param.default_value == NULL) {
@@ -517,12 +555,12 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
                                              "parâmetro sem valor padrão na chamada");
                         return 0;
                     }
-                    if (emitted > 0 && !codegen_write(cg, ", "))
+                    if (c_emitted > 0 && !codegen_write(cg, ", "))
                         return 0;
                     if (!codegen_emit_expression(cg,
                                                  param->as.param.default_value))
                         return 0;
-                    emitted++;
+                    c_emitted++;
                 }
             }
 
@@ -532,8 +570,12 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
         case AST_MEMBER:
             if (!codegen_emit_expression(cg, node->as.member.object))
                 return 0;
-            if (!emit_token(cg, node->as.member.op))
+            if (node->as.member.emit_as_arrow) {
+                if (!codegen_write(cg, "->"))
+                    return 0;
+            } else if (!emit_token(cg, node->as.member.op)) {
                 return 0;
+            }
             return emit_token(cg, node->as.member.member);
 
         case AST_OPERATOR: {
@@ -778,7 +820,31 @@ static int emit_struct(Codegen *cg, const ASTNode *node) {
     }
     cg->indent--;
 
-    return codegen_write_indent(cg) && codegen_write(cg, "};\n");
+    if (!codegen_write_indent(cg) || !codegen_write(cg, "};\n"))
+        return 0;
+
+    const ASTList *methods = node->as.struct_decl.methods;
+    if (methods != NULL) {
+        for (size_t i = 0; i < methods->size; i++) {
+            const ASTNode *method = methods->items[i];
+            if (method == NULL || method->kind != AST_FUNC ||
+                !method->as.func_decl.needs_prototype)
+                continue;
+            if (!codegen_write_indent(cg) ||
+                !emit_func_signature_buf(cg, &cg->body, method) ||
+                !codegen_write(cg, ";\n"))
+                return 0;
+        }
+        for (size_t i = 0; i < methods->size; i++) {
+            const ASTNode *method = methods->items[i];
+            if (method == NULL || method->kind != AST_FUNC)
+                continue;
+            if (!codegen_emit_statement(cg, method))
+                return 0;
+        }
+    }
+
+    return 1;
 }
 
 int codegen_emit_statement(Codegen *cg, const ASTNode *node) {

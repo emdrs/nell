@@ -86,6 +86,7 @@ void ast_node_clear(ASTNode *node) {
             node->as.func_decl.params = NULL;
             node->as.func_decl.return_type = NULL;
             node->as.func_decl.body = NULL;
+            node->as.func_decl.owner_struct = NULL;
             break;
         case AST_RETURN:
             ast_node_destroy(node->as.return_stmt.value);
@@ -107,7 +108,9 @@ void ast_node_clear(ASTNode *node) {
             break;
         case AST_STRUCT:
             ast_list_destroy(node->as.struct_decl.fields);
+            ast_list_destroy(node->as.struct_decl.methods);
             node->as.struct_decl.fields = NULL;
+            node->as.struct_decl.methods = NULL;
             break;
         case AST_MEMBER:
             ast_node_destroy(node->as.member.object);
@@ -295,6 +298,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
             break;
         case AST_STRUCT:
             ast_list_show(node->as.struct_decl.fields, depth + 1);
+            ast_list_show(node->as.struct_decl.methods, depth + 1);
             break;
         case AST_MEMBER:
             ast_node_show(node->as.member.object, depth + 1);
@@ -1162,6 +1166,13 @@ ASTNode *parse_struct(Parser *parser) {
         return NULL;
     ast_list_init(fields);
 
+    ASTList *methods = malloc(sizeof *methods);
+    if (methods == NULL) {
+        ast_list_destroy(fields);
+        return NULL;
+    }
+    ast_list_init(methods);
+
     parser->level++;
     for (;;) {
         const Token *tok = parser_peek(parser);
@@ -1177,6 +1188,33 @@ ASTNode *parse_struct(Parser *parser) {
         }
 
         size_t start_pos = parser->pos;
+        if (tok->kind == TOKEN_KW_FUNC) {
+            ASTNode *method = parse_func(parser);
+            if (method != NULL && !match_statement_end(parser)) {
+                ast_node_destroy(method);
+                method = NULL;
+            }
+            if (method == NULL) {
+                if (parser->pos == start_pos) {
+                    const Token *cur = parser_peek(parser);
+                    if (cur == NULL || cur->kind == TOKEN_EOF ||
+                        cur->kind == TOKEN_RBRACE)
+                        break;
+                    parser_advance(parser);
+                }
+                parser_synchronize(parser);
+                continue;
+            }
+            if (!ast_list_push(methods, method)) {
+                ast_node_destroy(method);
+                ast_list_destroy(fields);
+                ast_list_destroy(methods);
+                parser->level--;
+                return NULL;
+            }
+            continue;
+        }
+
         const Token *field_name = parser_expect(parser, TOKEN_IDENTIFIER,
                                                 "esperado nome do campo da struct");
         ASTNode *field_type = NULL;
@@ -1257,6 +1295,7 @@ ASTNode *parse_struct(Parser *parser) {
             ast_node_destroy(default_value);
             ast_node_destroy(field_type);
             ast_list_destroy(fields);
+            ast_list_destroy(methods);
             parser->level--;
             return NULL;
         }
@@ -1267,6 +1306,7 @@ ASTNode *parse_struct(Parser *parser) {
         if (!ast_list_push(fields, field)) {
             ast_node_destroy(field);
             ast_list_destroy(fields);
+            ast_list_destroy(methods);
             parser->level--;
             return NULL;
         }
@@ -1277,6 +1317,7 @@ ASTNode *parse_struct(Parser *parser) {
                                         "esperado '}' para fechar a struct");
     if (rbrace == NULL) {
         ast_list_destroy(fields);
+        ast_list_destroy(methods);
         return NULL;
     }
 
@@ -1285,10 +1326,12 @@ ASTNode *parse_struct(Parser *parser) {
                                                    span_from_token(rbrace)));
     if (struct_node == NULL) {
         ast_list_destroy(fields);
+        ast_list_destroy(methods);
         return NULL;
     }
     struct_node->as.struct_decl.name = *name_tok;
     struct_node->as.struct_decl.fields = fields;
+    struct_node->as.struct_decl.methods = methods;
     return struct_node;
 }
 

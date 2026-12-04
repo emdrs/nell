@@ -1,0 +1,40 @@
+struct Ponto {
+    x: float
+    y: float
+
+    func magnitude_sq() -> double {
+        return self.x * self.x + self.y * self.y
+    }
+
+    func mover(dx: float, dy: float = 0.0) {
+        self.x += dx
+        self.y += dy
+    }
+
+    func chamar_outro() -> double {
+        return self.dobro_mag()
+    }
+
+    func dobro_mag() -> double {
+        return self.magnitude_sq() * 2.0
+    }
+
+    func endereco() -> Ponto* {
+        return self
+    }
+}
+
+func main() -> int {
+    var p := Ponto(3.0, 4.0)
+    if p.magnitude_sq() != 25.0 { return 1 }
+
+    p.mover(1.0)
+    if p.x != 4.0 { return 2 }
+    if p.y != 4.0 { return 3 }
+
+    var ptr := &p
+    ptr->mover(-1.0, 0.0)
+    if ptr->chamar_outro() != 50.0 { return 4 }
+    if p.endereco()->x != 3.0 { return 5 }
+    return 0
+}

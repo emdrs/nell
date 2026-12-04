@@ -1,0 +1,8 @@
+erro[semantica]: método 'x' conflita com campo de mesmo nome na struct 'S'
+erro[semantica]: método 'm' duplicado na struct 'S'
+erro[semantica]: método 'm' da struct 'S' deve ser chamado com '()'
+erro[semantica]: struct 'S' não possui método 'nao_existe'
+erro[semantica]: 'y' na struct 'S' não é um método
+erro[semantica]: operador '.' exige struct, recebido 'S*'
+erro[semantica]: operador '->' exige ponteiro para struct, recebido 'S'
+erro[semantica]: método 'm' espera 1 argumento(s), mas recebeu 0
