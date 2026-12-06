@@ -1,0 +1,16 @@
+func main() -> int {
+    var f1: float = 5.5
+    var f2: float = 2.0
+    var e1 := f1 % f2
+    f1 %= f2
+
+    var a: int = 10
+    var e2 := a % 2.0
+
+    let c: int = 10
+    c %= 3
+
+    var bad_arr: int[5 % 0]
+
+    return 0
+}

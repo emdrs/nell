@@ -315,6 +315,7 @@ static const char *operator_c_slug(TokenKind kind, size_t param_count) {
         case TOKEN_MINUS:         return param_count == 1 ? "neg" : "sub";
         case TOKEN_STAR:          return "mul";
         case TOKEN_SLASH:         return "div";
+        case TOKEN_PERCENT:       return "mod";
         case TOKEN_EQUALS:        return "eq";
         case TOKEN_NOT_EQUAL:     return "neq";
         case TOKEN_LESS:          return "lt";
@@ -326,6 +327,7 @@ static const char *operator_c_slug(TokenKind kind, size_t param_count) {
         case TOKEN_MINUS_ASSIGN:  return "sub_assign";
         case TOKEN_STAR_ASSIGN:   return "mul_assign";
         case TOKEN_SLASH_ASSIGN:  return "div_assign";
+        case TOKEN_PERCENT_ASSIGN: return "mod_assign";
         default:                  return "op";
     }
 }

@@ -1,0 +1,5 @@
+tipos incompatíveis 'float' e 'float' para o operador '%'
+tipos incompatíveis 'float' e 'float' para o operador '%='
+tipos incompatíveis 'int' e 'float' para o operador '%'
+não é possível modificar uma constante
+tamanho do array deve ser uma expressão inteira constante

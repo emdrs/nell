@@ -841,6 +841,12 @@ static int eval_const_int_expr(const ASTNode *node, long long *out_val,
                 *out_val = l / r;
                 return 1;
             }
+            if (k == TOKEN_PERCENT) {
+                if (r == 0)
+                    return 0;
+                *out_val = l % r;
+                return 1;
+            }
             return 0;
         }
         case AST_IDENTIFIER: {
@@ -2467,6 +2473,11 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
                 return set_resolved(node, promote_numeric(left, right));
             return resolve_binary_or_report(sema, node, op, left, right, 0);
 
+        case TOKEN_PERCENT:
+            if (type_is_integer(left) && type_is_integer(right))
+                return set_resolved(node, promote_numeric(left, right));
+            return resolve_binary_or_report(sema, node, op, left, right, 0);
+
         case TOKEN_LESS:
         case TOKEN_LESS_EQUAL:
         case TOKEN_GREATER:
@@ -2540,6 +2551,16 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
                 return set_resolved(node, sema_type_error());
             }
             if (type_is_numeric(left) && type_is_numeric(right))
+                return set_resolved(node, left);
+            return resolve_binary_or_report(sema, node, op, left, right, 1);
+
+        case TOKEN_PERCENT_ASSIGN:
+            if (is_const_lvalue(sema, left_node)) {
+                sema_report_error(sema, node->span,
+                                  "não é possível modificar uma constante");
+                return set_resolved(node, sema_type_error());
+            }
+            if (type_is_integer(left) && type_is_integer(right))
                 return set_resolved(node, left);
             return resolve_binary_or_report(sema, node, op, left, right, 1);
 
@@ -3780,7 +3801,8 @@ static int is_enum_const_expr(const ASTNode *node) {
             if (node->as.operator.right == NULL)
                 return 0;
             return (k == TOKEN_PLUS || k == TOKEN_MINUS ||
-                    k == TOKEN_STAR || k == TOKEN_SLASH) &&
+                    k == TOKEN_STAR || k == TOKEN_SLASH ||
+                    k == TOKEN_PERCENT) &&
                    is_enum_const_expr(node->as.operator.left) &&
                    is_enum_const_expr(node->as.operator.right);
         }

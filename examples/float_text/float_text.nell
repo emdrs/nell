@@ -1,7 +1,13 @@
+#run {
+    api.set_output("float_text.out")
+}
+
 import "raylib"
 
-let SCREEN_WIDTH := 800
-let SCREEN_HEIGHT := 600
+let SCREEN_WIDTH := 400
+let SCREEN_HEIGHT := 300
+
+let SOUNDS := ["hit1.mp3", "hit2.mp3", "hit3.mp3", "hit4.mp3" ]
 
 func main() -> int {
     init_window(SCREEN_WIDTH, SCREEN_HEIGHT, "Nell :)")
@@ -28,7 +34,7 @@ func main() -> int {
     ]
 
 
-    int count = 0
+    var count: int = 0
     while(!window_should_close()) {
         let dt := get_frame_time()
         pos += vel * dt
@@ -36,26 +42,26 @@ func main() -> int {
         if pos.x <= 0.0 {
             pos.x = 0.0
             vel.x = -vel.x
-            count = (count + 1) % 9
+            count = (count + 1) % 10
         } else if pos.x + (float)text_width >= (float)SCREEN_WIDTH {
             pos.x = (float)(SCREEN_WIDTH - text_width)
             vel.x = -vel.x
-            count = (count + 1) % 9
+            count = (count + 1) % 10
         }
 
         if pos.y <= 0.0 {
             pos.y = 0.0
             vel.y = -vel.y
-            count = (count + 1) % 9
+            count = (count + 1) % 10
         } else if pos.y + (float)font_size >= (float)SCREEN_HEIGHT {
             pos.y = (float)(SCREEN_HEIGHT - font_size)
             vel.y = -vel.y
-            count = (count + 1) % 9
+            count = (count + 1) % 10
         }
 
         begin_drawing()
             clear_background(.BLACK)
-            draw_text(text, (int)pos.x, (int)pos.y, font_size, .LIGHTGRAY)
+            draw_text(text, (int)pos.x, (int)pos.y, font_size, colors[count])
         end_drawing()
     }
 

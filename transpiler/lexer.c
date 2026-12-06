@@ -133,6 +133,14 @@ Token lexer_next(Lexer *l) {
                 operator_kind = TOKEN_SLASH;
             }
             break;
+        case '%':
+            if (lexer_peek(l, 1) == '=') {
+                operator_kind = TOKEN_PERCENT_ASSIGN;
+                operator_length = 2;
+            } else {
+                operator_kind = TOKEN_PERCENT;
+            }
+            break;
         case '=':
             if (lexer_peek(l, 1) == '=') { operator_kind = TOKEN_EQUALS; operator_length = 2; }
             else operator_kind = TOKEN_ASSIGN;
@@ -334,11 +342,13 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_MINUS:         return "MINUS";
         case TOKEN_STAR:          return "STAR";
         case TOKEN_SLASH:         return "SLASH";
+        case TOKEN_PERCENT:       return "PERCENT";
         case TOKEN_ASSIGN:        return "ASSIGN";
         case TOKEN_PLUS_ASSIGN:   return "PLUS_ASSIGN";
         case TOKEN_MINUS_ASSIGN:  return "MINUS_ASSIGN";
         case TOKEN_STAR_ASSIGN:   return "STAR_ASSIGN";
         case TOKEN_SLASH_ASSIGN:  return "SLASH_ASSIGN";
+        case TOKEN_PERCENT_ASSIGN: return "PERCENT_ASSIGN";
         case TOKEN_SEMICOLON:     return "SEMICOLON";
         case TOKEN_GREATER:       return "GREATER";
         case TOKEN_GREATER_EQUAL: return "GREATER_EQUAL";

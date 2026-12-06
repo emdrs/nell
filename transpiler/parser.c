@@ -1252,6 +1252,7 @@ static int is_overloadable_operator_token(TokenKind kind) {
         case TOKEN_MINUS:
         case TOKEN_STAR:
         case TOKEN_SLASH:
+        case TOKEN_PERCENT:
         case TOKEN_EQUALS:
         case TOKEN_NOT_EQUAL:
         case TOKEN_LESS:
@@ -1262,6 +1263,7 @@ static int is_overloadable_operator_token(TokenKind kind) {
         case TOKEN_MINUS_ASSIGN:
         case TOKEN_STAR_ASSIGN:
         case TOKEN_SLASH_ASSIGN:
+        case TOKEN_PERCENT_ASSIGN:
         case TOKEN_NOT:
             return 1;
         default:
@@ -2113,6 +2115,7 @@ static int is_assignment_operator(TokenKind kind) {
         case TOKEN_MINUS_ASSIGN:
         case TOKEN_STAR_ASSIGN:
         case TOKEN_SLASH_ASSIGN:
+        case TOKEN_PERCENT_ASSIGN:
             return 1;
         default:
             return 0;
@@ -2128,6 +2131,7 @@ static int get_infix_op(TokenKind kind, int *prec, int *right_assoc) {
         case TOKEN_MINUS_ASSIGN:
         case TOKEN_STAR_ASSIGN:
         case TOKEN_SLASH_ASSIGN:
+        case TOKEN_PERCENT_ASSIGN:
             *prec = 10;
             *right_assoc = 1;
             return 1;
@@ -2150,6 +2154,7 @@ static int get_infix_op(TokenKind kind, int *prec, int *right_assoc) {
             return 1;
         case TOKEN_STAR:
         case TOKEN_SLASH:
+        case TOKEN_PERCENT:
             *prec = 50;
             *right_assoc = 0;
             return 1;
