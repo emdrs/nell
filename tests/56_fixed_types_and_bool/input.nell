@@ -1,0 +1,97 @@
+struct Color {
+    r: u8 = 0
+    g: u8 = 0
+    b: u8 = 0
+    a: u8 = 255
+
+    let RED := Color(230, 41, 55)
+}
+
+func is_opaque(c: Color) -> bool {
+    return c.a == 255
+}
+
+func classify(x: u32) -> int {
+    if x == 0xFF0000FF {
+        return 1
+    }
+    return 10
+}
+
+func classify(x: i32) -> int {
+    if x < 0 {
+        return 2
+    }
+    return 20
+}
+
+func classify(b: bool) -> int {
+    if b {
+        return 3
+    }
+    return 30
+}
+
+func main() -> int {
+    var a8: i8 = -5
+    var b8: u8 = 250
+    var a16: i16 = -1000
+    var b16: u16 = 60000
+    var a32: i32 = -42
+    var b32: u32 = 0xFF0000FF
+    var a64: i64 = -100000
+    var b64: u64 = 100000
+    var si: isize = -8
+    var su: usize = 4
+
+    var flag := true
+    var off: bool = false
+    var inv := !flag
+    var eq_bool := flag == true
+    var cmp_bool: bool = a8 < 0
+
+    if !flag { return 1 }
+    if off { return 2 }
+    if inv { return 3 }
+    if !eq_bool { return 4 }
+    if !cmp_bool { return 5 }
+
+    while !off {
+        off = true
+    }
+    if !off { return 6 }
+
+    var sum_u := b8 + (u8) 5
+    var promo_u := (u32) sum_u + (u32) 10
+    var promo_i := a32 + a64
+    if promo_u != 265 { return 7 }
+    if promo_i != -100042 { return 8 }
+    if a16 + (i16) 1000 != 0 { return 9 }
+    if b16 != 60000 { return 10 }
+    if b64 != 100000 { return 11 }
+    if si != -8 { return 12 }
+
+    var acc: usize = 0
+    for (usize) 1..su {
+        acc += it
+    }
+    if acc != 10 { return 13 }
+
+    var col: Color = .RED
+    if !is_opaque(col) { return 14 }
+    if col.r != 230 { return 15 }
+
+    if classify(b32) != 1 { return 16 }
+    if classify(a32) != 2 { return 17 }
+    if classify(true) != 3 { return 18 }
+
+    if !check_after(0x10) { return 19 }
+    if (int) true != 1 { return 20 }
+    if !((bool) 1) { return 21 }
+
+    return 0
+}
+
+func check_after(v: u32) -> bool {
+    return v == 0x10
+}

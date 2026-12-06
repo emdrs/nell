@@ -196,8 +196,19 @@ void ast_node_set_custom_data(ASTNode *node, void *data) {
 static void print_sema_type(SemaType type) {
     switch (type.kind) {
         case SEMA_TYPE_VOID:     fputs("void", stdout);   break;
+        case SEMA_TYPE_BOOL:     fputs("bool", stdout);   break;
         case SEMA_TYPE_CHAR:     fputs("char", stdout);   break;
         case SEMA_TYPE_INT:      fputs("int", stdout);    break;
+        case SEMA_TYPE_I8:       fputs("i8", stdout);     break;
+        case SEMA_TYPE_I16:      fputs("i16", stdout);    break;
+        case SEMA_TYPE_I32:      fputs("i32", stdout);    break;
+        case SEMA_TYPE_I64:      fputs("i64", stdout);    break;
+        case SEMA_TYPE_U8:       fputs("u8", stdout);     break;
+        case SEMA_TYPE_U16:      fputs("u16", stdout);    break;
+        case SEMA_TYPE_U32:      fputs("u32", stdout);    break;
+        case SEMA_TYPE_U64:      fputs("u64", stdout);    break;
+        case SEMA_TYPE_ISIZE:    fputs("isize", stdout);  break;
+        case SEMA_TYPE_USIZE:    fputs("usize", stdout);  break;
         case SEMA_TYPE_FLOAT:    fputs("float", stdout);  break;
         case SEMA_TYPE_DOUBLE:   fputs("double", stdout); break;
         case SEMA_TYPE_CALLBACK: fputs("NellCallbackFn", stdout); break;
@@ -2114,7 +2125,10 @@ static int is_builtin_type_token(const Token *tok) {
         return 0;
 
     static const char *const builtins[] = {
-        "void", "char", "int", "float", "double"
+        "void", "bool", "char", "int", "float", "double",
+        "i8", "i16", "i32", "i64",
+        "u8", "u16", "u32", "u64",
+        "isize", "usize"
     };
     for (size_t i = 0; i < sizeof builtins / sizeof builtins[0]; i++) {
         size_t len = strlen(builtins[i]);
@@ -2167,6 +2181,8 @@ static int is_cast_ahead(const Parser *parser) {
         after->kind == TOKEN_INT ||
         after->kind == TOKEN_FLOAT ||
         after->kind == TOKEN_STRING ||
+        after->kind == TOKEN_KW_TRUE ||
+        after->kind == TOKEN_KW_FALSE ||
         after->kind == TOKEN_LPAREN ||
         after->kind == TOKEN_NOT ||
         after->kind == TOKEN_AMPERSAND ||
@@ -2185,6 +2201,8 @@ static int is_cast_ahead(const Parser *parser) {
            after->kind == TOKEN_INT ||
            after->kind == TOKEN_FLOAT ||
            after->kind == TOKEN_STRING ||
+           after->kind == TOKEN_KW_TRUE ||
+           after->kind == TOKEN_KW_FALSE ||
            after->kind == TOKEN_LPAREN ||
            after->kind == TOKEN_NOT ||
            after->kind == TOKEN_AMPERSAND;
@@ -2276,7 +2294,8 @@ static ASTNode *parse_prefix(Parser *parser) {
     }
 
     if (token->kind == TOKEN_INT || token->kind == TOKEN_FLOAT ||
-        token->kind == TOKEN_STRING) {
+        token->kind == TOKEN_STRING || token->kind == TOKEN_KW_TRUE ||
+        token->kind == TOKEN_KW_FALSE) {
         const Token *lit_tok = parser_advance(parser);
         ASTNode *literal = new_ast_node(AST_LITERAL, span_from_token(lit_tok));
         if (literal == NULL)

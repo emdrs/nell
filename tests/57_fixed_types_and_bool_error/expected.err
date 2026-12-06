@@ -1,0 +1,8 @@
+não é possível inicializar variável do tipo 'bool' com 'int'
+não é possível inicializar variável do tipo 'int' com 'bool'
+tipos incompatíveis 'bool' e 'bool' para o operador '+'
+operador '++' exige operando numérico ou ponteiro
+tipos incompatíveis 'bool' e 'bool' para o operador '<'
+início do intervalo do 'for' exige tipo inteiro, recebido 'bool'
+fim do intervalo do 'for' exige tipo inteiro, recebido 'bool'
+não é possível inicializar variável do tipo 'u8*' com 'i8*'

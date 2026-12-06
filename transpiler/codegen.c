@@ -116,6 +116,9 @@ void codegen_init(Codegen *cg, const DiagnosticSource *source,
     buf_init(&cg->output);
     cg->indent = 0;
     cg->temp_counter = 0;
+    cg->needs_stdbool = 0;
+    cg->needs_stddef = 0;
+    cg->needs_stdint = 0;
     cg->has_error = 0;
     cg->oom = 0;
 }
@@ -132,6 +135,9 @@ void codegen_clear(Codegen *cg) {
     cg->api = NULL;
     cg->indent = 0;
     cg->temp_counter = 0;
+    cg->needs_stdbool = 0;
+    cg->needs_stddef = 0;
+    cg->needs_stdint = 0;
     cg->has_error = 0;
     cg->oom = 0;
 }
@@ -331,11 +337,44 @@ static int emit_type_mangled_buf(Codegen *cg, CodegenBuffer *buf,
         case SEMA_TYPE_VOID:
             if (!buf_append(cg, buf, "void")) return 0;
             break;
+        case SEMA_TYPE_BOOL:
+            if (!buf_append(cg, buf, "bool")) return 0;
+            break;
         case SEMA_TYPE_CHAR:
             if (!buf_append(cg, buf, "char")) return 0;
             break;
         case SEMA_TYPE_INT:
             if (!buf_append(cg, buf, "int")) return 0;
+            break;
+        case SEMA_TYPE_I8:
+            if (!buf_append(cg, buf, "i8")) return 0;
+            break;
+        case SEMA_TYPE_I16:
+            if (!buf_append(cg, buf, "i16")) return 0;
+            break;
+        case SEMA_TYPE_I32:
+            if (!buf_append(cg, buf, "i32")) return 0;
+            break;
+        case SEMA_TYPE_I64:
+            if (!buf_append(cg, buf, "i64")) return 0;
+            break;
+        case SEMA_TYPE_U8:
+            if (!buf_append(cg, buf, "u8")) return 0;
+            break;
+        case SEMA_TYPE_U16:
+            if (!buf_append(cg, buf, "u16")) return 0;
+            break;
+        case SEMA_TYPE_U32:
+            if (!buf_append(cg, buf, "u32")) return 0;
+            break;
+        case SEMA_TYPE_U64:
+            if (!buf_append(cg, buf, "u64")) return 0;
+            break;
+        case SEMA_TYPE_ISIZE:
+            if (!buf_append(cg, buf, "isize")) return 0;
+            break;
+        case SEMA_TYPE_USIZE:
+            if (!buf_append(cg, buf, "usize")) return 0;
             break;
         case SEMA_TYPE_FLOAT:
             if (!buf_append(cg, buf, "float")) return 0;
@@ -447,11 +486,55 @@ static int emit_type_buf(Codegen *cg, CodegenBuffer *buf, SemaType type) {
         case SEMA_TYPE_VOID:
             if (!buf_append(cg, buf, "void")) return 0;
             break;
+        case SEMA_TYPE_BOOL:
+            cg->needs_stdbool = 1;
+            if (!buf_append(cg, buf, "bool")) return 0;
+            break;
         case SEMA_TYPE_CHAR:
             if (!buf_append(cg, buf, "char")) return 0;
             break;
         case SEMA_TYPE_INT:
             if (!buf_append(cg, buf, "int")) return 0;
+            break;
+        case SEMA_TYPE_I8:
+            cg->needs_stdint = 1;
+            if (!buf_append(cg, buf, "int8_t")) return 0;
+            break;
+        case SEMA_TYPE_I16:
+            cg->needs_stdint = 1;
+            if (!buf_append(cg, buf, "int16_t")) return 0;
+            break;
+        case SEMA_TYPE_I32:
+            cg->needs_stdint = 1;
+            if (!buf_append(cg, buf, "int32_t")) return 0;
+            break;
+        case SEMA_TYPE_I64:
+            cg->needs_stdint = 1;
+            if (!buf_append(cg, buf, "int64_t")) return 0;
+            break;
+        case SEMA_TYPE_U8:
+            cg->needs_stdint = 1;
+            if (!buf_append(cg, buf, "uint8_t")) return 0;
+            break;
+        case SEMA_TYPE_U16:
+            cg->needs_stdint = 1;
+            if (!buf_append(cg, buf, "uint16_t")) return 0;
+            break;
+        case SEMA_TYPE_U32:
+            cg->needs_stdint = 1;
+            if (!buf_append(cg, buf, "uint32_t")) return 0;
+            break;
+        case SEMA_TYPE_U64:
+            cg->needs_stdint = 1;
+            if (!buf_append(cg, buf, "uint64_t")) return 0;
+            break;
+        case SEMA_TYPE_ISIZE:
+            cg->needs_stddef = 1;
+            if (!buf_append(cg, buf, "ptrdiff_t")) return 0;
+            break;
+        case SEMA_TYPE_USIZE:
+            cg->needs_stddef = 1;
+            if (!buf_append(cg, buf, "size_t")) return 0;
             break;
         case SEMA_TYPE_FLOAT:
             if (!buf_append(cg, buf, "float")) return 0;
@@ -702,6 +785,9 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
 
     switch (node->kind) {
         case AST_LITERAL:
+            if (node->as.literal.value.kind == TOKEN_KW_TRUE ||
+                node->as.literal.value.kind == TOKEN_KW_FALSE)
+                cg->needs_stdbool = 1;
             return emit_token(cg, node->as.literal.value);
 
         case AST_IDENTIFIER: {
@@ -1455,6 +1541,9 @@ int codegen_generate_modules(Codegen *cg, const CodegenModuleUnit *units,
     buf_reset(&cg->output);
     cg->indent = 0;
     cg->temp_counter = 0;
+    cg->needs_stdbool = 0;
+    cg->needs_stddef = 0;
+    cg->needs_stdint = 0;
     cg->has_error = 0;
     cg->oom = 0;
 
@@ -1527,6 +1616,20 @@ int codegen_generate_modules(Codegen *cg, const CodegenModuleUnit *units,
     cg->source = orig_source;
 
     if (cg->has_error || cg->oom)
+        return 0;
+
+    int has_std_includes = cg->needs_stdbool || cg->needs_stddef || cg->needs_stdint;
+    if (cg->needs_stdbool &&
+        !buf_append(cg, &cg->output, "#include <stdbool.h>\n"))
+        return 0;
+    if (cg->needs_stddef &&
+        !buf_append(cg, &cg->output, "#include <stddef.h>\n"))
+        return 0;
+    if (cg->needs_stdint &&
+        !buf_append(cg, &cg->output, "#include <stdint.h>\n"))
+        return 0;
+    if (has_std_includes && (cg->header.size > 0 || cg->body.size > 0) &&
+        !buf_append_char(cg, &cg->output, '\n'))
         return 0;
 
     if (cg->header.size > 0 &&

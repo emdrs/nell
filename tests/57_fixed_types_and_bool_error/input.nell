@@ -1,0 +1,12 @@
+func main() -> int {
+    var b1: bool = 42
+    var n1: int = true
+    var b2 := true + false
+    b1++
+    if true < false { return 1 }
+    for false..true {
+    }
+    var x: i8 = 1
+    var p: u8* = &x
+    return 0
+}

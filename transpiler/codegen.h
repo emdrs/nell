@@ -19,6 +19,9 @@ struct codegen {
     CodegenBuffer output; /* resultado final montado (header + body) */
     unsigned int indent;
     unsigned int temp_counter;
+    int needs_stdbool;
+    int needs_stddef;
+    int needs_stdint;
     int has_error;
     int oom;
 };

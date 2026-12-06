@@ -33,21 +33,40 @@ static int type_is_void_pointer(SemaType type) {
     return type.kind == SEMA_TYPE_VOID && type.pointer_level == 1;
 }
 
+static int type_is_bool(SemaType type) {
+    return type.pointer_level == 0 && type.kind == SEMA_TYPE_BOOL;
+}
+
 static int type_is_integer(SemaType type) {
-    return type.pointer_level == 0 &&
-           (type.kind == SEMA_TYPE_CHAR || type.kind == SEMA_TYPE_INT);
+    if (type.pointer_level != 0)
+        return 0;
+    switch (type.kind) {
+        case SEMA_TYPE_CHAR:
+        case SEMA_TYPE_INT:
+        case SEMA_TYPE_I8:
+        case SEMA_TYPE_I16:
+        case SEMA_TYPE_I32:
+        case SEMA_TYPE_I64:
+        case SEMA_TYPE_U8:
+        case SEMA_TYPE_U16:
+        case SEMA_TYPE_U32:
+        case SEMA_TYPE_U64:
+        case SEMA_TYPE_ISIZE:
+        case SEMA_TYPE_USIZE:
+            return 1;
+        default:
+            return 0;
+    }
 }
 
 static int type_is_numeric(SemaType type) {
-    return type.pointer_level == 0 &&
-           (type.kind == SEMA_TYPE_CHAR ||
-            type.kind == SEMA_TYPE_INT ||
-            type.kind == SEMA_TYPE_FLOAT ||
-            type.kind == SEMA_TYPE_DOUBLE);
+    return type_is_integer(type) ||
+           (type.pointer_level == 0 &&
+            (type.kind == SEMA_TYPE_FLOAT || type.kind == SEMA_TYPE_DOUBLE));
 }
 
 static int type_is_scalar(SemaType type) {
-    return type_is_numeric(type) || type_is_pointer(type);
+    return type_is_numeric(type) || type_is_bool(type) || type_is_pointer(type);
 }
 
 static int type_is_enum(SemaType type) {
@@ -83,11 +102,40 @@ static int type_equals(SemaType a, SemaType b) {
     return 1;
 }
 
+static int int_type_rank(SemaTypeKind kind) {
+    switch (kind) {
+        case SEMA_TYPE_CHAR:  return 0;
+        case SEMA_TYPE_I8:    return 1;
+        case SEMA_TYPE_U8:    return 2;
+        case SEMA_TYPE_I16:   return 3;
+        case SEMA_TYPE_U16:   return 4;
+        case SEMA_TYPE_INT:   return 5;
+        case SEMA_TYPE_I32:   return 6;
+        case SEMA_TYPE_U32:   return 7;
+        case SEMA_TYPE_I64:   return 8;
+        case SEMA_TYPE_U64:   return 9;
+        case SEMA_TYPE_ISIZE: return 10;
+        case SEMA_TYPE_USIZE: return 11;
+        default:              return -1;
+    }
+}
+
 static SemaType promote_numeric(SemaType a, SemaType b) {
     if (a.kind == SEMA_TYPE_DOUBLE || b.kind == SEMA_TYPE_DOUBLE)
         return sema_type_make(SEMA_TYPE_DOUBLE, 0);
     if (a.kind == SEMA_TYPE_FLOAT || b.kind == SEMA_TYPE_FLOAT)
         return sema_type_make(SEMA_TYPE_FLOAT, 0);
+    if (a.kind == b.kind && a.kind != SEMA_TYPE_CHAR)
+        return sema_type_make(a.kind, 0);
+    if ((a.kind == SEMA_TYPE_CHAR || a.kind == SEMA_TYPE_INT) &&
+        (b.kind == SEMA_TYPE_CHAR || b.kind == SEMA_TYPE_INT))
+        return sema_type_make(SEMA_TYPE_INT, 0);
+    int ra = int_type_rank(a.kind);
+    int rb = int_type_rank(b.kind);
+    if (ra >= rb && ra >= 0)
+        return sema_type_make(a.kind, 0);
+    if (rb > ra && rb >= 0)
+        return sema_type_make(b.kind, 0);
     return sema_type_make(SEMA_TYPE_INT, 0);
 }
 
@@ -97,6 +145,22 @@ static int is_zero_int_literal(const ASTNode *node) {
     Token tok = node->as.literal.value;
     return tok.kind == TOKEN_INT && tok.text != NULL &&
            tok.length == 1 && tok.text[0] == '0';
+}
+
+static int is_boolean_int_expr(const ASTNode *expr) {
+    while (expr != NULL && expr->kind == AST_GROUP)
+        expr = expr->as.group.expression;
+    if (expr == NULL || expr->kind != AST_OPERATOR)
+        return 0;
+
+    TokenKind op = expr->as.operator.symbol.kind;
+    if (expr->as.operator.left == NULL)
+        return op == TOKEN_NOT;
+    if (expr->as.operator.right == NULL)
+        return 0;
+    return op == TOKEN_EQUALS || op == TOKEN_NOT_EQUAL ||
+           op == TOKEN_LESS || op == TOKEN_LESS_EQUAL ||
+           op == TOKEN_GREATER || op == TOKEN_GREATER_EQUAL;
 }
 
 static int type_is_assignable(SemaType target, SemaType value) {
@@ -116,6 +180,9 @@ static int type_is_assignable_expr(SemaType target, SemaType value,
                                    const ASTNode *expr) {
     if (type_is_assignable(target, value))
         return 1;
+    if (type_is_bool(target) && type_is_integer(value) &&
+        is_boolean_int_expr(expr))
+        return 1;
     if (is_zero_int_literal(expr) &&
         (type_is_pointer(target) || target.kind == SEMA_TYPE_CALLBACK))
         return 1;
@@ -134,8 +201,19 @@ void sema_type_format(SemaType type, char *buffer, size_t size) {
         case SEMA_TYPE_UNRESOLVED: base = "<indefinido>";   break;
         case SEMA_TYPE_ERROR:      base = "<erro>";         break;
         case SEMA_TYPE_VOID:       base = "void";           break;
+        case SEMA_TYPE_BOOL:       base = "bool";           break;
         case SEMA_TYPE_CHAR:       base = "char";           break;
         case SEMA_TYPE_INT:        base = "int";            break;
+        case SEMA_TYPE_I8:         base = "i8";             break;
+        case SEMA_TYPE_I16:        base = "i16";            break;
+        case SEMA_TYPE_I32:        base = "i32";            break;
+        case SEMA_TYPE_I64:        base = "i64";            break;
+        case SEMA_TYPE_U8:         base = "u8";             break;
+        case SEMA_TYPE_U16:        base = "u16";            break;
+        case SEMA_TYPE_U32:        base = "u32";            break;
+        case SEMA_TYPE_U64:        base = "u64";            break;
+        case SEMA_TYPE_ISIZE:      base = "isize";          break;
+        case SEMA_TYPE_USIZE:      base = "usize";          break;
         case SEMA_TYPE_FLOAT:      base = "float";          break;
         case SEMA_TYPE_DOUBLE:     base = "double";         break;
         case SEMA_TYPE_CALLBACK:   base = "NellCallbackFn"; break;
@@ -686,8 +764,19 @@ SemaType sema_resolve_type(Sema *sema, ASTNode *type_node) {
 
     if (ns.length == 0) {
         if (token_matches_cstr(&name, "void"))              kind = SEMA_TYPE_VOID;
+        else if (token_matches_cstr(&name, "bool"))         kind = SEMA_TYPE_BOOL;
         else if (token_matches_cstr(&name, "char"))         kind = SEMA_TYPE_CHAR;
         else if (token_matches_cstr(&name, "int"))          kind = SEMA_TYPE_INT;
+        else if (token_matches_cstr(&name, "i8"))           kind = SEMA_TYPE_I8;
+        else if (token_matches_cstr(&name, "i16"))          kind = SEMA_TYPE_I16;
+        else if (token_matches_cstr(&name, "i32"))          kind = SEMA_TYPE_I32;
+        else if (token_matches_cstr(&name, "i64"))          kind = SEMA_TYPE_I64;
+        else if (token_matches_cstr(&name, "u8"))           kind = SEMA_TYPE_U8;
+        else if (token_matches_cstr(&name, "u16"))          kind = SEMA_TYPE_U16;
+        else if (token_matches_cstr(&name, "u32"))          kind = SEMA_TYPE_U32;
+        else if (token_matches_cstr(&name, "u64"))          kind = SEMA_TYPE_U64;
+        else if (token_matches_cstr(&name, "isize"))        kind = SEMA_TYPE_ISIZE;
+        else if (token_matches_cstr(&name, "usize"))        kind = SEMA_TYPE_USIZE;
         else if (token_matches_cstr(&name, "float"))        kind = SEMA_TYPE_FLOAT;
         else if (token_matches_cstr(&name, "double"))       kind = SEMA_TYPE_DOUBLE;
         else if (token_matches_cstr(&name, "NellCallbackFn")) kind = SEMA_TYPE_CALLBACK;
@@ -1825,6 +1914,8 @@ static SemaType analyze_prefix_operator(Sema *sema, ASTNode *node) {
             return set_resolved(node, sema_type_error());
 
         case TOKEN_NOT:
+            if (type_is_bool(right))
+                return set_resolved(node, sema_type_make(SEMA_TYPE_BOOL, 0));
             if (type_is_scalar(right))
                 return set_resolved(node, sema_type_make(SEMA_TYPE_INT, 0));
             {
@@ -2049,6 +2140,8 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
 
         case TOKEN_EQUALS:
         case TOKEN_NOT_EQUAL:
+            if (type_is_bool(left) && type_is_bool(right))
+                return set_resolved(node, sema_type_make(SEMA_TYPE_BOOL, 0));
             if ((type_is_numeric(left) && type_is_numeric(right)) ||
                 (type_is_enum(left) && type_equals(left, right)) ||
                 (type_is_pointer(left) && is_zero_int_literal(node->as.operator.right)) ||
@@ -2181,6 +2274,9 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                     return set_resolved(node, sema_type_make(SEMA_TYPE_FLOAT, 0));
                 case TOKEN_STRING:
                     return set_resolved(node, sema_type_make(SEMA_TYPE_CHAR, 1));
+                case TOKEN_KW_TRUE:
+                case TOKEN_KW_FALSE:
+                    return set_resolved(node, sema_type_make(SEMA_TYPE_BOOL, 0));
                 default:
                     return set_resolved(node, sema_type_error());
             }
@@ -2302,7 +2398,12 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                                   buf);
             }
 
-            SemaType iter_type = sema_type_make(SEMA_TYPE_INT, 0);
+            SemaType iter_type = (!type_is_error(start_type) &&
+                                  !type_is_error(end_type) &&
+                                  type_is_integer(start_type) &&
+                                  type_is_integer(end_type))
+                ? promote_numeric(start_type, end_type)
+                : sema_type_make(SEMA_TYPE_INT, 0);
             node->as.for_stmt.iter_type = iter_type;
 
             if (!sema_push_scope(sema))

@@ -21,6 +21,8 @@ static const Keyword keywords[] = {
     { "extension", TOKEN_KW_EXTENSION },
     { "import",    TOKEN_KW_IMPORT },
     { "as",        TOKEN_KW_AS },
+    { "true",      TOKEN_KW_TRUE },
+    { "false",     TOKEN_KW_FALSE },
 };
 
 /*================================== LEXER ==================================*/
@@ -319,6 +321,8 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_KW_EXTENSION:  return "KW_EXTENSION";
         case TOKEN_KW_IMPORT:     return "KW_IMPORT";
         case TOKEN_KW_AS:         return "KW_AS";
+        case TOKEN_KW_TRUE:       return "KW_TRUE";
+        case TOKEN_KW_FALSE:      return "KW_FALSE";
         case TOKEN_NAMED_BLOCK:   return "NAMED_BLOCK";
         case TOKEN_PLUS:          return "PLUS";
         case TOKEN_MINUS:         return "MINUS";
@@ -463,7 +467,35 @@ void skip_trivia(Lexer *l) {
 
 /*=================================== LEX ===================================*/
 
+static int is_hex_digit(int c) {
+    return is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
 Token lex_number(Lexer *l, size_t start, unsigned line, unsigned col) {
+    if (lexer_peek(l, 0) == '0' &&
+        (lexer_peek(l, 1) == 'x' || lexer_peek(l, 1) == 'X')) {
+        lexer_advance(l); /* '0' */
+        lexer_advance(l); /* 'x' / 'X' */
+        if (!is_hex_digit(lexer_peek(l, 0))) {
+            Token tok = make_token(l, TOKEN_ERROR, start, line, col);
+            if (l->diagnostics != NULL) {
+                SourceSpan span = {
+                    .offset = tok.offset,
+                    .length = tok.length,
+                    .line = tok.line,
+                    .column = tok.column
+                };
+                diagnostics_add(l->diagnostics, l->diagnostic_source,
+                                DIAGNOSTIC_LEXER, DIAGNOSTIC_ERROR, span,
+                                "esperado dígito hexadecimal após '0x'");
+            }
+            return tok;
+        }
+        while (is_hex_digit(lexer_peek(l, 0)))
+            lexer_advance(l);
+        return make_token(l, TOKEN_INT, start, line, col);
+    }
+
     TokenKind kind = TOKEN_INT;
 
     while (is_digit(lexer_peek(l, 0)))
