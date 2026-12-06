@@ -1,0 +1,84 @@
+import "stdlib"
+import "vec.nell" as v
+
+struct Ponto {
+    x: i32 = 0
+    y: i32 = 0
+}
+
+enum Mode {
+    A
+    B
+}
+
+func main() -> int {
+    var x: i32 = 10
+    var a: int = 3
+    var b: int = 4
+    var p := Ponto(1, 2)
+
+    let sz_i: usize = sizeof(int)
+    let sz_u8 := sizeof(u8)
+    let sz_ptr := sizeof(int*)
+    let sz_p := sizeof(Ponto)
+    let sz_v := sizeof(v.Vec)
+    let sz_vp := sizeof(v.Vec*)
+    let sz_e := sizeof(Mode)
+    let sz_x := sizeof(x)
+    let sz_px := sizeof(p.x)
+    let sz_mul := sizeof(a * b)
+
+    if sz_u8 != 1 { return 1 }
+    if sz_p != 8 { return 2 }
+    if sz_x != 4 { return 3 }
+    if sz_px != 4 { return 4 }
+    if sz_mul != sz_i { return 5 }
+    if sz_ptr == 0 { return 6 }
+    if sz_v == 0 { return 7 }
+    if sz_vp == 0 { return 8 }
+    if sz_e == 0 { return 9 }
+
+    var nums := alloc(int, 3)
+    if nums == 0 { return 10 }
+    if *nums != 0 { return 11 }
+    *nums = 10
+    *(nums + 1) = 20
+    *(nums + 2) = 30
+    if *nums + *(nums + 1) + *(nums + 2) != 60 { return 12 }
+    free(nums)
+
+    var pt := alloc(Ponto)
+    if pt == 0 { return 13 }
+    pt->x = 7
+    pt->y = 8
+    if pt->x + pt->y != 15 { return 14 }
+    free(pt)
+
+    var mv := alloc(v.Vec, 2)
+    if mv == 0 { return 15 }
+    mv->x = 5
+    (mv + 1)->y = 9
+    if mv->x + (mv + 1)->y != 14 { return 16 }
+    free(mv)
+
+    var raw: int* = malloc(sizeof(int) * 2)
+    if raw == 0 { return 17 }
+    *raw = 42
+    raw = realloc(raw, sizeof(int) * 4)
+    if raw == 0 { return 18 }
+    *(raw + 1) = 8
+    if *raw + *(raw + 1) != 50 { return 19 }
+    free(raw)
+
+    var zeroed: u8* = calloc(4, sizeof(u8))
+    if zeroed == 0 { return 20 }
+    if *zeroed != 0 { return 21 }
+    free(zeroed)
+
+    if (int) sizeof(u8) != 1 { return 22 }
+    var one := (int*) alloc(int, 1)
+    if one == 0 { return 23 }
+    free(one)
+
+    return 0
+}

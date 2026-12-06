@@ -1,0 +1,4 @@
+não é possível calcular 'sizeof' de 'void'
+não é possível alocar tipo 'void'
+quantidade em 'alloc' exige tipo inteiro, recebido 'float'
+quantidade em 'alloc' exige tipo inteiro, recebido 'char*'

@@ -119,6 +119,7 @@ void codegen_init(Codegen *cg, const DiagnosticSource *source,
     cg->needs_stdbool = 0;
     cg->needs_stddef = 0;
     cg->needs_stdint = 0;
+    cg->needs_stdlib = 0;
     cg->has_error = 0;
     cg->oom = 0;
 }
@@ -138,6 +139,7 @@ void codegen_clear(Codegen *cg) {
     cg->needs_stdbool = 0;
     cg->needs_stddef = 0;
     cg->needs_stdint = 0;
+    cg->needs_stdlib = 0;
     cg->has_error = 0;
     cg->oom = 0;
 }
@@ -1001,6 +1003,39 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
             return 0;
         }
 
+        case AST_SIZEOF:
+            if (!codegen_write(cg, "sizeof("))
+                return 0;
+            if (node->as.sizeof_expr.has_resolved_type) {
+                if (!codegen_emit_type(cg, node->as.sizeof_expr.resolved_target_type))
+                    return 0;
+            } else if (!codegen_emit_expression(cg, node->as.sizeof_expr.expr)) {
+                return 0;
+            }
+            return buf_append_char(cg, &cg->body, ')');
+
+        case AST_ALLOC:
+            cg->needs_stdlib = 1;
+            cg->needs_stddef = 1;
+            if (!buf_append_char(cg, &cg->body, '(') ||
+                !codegen_emit_type(cg, node->resolved_type) ||
+                !codegen_write(cg, ")calloc("))
+                return 0;
+            if (node->as.alloc_expr.count != NULL) {
+                if (!codegen_write(cg, "(size_t)(") ||
+                    !codegen_emit_expression(cg, node->as.alloc_expr.count) ||
+                    !buf_append_char(cg, &cg->body, ')'))
+                    return 0;
+            } else {
+                if (!buf_append_char(cg, &cg->body, '1'))
+                    return 0;
+            }
+            if (!codegen_write(cg, ", sizeof(") ||
+                !codegen_emit_type(cg, node->as.alloc_expr.resolved_elem_type) ||
+                !codegen_write(cg, "))"))
+                return 0;
+            return 1;
+
         case AST_CUSTOM:
         default:
             if (node->kind == AST_CUSTOM || node->kind >= AST_USER_BASE) {
@@ -1410,6 +1445,8 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
         case AST_CALL:
         case AST_MEMBER:
         case AST_CAST:
+        case AST_SIZEOF:
+        case AST_ALLOC:
             if (!codegen_write_indent(cg))
                 return 0;
             if (!codegen_emit_expression(cg, node))
@@ -1544,6 +1581,7 @@ int codegen_generate_modules(Codegen *cg, const CodegenModuleUnit *units,
     cg->needs_stdbool = 0;
     cg->needs_stddef = 0;
     cg->needs_stdint = 0;
+    cg->needs_stdlib = 0;
     cg->has_error = 0;
     cg->oom = 0;
 
@@ -1618,7 +1656,8 @@ int codegen_generate_modules(Codegen *cg, const CodegenModuleUnit *units,
     if (cg->has_error || cg->oom)
         return 0;
 
-    int has_std_includes = cg->needs_stdbool || cg->needs_stddef || cg->needs_stdint;
+    int has_std_includes = cg->needs_stdbool || cg->needs_stddef ||
+                           cg->needs_stdint || cg->needs_stdlib;
     if (cg->needs_stdbool &&
         !buf_append(cg, &cg->output, "#include <stdbool.h>\n"))
         return 0;
@@ -1627,6 +1666,9 @@ int codegen_generate_modules(Codegen *cg, const CodegenModuleUnit *units,
         return 0;
     if (cg->needs_stdint &&
         !buf_append(cg, &cg->output, "#include <stdint.h>\n"))
+        return 0;
+    if (cg->needs_stdlib &&
+        !buf_append(cg, &cg->output, "#include <stdlib.h>\n"))
         return 0;
     if (has_std_includes && (cg->header.size > 0 || cg->body.size > 0) &&
         !buf_append_char(cg, &cg->output, '\n'))

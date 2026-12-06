@@ -1,0 +1,21 @@
+#C { #include <stdlib.h> }
+
+func malloc(size: usize) -> void * {
+    #C { return malloc(size); }
+}
+
+func calloc(count: usize, size: usize) -> void * {
+    #C { return calloc(count, size); }
+}
+
+func realloc(ptr: void *, size: usize) -> void * {
+    #C { return realloc(ptr, size); }
+}
+
+func free(ptr: void *) {
+    #C { free(ptr); }
+}
+
+func exit(code: int) {
+    #C { exit(code); }
+}

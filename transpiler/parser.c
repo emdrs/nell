@@ -146,6 +146,18 @@ void ast_node_clear(ASTNode *node) {
             node->as.extension_decl.methods = NULL;
             node->as.extension_decl.constants = NULL;
             break;
+        case AST_SIZEOF:
+            ast_node_destroy(node->as.sizeof_expr.target_type);
+            ast_node_destroy(node->as.sizeof_expr.expr);
+            node->as.sizeof_expr.target_type = NULL;
+            node->as.sizeof_expr.expr = NULL;
+            break;
+        case AST_ALLOC:
+            ast_node_destroy(node->as.alloc_expr.target_type);
+            ast_node_destroy(node->as.alloc_expr.count);
+            node->as.alloc_expr.target_type = NULL;
+            node->as.alloc_expr.count = NULL;
+            break;
         case AST_LITERAL:
         case AST_IDENTIFIER:
         case AST_TYPE:
@@ -268,6 +280,8 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_CAST:       fputs("AST_CAST", stdout);       break;
         case AST_EXTENSION:  fputs("AST_EXTENSION", stdout);  break;
         case AST_IMPORT:     fputs("AST_IMPORT", stdout);     break;
+        case AST_SIZEOF:     fputs("AST_SIZEOF", stdout);     break;
+        case AST_ALLOC:      fputs("AST_ALLOC", stdout);      break;
         case AST_CUSTOM:     fputs("AST_CUSTOM", stdout);     break;
         default:
             if (node->kind >= AST_USER_BASE)
@@ -412,6 +426,14 @@ void ast_node_show(const ASTNode *node, size_t depth) {
             ast_list_show(node->as.extension_decl.fields, depth + 1);
             ast_list_show(node->as.extension_decl.constants, depth + 1);
             ast_list_show(node->as.extension_decl.methods, depth + 1);
+            break;
+        case AST_SIZEOF:
+            ast_node_show(node->as.sizeof_expr.target_type, depth + 1);
+            ast_node_show(node->as.sizeof_expr.expr, depth + 1);
+            break;
+        case AST_ALLOC:
+            ast_node_show(node->as.alloc_expr.target_type, depth + 1);
+            ast_node_show(node->as.alloc_expr.count, depth + 1);
             break;
         default:
             break;
@@ -2183,6 +2205,8 @@ static int is_cast_ahead(const Parser *parser) {
         after->kind == TOKEN_STRING ||
         after->kind == TOKEN_KW_TRUE ||
         after->kind == TOKEN_KW_FALSE ||
+        after->kind == TOKEN_KW_SIZEOF ||
+        after->kind == TOKEN_KW_ALLOC ||
         after->kind == TOKEN_LPAREN ||
         after->kind == TOKEN_NOT ||
         after->kind == TOKEN_AMPERSAND ||
@@ -2203,6 +2227,8 @@ static int is_cast_ahead(const Parser *parser) {
            after->kind == TOKEN_STRING ||
            after->kind == TOKEN_KW_TRUE ||
            after->kind == TOKEN_KW_FALSE ||
+           after->kind == TOKEN_KW_SIZEOF ||
+           after->kind == TOKEN_KW_ALLOC ||
            after->kind == TOKEN_LPAREN ||
            after->kind == TOKEN_NOT ||
            after->kind == TOKEN_AMPERSAND;
@@ -2247,12 +2273,145 @@ static ASTNode *parse_cast(Parser *parser) {
     return cast;
 }
 
+static int is_sizeof_type_ahead(const Parser *parser) {
+    const Token *t0 = parser_peek_offset(parser, 0);
+    if (t0 == NULL || t0->kind != TOKEN_IDENTIFIER)
+        return 0;
+
+    size_t offset = 1;
+    int is_qualified = 0;
+    const Token *t1 = parser_peek_offset(parser, 1);
+    const Token *t2 = parser_peek_offset(parser, 2);
+    if (t1 != NULL && t1->kind == TOKEN_DOT &&
+        t2 != NULL && t2->kind == TOKEN_IDENTIFIER) {
+        is_qualified = 1;
+        offset = 3;
+    }
+
+    size_t star_count = 0;
+    for (;;) {
+        const Token *tok = parser_peek_offset(parser, offset);
+        if (tok == NULL || tok->kind != TOKEN_STAR)
+            break;
+        star_count++;
+        offset++;
+    }
+
+    const Token *rparen = parser_peek_offset(parser, offset);
+    if (rparen == NULL || rparen->kind != TOKEN_RPAREN)
+        return 0;
+
+    return star_count > 0 || (!is_qualified && is_builtin_type_token(t0));
+}
+
+static ASTNode *parse_sizeof(Parser *parser) {
+    if (parser == NULL || !parser_match(parser, TOKEN_KW_SIZEOF))
+        return NULL;
+
+    const Token *kw_tok = &parser->token_list->items[parser->pos - 1];
+    if (parser_expect(parser, TOKEN_LPAREN,
+                      "esperado '(' após 'sizeof'") == NULL)
+        return NULL;
+
+    parser->group_depth++;
+    ASTNode *target_type = NULL;
+    ASTNode *expr = NULL;
+    if (is_sizeof_type_ahead(parser)) {
+        target_type = parse_type(parser);
+        if (target_type == NULL) {
+            parser->group_depth--;
+            return NULL;
+        }
+    } else {
+        expr = parse_expression(parser);
+        if (expr == NULL) {
+            parser->group_depth--;
+            return NULL;
+        }
+    }
+
+    const Token *rparen = parser_expect(parser, TOKEN_RPAREN,
+                                        "esperado ')' após o argumento de 'sizeof'");
+    parser->group_depth--;
+    if (rparen == NULL) {
+        ast_node_destroy(target_type);
+        ast_node_destroy(expr);
+        return NULL;
+    }
+
+    ASTNode *node = new_ast_node(AST_SIZEOF,
+                                 span_merge(span_from_token(kw_tok),
+                                            span_from_token(rparen)));
+    if (node == NULL) {
+        ast_node_destroy(target_type);
+        ast_node_destroy(expr);
+        return NULL;
+    }
+    node->as.sizeof_expr.target_type = target_type;
+    node->as.sizeof_expr.expr = expr;
+    return node;
+}
+
+static ASTNode *parse_alloc(Parser *parser) {
+    if (parser == NULL || !parser_match(parser, TOKEN_KW_ALLOC))
+        return NULL;
+
+    const Token *kw_tok = &parser->token_list->items[parser->pos - 1];
+    if (parser_expect(parser, TOKEN_LPAREN,
+                      "esperado '(' após 'alloc'") == NULL)
+        return NULL;
+
+    parser->group_depth++;
+    ASTNode *target_type = parse_type(parser);
+    if (target_type == NULL) {
+        parser->group_depth--;
+        return NULL;
+    }
+
+    ASTNode *count = NULL;
+    if (parser_match(parser, TOKEN_COMMA)) {
+        count = parse_expression(parser);
+        if (count == NULL) {
+            ast_node_destroy(target_type);
+            parser->group_depth--;
+            return NULL;
+        }
+    }
+
+    const Token *rparen = parser_expect(parser, TOKEN_RPAREN,
+                                        "esperado ')' após os argumentos de 'alloc'");
+    parser->group_depth--;
+    if (rparen == NULL) {
+        ast_node_destroy(count);
+        ast_node_destroy(target_type);
+        return NULL;
+    }
+
+    ASTNode *node = new_ast_node(AST_ALLOC,
+                                 span_merge(span_from_token(kw_tok),
+                                            span_from_token(rparen)));
+    if (node == NULL) {
+        ast_node_destroy(count);
+        ast_node_destroy(target_type);
+        return NULL;
+    }
+    node->as.alloc_expr.target_type = target_type;
+    node->as.alloc_expr.count = count;
+    return node;
+}
+
 static ASTNode *parse_prefix(Parser *parser) {
     const Token *token = parser_peek(parser);
     if (token == NULL) {
         parser_report_error(parser, NULL, "esperada uma expressão");
         return NULL;
     }
+
+    if (token->kind == TOKEN_KW_SIZEOF)
+        return parse_sizeof(parser);
+
+    if (token->kind == TOKEN_KW_ALLOC)
+        return parse_alloc(parser);
 
     if (token->kind == TOKEN_LPAREN) {
         if (is_cast_ahead(parser))

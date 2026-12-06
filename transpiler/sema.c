@@ -3106,6 +3106,106 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             }
             return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
 
+        case AST_SIZEOF: {
+            if (node->as.sizeof_expr.target_type != NULL) {
+                SemaType t =
+                    sema_resolve_type(sema, node->as.sizeof_expr.target_type);
+                if (!type_is_error(t) && t.kind == SEMA_TYPE_VOID &&
+                    t.pointer_level == 0) {
+                    sema_report_error(sema, node->as.sizeof_expr.target_type->span,
+                                      "não é possível calcular 'sizeof' de 'void'");
+                    return set_resolved(node, sema_type_error());
+                }
+                if (type_is_error(t))
+                    return set_resolved(node, sema_type_error());
+                node->as.sizeof_expr.resolved_target_type = t;
+                node->as.sizeof_expr.has_resolved_type = 1;
+                return set_resolved(node, sema_type_make(SEMA_TYPE_USIZE, 0));
+            }
+
+            ASTNode *expr = node->as.sizeof_expr.expr;
+            if (expr != NULL && expr->kind == AST_IDENTIFIER) {
+                const SemaSymbol *sym =
+                    sema_lookup(sema, &expr->as.identifier.name);
+                if (sym != NULL &&
+                    (sym->kind == SEMA_SYMBOL_STRUCT ||
+                     sym->kind == SEMA_SYMBOL_ENUM)) {
+                    node->as.sizeof_expr.resolved_target_type = sym->type;
+                    node->as.sizeof_expr.has_resolved_type = 1;
+                    return set_resolved(node,
+                                        sema_type_make(SEMA_TYPE_USIZE, 0));
+                }
+            }
+            if (expr != NULL && expr->kind == AST_MEMBER &&
+                expr->as.member.object != NULL &&
+                expr->as.member.object->kind == AST_IDENTIFIER &&
+                expr->as.member.op.kind == TOKEN_DOT) {
+                const SemaSymbol *ns_sym =
+                    sema_lookup(sema, &expr->as.member.object->as.identifier.name);
+                if (ns_sym != NULL && ns_sym->kind == SEMA_SYMBOL_NAMESPACE &&
+                    ns_sym->namespace_scope != NULL) {
+                    const SemaSymbol *msym = scope_find_exported(
+                        ns_sym->namespace_scope, &expr->as.member.member);
+                    if (msym != NULL &&
+                        (msym->kind == SEMA_SYMBOL_STRUCT ||
+                         msym->kind == SEMA_SYMBOL_ENUM)) {
+                        node->as.sizeof_expr.resolved_target_type = msym->type;
+                        node->as.sizeof_expr.has_resolved_type = 1;
+                        return set_resolved(node,
+                                            sema_type_make(SEMA_TYPE_USIZE, 0));
+                    }
+                }
+            }
+
+            SemaType et = analyze_node(sema, expr);
+            if (type_is_error(et))
+                return set_resolved(node, sema_type_error());
+            if (et.kind == SEMA_TYPE_VOID && et.pointer_level == 0) {
+                sema_report_error(sema, expr != NULL ? expr->span : node->span,
+                                  "não é possível calcular 'sizeof' de 'void'");
+                return set_resolved(node, sema_type_error());
+            }
+            return set_resolved(node, sema_type_make(SEMA_TYPE_USIZE, 0));
+        }
+
+        case AST_ALLOC: {
+            SemaType elem =
+                sema_resolve_type(sema, node->as.alloc_expr.target_type);
+            if (!type_is_error(elem) && elem.kind == SEMA_TYPE_VOID &&
+                elem.pointer_level == 0) {
+                sema_report_error(sema, node->as.alloc_expr.target_type->span,
+                                  "não é possível alocar tipo 'void'");
+                elem = sema_type_error();
+            }
+
+            if (node->as.alloc_expr.count != NULL) {
+                SemaType ct = analyze_node(sema, node->as.alloc_expr.count);
+                if (!type_is_error(ct) && !type_is_integer(ct)) {
+                    char buf[64];
+                    sema_type_format(ct, buf, sizeof buf);
+                    sema_report_error(sema, node->as.alloc_expr.count->span,
+                                      "quantidade em 'alloc' exige tipo inteiro, recebido '%s'",
+                                      buf);
+                    return set_resolved(node, sema_type_error());
+                }
+                if (type_is_error(ct))
+                    return set_resolved(node, sema_type_error());
+            }
+
+            if (type_is_error(elem))
+                return set_resolved(node, sema_type_error());
+            if (elem.pointer_level == UINT_MAX) {
+                sema_report_error(sema, node->span,
+                                  "nível de ponteiro excede o limite suportado");
+                return set_resolved(node, sema_type_error());
+            }
+
+            node->as.alloc_expr.resolved_elem_type = elem;
+            SemaType ptr_type = elem;
+            ptr_type.pointer_level++;
+            return set_resolved(node, ptr_type);
+        }
+
         case AST_OPERATOR:
             if (node->as.operator.left == NULL &&
                 node->as.operator.right != NULL)

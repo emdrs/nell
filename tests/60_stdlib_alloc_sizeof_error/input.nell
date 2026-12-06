@@ -1,0 +1,7 @@
+func main() -> int {
+    var a := sizeof(void)
+    var b := alloc(void)
+    var c := alloc(int, 1.5)
+    var d := alloc(int, "a")
+    return 0
+}

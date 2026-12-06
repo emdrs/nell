@@ -34,6 +34,8 @@ enum {
     AST_CAST,
     AST_EXTENSION,
     AST_IMPORT,
+    AST_SIZEOF,
+    AST_ALLOC,
     AST_CUSTOM,
     AST_USER_BASE = 256
 };
@@ -209,6 +211,17 @@ struct ast_node {
             int has_alias;
             void *resolved_module; /* Module* não pertencente */
         } import_stmt;
+        struct {
+            struct ast_node *target_type; /* AST_TYPE ou NULL */
+            struct ast_node *expr;        /* expressão ou NULL */
+            SemaType resolved_target_type;
+            int has_resolved_type;
+        } sizeof_expr;
+        struct {
+            struct ast_node *target_type; /* AST_TYPE */
+            struct ast_node *count;       /* expressão opcional (NULL => 1) */
+            SemaType resolved_elem_type;
+        } alloc_expr;
         struct {
             const NamedBlock *block;
             void *data;

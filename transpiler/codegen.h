@@ -22,6 +22,7 @@ struct codegen {
     int needs_stdbool;
     int needs_stddef;
     int needs_stdint;
+    int needs_stdlib;
     int has_error;
     int oom;
 };
