@@ -1,0 +1,62 @@
+import "raylib"
+
+extension Color {
+    let ACCENT := Color(96, 165, 250)
+}
+
+func main() -> int {
+    let width: int = 800
+    let height: int = 450
+
+    set_config_flags(.MSAA_4X_HINT)
+    init_window(width, height, "Nell + Raylib Demo")
+    set_target_fps(60)
+
+    var player := Vector2(180.0, 225.0)
+    let radius: float = 24.0
+    let speed: float = 260.0
+    let box := Rectangle(350.0, 175.0, 100.0, 100.0)
+
+    while !window_should_close() {
+        let dt := get_frame_time()
+
+        var dir := Vector2.ZERO
+        if is_key_down(.RIGHT) { dir += Vector2.RIGHT }
+        if is_key_down(.D)     { dir += Vector2.RIGHT }
+        if is_key_down(.LEFT)  { dir += Vector2.LEFT }
+        if is_key_down(.A)     { dir += Vector2.LEFT }
+        if is_key_down(.DOWN)  { dir += Vector2.DOWN }
+        if is_key_down(.S)     { dir += Vector2.DOWN }
+        if is_key_down(.UP)    { dir += Vector2.UP }
+        if is_key_down(.W)     { dir += Vector2.UP }
+
+        player += dir * (speed * dt)
+
+        if player.x < radius { player.x = radius }
+        if player.x > (float)width - radius { player.x = (float)width - radius }
+        if player.y < radius { player.y = radius }
+        if player.y > (float)height - radius { player.y = (float)height - radius }
+
+        let hit := check_collision_circle_rec(player, radius, box)
+        var ball_color: Color = .ACCENT
+        if hit {
+            ball_color = .RED
+        } else if is_key_down(.SPACE) {
+            ball_color = .GREEN
+        }
+
+        begin_drawing()
+        clear_background(.RAYWHITE)
+
+        draw_rectangle(box, .SKYBLUE)
+        draw_rectangle_lines(box, 2.0, .DARKBLUE)
+        draw_circle(player, radius, ball_color)
+
+        draw_text("Setas ou WASD: mover | Espaco: mudar cor", 20, 44, 20, .DARKGRAY)
+        draw_fps(20, 16)
+        end_drawing()
+    }
+
+    close_window()
+    return 0
+}

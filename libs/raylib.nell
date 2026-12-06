@@ -1,0 +1,642 @@
+#run {
+    #C {
+        #include <stdio.h>
+        #include <string.h>
+        extern FILE *popen(const char *, const char *);
+        extern int pclose(FILE *);
+    }
+
+    func _configure_raylib(host: NellAPI *) {
+        #C {
+            FILE *fp = popen("pkg-config --cflags --libs raylib", "r");
+            int configured = 0;
+            if (fp != NULL) {
+                char buf[2048];
+                if (fgets(buf, sizeof buf, fp) != NULL) {
+                    char *tok = strtok(buf, " \t\r\n");
+                    while (tok != NULL) {
+                        if (tok[0] == '-' && (tok[1] == 'I' || tok[1] == 'D'))
+                            nell_config_add_flag(host, tok);
+                        else
+                            nell_config_add_arg(host, tok);
+                        configured = 1;
+                        tok = strtok(NULL, " \t\r\n");
+                    }
+                }
+                pclose(fp);
+            }
+            if (!configured) {
+                nell_config_add_arg(host, "-lraylib");
+            }
+        }
+    }
+
+    _configure_raylib(api)
+}
+
+#C {
+#include <raylib.h>
+#define _RL_COLOR(c) ((Color){ (c).r, (c).g, (c).b, (c).a })
+#define _RL_VEC2(v)  ((Vector2){ (v).x, (v).y })
+#define _RL_VEC3(v)  ((Vector3){ (v).x, (v).y, (v).z })
+#define _RL_REC(r)   ((Rectangle){ (r).x, (r).y, (r).width, (r).height })
+#define _RL_CAM2D(c) ((Camera2D){ _RL_VEC2((c).offset), _RL_VEC2((c).target), (c).rotation, (c).zoom })
+#define _RL_TEX2D(t) ((Texture2D){ (t).id, (t).width, (t).height, (t).mipmaps, (t).format })
+}
+
+enum ConfigFlag {
+    VSYNC_HINT               = 0x00000040
+    FULLSCREEN_MODE          = 0x00000002
+    WINDOW_RESIZABLE         = 0x00000004
+    WINDOW_UNDECORATED       = 0x00000008
+    WINDOW_HIDDEN            = 0x00000080
+    WINDOW_MINIMIZED         = 0x00000200
+    WINDOW_MAXIMIZED         = 0x00000400
+    WINDOW_UNFOCUSED         = 0x00000800
+    WINDOW_TOPMOST           = 0x00001000
+    WINDOW_ALWAYS_RUN        = 0x00000100
+    WINDOW_TRANSPARENT       = 0x00000010
+    WINDOW_HIGHDPI           = 0x00002000
+    WINDOW_MOUSE_PASSTHROUGH = 0x00004000
+    BORDERLESS_WINDOWED_MODE = 0x00008000
+    MSAA_4X_HINT             = 0x00000020
+    INTERLACED_HINT          = 0x00010000
+}
+
+enum Key {
+    NULL_KEY      = 0
+    APOSTROPHE    = 39
+    COMMA         = 44
+    MINUS         = 45
+    PERIOD        = 46
+    SLASH         = 47
+    ZERO          = 48
+    ONE           = 49
+    TWO           = 50
+    THREE         = 51
+    FOUR          = 52
+    FIVE          = 53
+    SIX           = 54
+    SEVEN         = 55
+    EIGHT         = 56
+    NINE          = 57
+    SEMICOLON     = 59
+    EQUAL         = 61
+    A             = 65
+    B             = 66
+    C             = 67
+    D             = 68
+    E             = 69
+    F             = 70
+    G             = 71
+    H             = 72
+    I             = 73
+    J             = 74
+    K             = 75
+    L             = 76
+    M             = 77
+    N             = 78
+    O             = 79
+    P             = 80
+    Q             = 81
+    R             = 82
+    S             = 83
+    T             = 84
+    U             = 85
+    V             = 86
+    W             = 87
+    X             = 88
+    Y             = 89
+    Z             = 90
+    LEFT_BRACKET  = 91
+    BACKSLASH     = 92
+    RIGHT_BRACKET = 93
+    GRAVE         = 96
+    SPACE         = 32
+    ESCAPE        = 256
+    ENTER         = 257
+    TAB           = 258
+    BACKSPACE     = 259
+    INSERT        = 260
+    DELETE        = 261
+    RIGHT         = 262
+    LEFT          = 263
+    DOWN          = 264
+    UP            = 265
+    PAGE_UP       = 266
+    PAGE_DOWN     = 267
+    HOME          = 268
+    END           = 269
+    F1            = 290
+    F2            = 291
+    F3            = 292
+    F4            = 293
+    F5            = 294
+    F6            = 295
+    F7            = 296
+    F8            = 297
+    F9            = 298
+    F10           = 299
+    F11           = 300
+    F12           = 301
+    LEFT_SHIFT    = 340
+    LEFT_CONTROL  = 341
+    LEFT_ALT      = 342
+    LEFT_SUPER    = 343
+    RIGHT_SHIFT   = 344
+    RIGHT_CONTROL = 345
+    RIGHT_ALT     = 346
+    RIGHT_SUPER   = 347
+}
+
+enum MouseButton {
+    LEFT    = 0
+    RIGHT   = 1
+    MIDDLE  = 2
+    SIDE    = 3
+    EXTRA   = 4
+    FORWARD = 5
+    BACK    = 6
+}
+
+struct Vector2 {
+    x: float = 0.0
+    y: float = 0.0
+
+    let ZERO  := Vector2(0.0, 0.0)
+    let ONE   := Vector2(1.0, 1.0)
+    let UP    := Vector2(0.0, -1.0)
+    let DOWN  := Vector2(0.0, 1.0)
+    let LEFT  := Vector2(-1.0, 0.0)
+    let RIGHT := Vector2(1.0, 0.0)
+}
+
+func +(a: Vector2, b: Vector2) -> Vector2 {
+    return Vector2(a.x + b.x, a.y + b.y)
+}
+
+func -(a: Vector2, b: Vector2) -> Vector2 {
+    return Vector2(a.x - b.x, a.y - b.y)
+}
+
+func -(v: Vector2) -> Vector2 {
+    return Vector2(-v.x, -v.y)
+}
+
+func *(v: Vector2, s: float) -> Vector2 {
+    return Vector2(v.x * s, v.y * s)
+}
+
+func *(s: float, v: Vector2) -> Vector2 {
+    return Vector2(s * v.x, s * v.y)
+}
+
+func /(v: Vector2, s: float) -> Vector2 {
+    return Vector2(v.x / s, v.y / s)
+}
+
+func +=(a: Vector2*, b: Vector2) {
+    a->x += b.x
+    a->y += b.y
+}
+
+func -=(a: Vector2*, b: Vector2) {
+    a->x -= b.x
+    a->y -= b.y
+}
+
+func *=(a: Vector2*, s: float) {
+    a->x *= s
+    a->y *= s
+}
+
+func ==(a: Vector2, b: Vector2) -> int {
+    if a.x == b.x {
+        if a.y == b.y {
+            return 1
+        }
+    }
+    return 0
+}
+
+func !=(a: Vector2, b: Vector2) -> int {
+    return !(a == b)
+}
+
+struct Vector3 {
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+
+    let ZERO    := Vector3(0.0, 0.0, 0.0)
+    let ONE     := Vector3(1.0, 1.0, 1.0)
+    let UP      := Vector3(0.0, 1.0, 0.0)
+    let DOWN    := Vector3(0.0, -1.0, 0.0)
+    let LEFT    := Vector3(-1.0, 0.0, 0.0)
+    let RIGHT   := Vector3(1.0, 0.0, 0.0)
+    let FORWARD := Vector3(0.0, 0.0, -1.0)
+    let BACK    := Vector3(0.0, 0.0, 1.0)
+}
+
+func +(a: Vector3, b: Vector3) -> Vector3 {
+    return Vector3(a.x + b.x, a.y + b.y, a.z + b.z)
+}
+
+func -(a: Vector3, b: Vector3) -> Vector3 {
+    return Vector3(a.x - b.x, a.y - b.y, a.z - b.z)
+}
+
+func -(v: Vector3) -> Vector3 {
+    return Vector3(-v.x, -v.y, -v.z)
+}
+
+func *(v: Vector3, s: float) -> Vector3 {
+    return Vector3(v.x * s, v.y * s, v.z * s)
+}
+
+func /(v: Vector3, s: float) -> Vector3 {
+    return Vector3(v.x / s, v.y / s, v.z / s)
+}
+
+func ==(a: Vector3, b: Vector3) -> int {
+    if a.x == b.x {
+        if a.y == b.y {
+            if a.z == b.z {
+                return 1
+            }
+        }
+    }
+    return 0
+}
+
+func !=(a: Vector3, b: Vector3) -> int {
+    return !(a == b)
+}
+
+struct Rectangle {
+    x: float = 0.0
+    y: float = 0.0
+    width: float = 0.0
+    height: float = 0.0
+
+    let ZERO := Rectangle()
+}
+
+struct Color {
+    r: u8 = 0
+    g: u8 = 0
+    b: u8 = 0
+    a: u8 = 255
+
+    let LIGHTGRAY  := Color(200, 200, 200, 255)
+    let GRAY       := Color(130, 130, 130, 255)
+    let DARKGRAY   := Color(80, 80, 80, 255)
+    let YELLOW     := Color(253, 249, 0, 255)
+    let GOLD       := Color(255, 203, 0, 255)
+    let ORANGE     := Color(255, 161, 0, 255)
+    let PINK       := Color(255, 109, 194, 255)
+    let RED        := Color(230, 41, 55, 255)
+    let MAROON     := Color(190, 33, 55, 255)
+    let GREEN      := Color(0, 228, 48, 255)
+    let LIME       := Color(0, 158, 47, 255)
+    let DARKGREEN  := Color(0, 117, 44, 255)
+    let SKYBLUE    := Color(102, 191, 255, 255)
+    let BLUE       := Color(0, 121, 241, 255)
+    let DARKBLUE   := Color(0, 82, 172, 255)
+    let PURPLE     := Color(200, 122, 255, 255)
+    let VIOLET     := Color(135, 60, 190, 255)
+    let DARKPURPLE := Color(112, 31, 126, 255)
+    let BEIGE      := Color(211, 176, 131, 255)
+    let BROWN      := Color(127, 106, 79, 255)
+    let DARKBROWN  := Color(76, 63, 47, 255)
+    let WHITE      := Color(255, 255, 255, 255)
+    let BLACK      := Color(0, 0, 0, 255)
+    let BLANK      := Color(0, 0, 0, 0)
+    let MAGENTA    := Color(255, 0, 255, 255)
+    let RAYWHITE   := Color(245, 245, 245, 255)
+}
+
+func ==(a: Color, b: Color) -> int {
+    if a.r == b.r {
+        if a.g == b.g {
+            if a.b == b.b {
+                if a.a == b.a {
+                    return 1
+                }
+            }
+        }
+    }
+    return 0
+}
+
+func !=(a: Color, b: Color) -> int {
+    return !(a == b)
+}
+
+struct Camera2D {
+    offset: Vector2
+    target: Vector2
+    rotation: float = 0.0
+    zoom: float = 1.0
+}
+
+struct Texture2D {
+    id: u32 = 0
+    width: int = 0
+    height: int = 0
+    mipmaps: int = 0
+    format: int = 0
+}
+
+// Core / Window / Timing
+func set_config_flags(flags: u32) {
+    #C { SetConfigFlags(flags); }
+}
+
+func set_config_flags(flag: ConfigFlag) {
+    #C { SetConfigFlags((unsigned int)flag); }
+}
+
+func init_window(width: int, height: int, title: char *) {
+    #C { InitWindow(width, height, title); }
+}
+
+func close_window() {
+    #C { CloseWindow(); }
+}
+
+func window_should_close() -> bool {
+    #C { return WindowShouldClose(); }
+}
+
+func is_window_ready() -> bool {
+    #C { return IsWindowReady(); }
+}
+
+func is_window_resized() -> bool {
+    #C { return IsWindowResized(); }
+}
+
+func set_window_title(title: char *) {
+    #C { SetWindowTitle(title); }
+}
+
+func get_screen_width() -> int {
+    #C { return GetScreenWidth(); }
+}
+
+func get_screen_height() -> int {
+    #C { return GetScreenHeight(); }
+}
+
+func set_target_fps(fps: int) {
+    #C { SetTargetFPS(fps); }
+}
+
+func get_fps() -> int {
+    #C { return GetFPS(); }
+}
+
+func get_frame_time() -> float {
+    #C { return GetFrameTime(); }
+}
+
+func get_time() -> double {
+    #C { return GetTime(); }
+}
+
+func get_random_value(min: int, max: int) -> int {
+    #C { return GetRandomValue(min, max); }
+}
+
+// Drawing / Camera
+func begin_drawing() {
+    #C { BeginDrawing(); }
+}
+
+func end_drawing() {
+    #C { EndDrawing(); }
+}
+
+func clear_background(color: Color) {
+    #C { ClearBackground(_RL_COLOR(color)); }
+}
+
+func begin_mode_2d(camera: Camera2D) {
+    #C { BeginMode2D(_RL_CAM2D(camera)); }
+}
+
+func end_mode_2d() {
+    #C { EndMode2D(); }
+}
+
+// Colors
+func color_from_hex(hex: u32) -> Color {
+    var out := Color()
+    #C {
+        Color c = GetColor(hex);
+        out.r = c.r;
+        out.g = c.g;
+        out.b = c.b;
+        out.a = c.a;
+    }
+    return out
+}
+
+func color_to_hex(color: Color) -> u32 {
+    #C { return (uint32_t)ColorToInt(_RL_COLOR(color)); }
+}
+
+func color_alpha(color: Color, alpha: float) -> Color {
+    var out := Color()
+    #C {
+        Color c = ColorAlpha(_RL_COLOR(color), alpha);
+        out.r = c.r;
+        out.g = c.g;
+        out.b = c.b;
+        out.a = c.a;
+    }
+    return out
+}
+
+// Input: Keyboard & Mouse
+func is_key_pressed(key: Key) -> bool {
+    #C { return IsKeyPressed((int)key); }
+}
+
+func is_key_down(key: Key) -> bool {
+    #C { return IsKeyDown((int)key); }
+}
+
+func is_key_released(key: Key) -> bool {
+    #C { return IsKeyReleased((int)key); }
+}
+
+func is_key_up(key: Key) -> bool {
+    #C { return IsKeyUp((int)key); }
+}
+
+func is_mouse_button_pressed(button: MouseButton) -> bool {
+    #C { return IsMouseButtonPressed((int)button); }
+}
+
+func is_mouse_button_down(button: MouseButton) -> bool {
+    #C { return IsMouseButtonDown((int)button); }
+}
+
+func is_mouse_button_released(button: MouseButton) -> bool {
+    #C { return IsMouseButtonReleased((int)button); }
+}
+
+func get_mouse_x() -> int {
+    #C { return GetMouseX(); }
+}
+
+func get_mouse_y() -> int {
+    #C { return GetMouseY(); }
+}
+
+func get_mouse_position() -> Vector2 {
+    var out := Vector2()
+    #C {
+        Vector2 p = GetMousePosition();
+        out.x = p.x;
+        out.y = p.y;
+    }
+    return out
+}
+
+func get_mouse_delta() -> Vector2 {
+    var out := Vector2()
+    #C {
+        Vector2 d = GetMouseDelta();
+        out.x = d.x;
+        out.y = d.y;
+    }
+    return out
+}
+
+func get_mouse_wheel_move() -> float {
+    #C { return GetMouseWheelMove(); }
+}
+
+// Shapes
+func draw_pixel(x: int, y: int, color: Color) {
+    #C { DrawPixel(x, y, _RL_COLOR(color)); }
+}
+
+func draw_pixel(pos: Vector2, color: Color) {
+    #C { DrawPixelV(_RL_VEC2(pos), _RL_COLOR(color)); }
+}
+
+func draw_line(start_x: int, start_y: int, end_x: int, end_y: int, color: Color) {
+    #C { DrawLine(start_x, start_y, end_x, end_y, _RL_COLOR(color)); }
+}
+
+func draw_line(start_pos: Vector2, end_pos: Vector2, color: Color) {
+    #C { DrawLineV(_RL_VEC2(start_pos), _RL_VEC2(end_pos), _RL_COLOR(color)); }
+}
+
+func draw_line(start_pos: Vector2, end_pos: Vector2, thick: float, color: Color) {
+    #C { DrawLineEx(_RL_VEC2(start_pos), _RL_VEC2(end_pos), thick, _RL_COLOR(color)); }
+}
+
+func draw_circle(center_x: int, center_y: int, radius: float, color: Color) {
+    #C { DrawCircle(center_x, center_y, radius, _RL_COLOR(color)); }
+}
+
+func draw_circle(center: Vector2, radius: float, color: Color) {
+    #C { DrawCircleV(_RL_VEC2(center), radius, _RL_COLOR(color)); }
+}
+
+func draw_circle_lines(center_x: int, center_y: int, radius: float, color: Color) {
+    #C { DrawCircleLines(center_x, center_y, radius, _RL_COLOR(color)); }
+}
+
+func draw_circle_lines(center: Vector2, radius: float, color: Color) {
+    #C { DrawCircleLinesV(_RL_VEC2(center), radius, _RL_COLOR(color)); }
+}
+
+func draw_rectangle(x: int, y: int, width: int, height: int, color: Color) {
+    #C { DrawRectangle(x, y, width, height, _RL_COLOR(color)); }
+}
+
+func draw_rectangle(pos: Vector2, size: Vector2, color: Color) {
+    #C { DrawRectangleV(_RL_VEC2(pos), _RL_VEC2(size), _RL_COLOR(color)); }
+}
+
+func draw_rectangle(rec: Rectangle, color: Color) {
+    #C { DrawRectangleRec(_RL_REC(rec), _RL_COLOR(color)); }
+}
+
+func draw_rectangle_lines(x: int, y: int, width: int, height: int, color: Color) {
+    #C { DrawRectangleLines(x, y, width, height, _RL_COLOR(color)); }
+}
+
+func draw_rectangle_lines(rec: Rectangle, line_thick: float, color: Color) {
+    #C { DrawRectangleLinesEx(_RL_REC(rec), line_thick, _RL_COLOR(color)); }
+}
+
+func draw_rectangle_rounded(rec: Rectangle, roundness: float, segments: int, color: Color) {
+    #C { DrawRectangleRounded(_RL_REC(rec), roundness, segments, _RL_COLOR(color)); }
+}
+
+// Collisions
+func check_collision_recs(rec1: Rectangle, rec2: Rectangle) -> bool {
+    #C { return CheckCollisionRecs(_RL_REC(rec1), _RL_REC(rec2)); }
+}
+
+func check_collision_circles(center1: Vector2, radius1: float, center2: Vector2, radius2: float) -> bool {
+    #C { return CheckCollisionCircles(_RL_VEC2(center1), radius1, _RL_VEC2(center2), radius2); }
+}
+
+func check_collision_circle_rec(center: Vector2, radius: float, rec: Rectangle) -> bool {
+    #C { return CheckCollisionCircleRec(_RL_VEC2(center), radius, _RL_REC(rec)); }
+}
+
+func check_collision_point_rec(point: Vector2, rec: Rectangle) -> bool {
+    #C { return CheckCollisionPointRec(_RL_VEC2(point), _RL_REC(rec)); }
+}
+
+func check_collision_point_circle(point: Vector2, center: Vector2, radius: float) -> bool {
+    #C { return CheckCollisionPointCircle(_RL_VEC2(point), _RL_VEC2(center), radius); }
+}
+
+// Text
+func draw_fps(x: int = 10, y: int = 10) {
+    #C { DrawFPS(x, y); }
+}
+
+func draw_text(text: char *, x: int, y: int, font_size: int = 20, color: Color = .BLACK) {
+    #C { DrawText(text, x, y, font_size, _RL_COLOR(color)); }
+}
+
+func measure_text(text: char *, font_size: int) -> int {
+    #C { return MeasureText(text, font_size); }
+}
+
+// Textures
+func load_texture(file_name: char *) -> Texture2D {
+    var out := Texture2D()
+    #C {
+        Texture2D tex = LoadTexture(file_name);
+        out.id = tex.id;
+        out.width = tex.width;
+        out.height = tex.height;
+        out.mipmaps = tex.mipmaps;
+        out.format = tex.format;
+    }
+    return out
+}
+
+func unload_texture(texture: Texture2D) {
+    #C { UnloadTexture(_RL_TEX2D(texture)); }
+}
+
+func draw_texture(texture: Texture2D, x: int, y: int, tint: Color = .WHITE) {
+    #C { DrawTexture(_RL_TEX2D(texture), x, y, _RL_COLOR(tint)); }
+}
+
+func draw_texture(texture: Texture2D, pos: Vector2, tint: Color = .WHITE) {
+    #C { DrawTextureV(_RL_TEX2D(texture), _RL_VEC2(pos), _RL_COLOR(tint)); }
+}
