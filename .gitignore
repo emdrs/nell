@@ -2,3 +2,4 @@
 test.c
 build/
 out.c
+*.out
