@@ -73,7 +73,11 @@ struct ast_node {
             int infer_type;
             int is_const;
             const struct ast_node *resolved_struct; /* AST_STRUCT não pertencente */
+            const struct ast_node *owner_struct;    /* AST_STRUCT não pertencente */
             const char *c_prefix;
+            const DiagnosticSource *owner_source;
+            struct sema_scope *owner_scope;
+            int defined;
         } variable;
         struct { Token value; }                                                 literal;
         struct { Token name; const struct ast_node *resolved_decl; int emit_as_callback; } identifier;
@@ -147,8 +151,9 @@ struct ast_node {
             Token name;
             struct ast_node *base_type;          /* AST_TYPE ou NULL */
             const struct ast_node *base_struct;  /* AST_STRUCT não pertencente */
-            ASTList *fields;  /* lista de AST_FIELD */
-            ASTList *methods; /* lista de AST_FUNC */
+            ASTList *fields;    /* lista de AST_FIELD */
+            ASTList *methods;   /* lista de AST_FUNC */
+            ASTList *constants; /* lista de AST_VARIABLE */
             const char *c_prefix;
             struct sema_scope *owner_scope;
             int duplicate;
@@ -183,8 +188,9 @@ struct ast_node {
         struct {
             Token namespace_name;
             Token target_name;
-            ASTList *fields;  /* lista de AST_FIELD */
-            ASTList *methods; /* lista de AST_FUNC */
+            ASTList *fields;    /* lista de AST_FIELD */
+            ASTList *methods;   /* lista de AST_FUNC */
+            ASTList *constants; /* lista de AST_VARIABLE */
         } extension_decl;
         struct {
             Token path;            /* TOKEN_STRING */

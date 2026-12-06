@@ -1,0 +1,37 @@
+struct Vector2 {
+    x: float = 0.0
+    y: float = 0.0
+
+    let x := 1.0
+    let inc := 2.0
+    let DUP := Vector2(1.0, 2.0)
+    let DUP := Vector2(3.0, 4.0)
+    let FWD := Vector2.BACK
+    let BACK := Vector2(5.0, 6.0)
+    let UP := Vector2(0.0, 1.0)
+    let DIM: int = 2
+
+    func inc() {
+        self.x++
+    }
+}
+
+struct Vector3: Vector2 {
+    z: float = 0.0
+}
+
+func main() -> int {
+    var v := Vector2(1.0, 2.0)
+    var inst := v.UP
+    var miss := Vector2.NOPE
+    var bad_ctx: Vector2 = .NOPE
+    var wrong_type: Vector2 = .DIM
+    var child: Vector3 = .UP
+
+    Vector2.UP = Vector2(9.0, 9.0)
+    Vector2.UP.x = 3.0
+    var ptr: Vector2* = &Vector2.UP
+    Vector2.UP.inc()
+
+    return 0
+}

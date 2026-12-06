@@ -1,0 +1,11 @@
+constante 'x' conflita com campo de mesmo nome na struct 'Vector2'
+constante 'inc' conflita com método de mesmo nome na struct 'Vector2'
+constante 'DUP' duplicada na struct 'Vector2'
+constante 'BACK' ainda não foi definida na struct 'Vector2'
+constante 'UP' da struct 'Vector2' deve ser acessada pelo tipo
+struct 'Vector2' não possui a constante 'NOPE'
+não é possível inicializar variável do tipo 'Vector2' com 'int'
+struct 'Vector3' não possui a constante 'UP'
+não é possível modificar uma constante
+não é possível obter endereço de uma constante
+não é possível chamar método em uma constante

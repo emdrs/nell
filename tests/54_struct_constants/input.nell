@@ -1,0 +1,125 @@
+import "vec.nell" as m
+
+extension m.Vec {
+    let TWO := m.Vec(2, 2)
+}
+
+struct Vector2 {
+    x: float = 0.0
+    y: float = 0.0
+
+    let UP := Vector2(0.0, 1.0)
+    let ZERO: Vector2 = Vector2()
+    let DIM: int = 2
+}
+
+extension Vector2 {
+    let DOWN := Vector2(0.0, -1.0)
+}
+
+struct Color {
+    r: int = 0
+    g: int = 0
+    b: int = 0
+
+    let RED := Color(230, 41, 55)
+}
+
+extension Color {
+    let BLUE := Color(0, 121, 241)
+}
+
+func ==(a: Vector2, b: Vector2) -> int {
+    if a.x == b.x {
+        if a.y == b.y {
+            return 1
+        }
+    }
+    return 0
+}
+
+func !=(a: Vector2, b: Vector2) -> int {
+    return !(a == b)
+}
+
+func pick(v: Vector2) -> int {
+    if v == .UP {
+        return 1
+    }
+    return 2
+}
+
+func pick(c: Color) -> int {
+    if c.r == 230 {
+        return 3
+    }
+    return 4
+}
+
+struct Dispatcher {
+    tag: int = 0
+
+    func handle(v: Vector2) -> int {
+        if v == .DOWN {
+            return 10 + self.tag
+        }
+        return 11
+    }
+
+    func handle(c: Color) -> int {
+        if c.b == 241 {
+            return 20 + self.tag
+        }
+        return 21
+    }
+}
+
+func bounce(v: Vector2 = .UP) -> Vector2 {
+    if v == .UP {
+        return .DOWN
+    }
+    return .ZERO
+}
+
+struct Player {
+    pos: Vector2 = .UP
+    color: Color = .RED
+}
+
+func main() -> int {
+    var v: Vector2 = .UP
+    let z: Vector2 = .ZERO
+    if !(v == .UP) { return 1 }
+    if .DOWN == v { return 2 }
+    if Vector2.DIM != 2 { return 3 }
+    if Vector2.UP.y != 1.0 { return 4 }
+    if z != Vector2.ZERO { return 5 }
+
+    v = .DOWN
+    if v != Vector2.DOWN { return 6 }
+
+    if pick(.UP) != 1 { return 7 }
+    if pick(.RED) != 3 { return 8 }
+
+    var disp := Dispatcher()
+    if disp.handle(.DOWN) != 10 { return 9 }
+    if disp.handle(.BLUE) != 20 { return 10 }
+
+    if bounce() != .DOWN { return 11 }
+    if bounce(.DOWN) != .ZERO { return 12 }
+
+    var p1 := Player()
+    if p1.pos != .UP { return 13 }
+    if p1.color.r != 230 { return 14 }
+
+    var p2 := Player(.DOWN, .BLUE)
+    if p2.pos != .DOWN { return 15 }
+    if p2.color.b != 241 { return 16 }
+
+    var mv: m.Vec = .ONE
+    var mv2: m.Vec = .TWO
+    if mv.x + m.Vec.ONE.y != 2 { return 17 }
+    if mv2.x + m.Vec.TWO.y != 4 { return 18 }
+
+    return 0
+}

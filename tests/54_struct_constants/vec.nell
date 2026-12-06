@@ -1,0 +1,6 @@
+struct Vec {
+    x: int = 0
+    y: int = 0
+
+    let ONE := Vec(1, 1)
+}

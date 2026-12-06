@@ -36,6 +36,7 @@ void ast_node_clear(ASTNode *node) {
             node->as.variable.declared_type = NULL;
             node->as.variable.initializer = NULL;
             node->as.variable.resolved_struct = NULL;
+            node->as.variable.owner_struct = NULL;
             break;
         case AST_OPERATOR:
             ast_node_destroy(node->as.operator.left);
@@ -111,10 +112,12 @@ void ast_node_clear(ASTNode *node) {
             ast_node_destroy(node->as.struct_decl.base_type);
             ast_list_destroy(node->as.struct_decl.fields);
             ast_list_destroy(node->as.struct_decl.methods);
+            ast_list_destroy(node->as.struct_decl.constants);
             node->as.struct_decl.base_type = NULL;
             node->as.struct_decl.base_struct = NULL;
             node->as.struct_decl.fields = NULL;
             node->as.struct_decl.methods = NULL;
+            node->as.struct_decl.constants = NULL;
             break;
         case AST_ENUM:
             ast_list_destroy(node->as.enum_decl.variants);
@@ -138,8 +141,10 @@ void ast_node_clear(ASTNode *node) {
         case AST_EXTENSION:
             ast_list_destroy(node->as.extension_decl.fields);
             ast_list_destroy(node->as.extension_decl.methods);
+            ast_list_destroy(node->as.extension_decl.constants);
             node->as.extension_decl.fields = NULL;
             node->as.extension_decl.methods = NULL;
+            node->as.extension_decl.constants = NULL;
             break;
         case AST_LITERAL:
         case AST_IDENTIFIER:
@@ -376,6 +381,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_STRUCT:
             ast_node_show(node->as.struct_decl.base_type, depth + 1);
             ast_list_show(node->as.struct_decl.fields, depth + 1);
+            ast_list_show(node->as.struct_decl.constants, depth + 1);
             ast_list_show(node->as.struct_decl.methods, depth + 1);
             break;
         case AST_ENUM:
@@ -393,6 +399,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
             break;
         case AST_EXTENSION:
             ast_list_show(node->as.extension_decl.fields, depth + 1);
+            ast_list_show(node->as.extension_decl.constants, depth + 1);
             ast_list_show(node->as.extension_decl.methods, depth + 1);
             break;
         default:
@@ -1393,6 +1400,7 @@ static int parse_struct_members(Parser *parser,
                                 const char *close_message,
                                 ASTList **out_fields,
                                 ASTList **out_methods,
+                                ASTList **out_constants,
                                 const Token **out_rbrace) {
     if (parser_expect(parser, TOKEN_LBRACE, open_message) == NULL)
         return 0;
@@ -1408,6 +1416,14 @@ static int parse_struct_members(Parser *parser,
         return 0;
     }
     ast_list_init(methods);
+
+    ASTList *constants = malloc(sizeof *constants);
+    if (constants == NULL) {
+        ast_list_destroy(fields);
+        ast_list_destroy(methods);
+        return 0;
+    }
+    ast_list_init(constants);
 
     parser->level++;
     for (;;) {
@@ -1445,6 +1461,31 @@ static int parse_struct_members(Parser *parser,
                 ast_node_destroy(method);
                 ast_list_destroy(fields);
                 ast_list_destroy(methods);
+                ast_list_destroy(constants);
+                parser->level--;
+                return 0;
+            }
+            continue;
+        }
+
+        if (tok->kind == TOKEN_KW_LET) {
+            ASTNode *cvar = parse_variable(parser);
+            if (cvar == NULL) {
+                if (parser->pos == start_pos) {
+                    const Token *cur = parser_peek(parser);
+                    if (cur == NULL || cur->kind == TOKEN_EOF ||
+                        cur->kind == TOKEN_RBRACE)
+                        break;
+                    parser_advance(parser);
+                }
+                parser_synchronize(parser);
+                continue;
+            }
+            if (!ast_list_push(constants, cvar)) {
+                ast_node_destroy(cvar);
+                ast_list_destroy(fields);
+                ast_list_destroy(methods);
+                ast_list_destroy(constants);
                 parser->level--;
                 return 0;
             }
@@ -1532,6 +1573,7 @@ static int parse_struct_members(Parser *parser,
             ast_node_destroy(field_type);
             ast_list_destroy(fields);
             ast_list_destroy(methods);
+            ast_list_destroy(constants);
             parser->level--;
             return 0;
         }
@@ -1543,6 +1585,7 @@ static int parse_struct_members(Parser *parser,
             ast_node_destroy(field);
             ast_list_destroy(fields);
             ast_list_destroy(methods);
+            ast_list_destroy(constants);
             parser->level--;
             return 0;
         }
@@ -1553,11 +1596,13 @@ static int parse_struct_members(Parser *parser,
     if (rbrace == NULL) {
         ast_list_destroy(fields);
         ast_list_destroy(methods);
+        ast_list_destroy(constants);
         return 0;
     }
 
     *out_fields = fields;
     *out_methods = methods;
+    *out_constants = constants;
     *out_rbrace = rbrace;
     return 1;
 }
@@ -1590,11 +1635,12 @@ ASTNode *parse_struct(Parser *parser) {
 
     ASTList *fields = NULL;
     ASTList *methods = NULL;
+    ASTList *constants = NULL;
     const Token *rbrace = NULL;
     if (!parse_struct_members(parser,
                               "esperado '{' para abrir o corpo da struct",
                               "esperado '}' para fechar a struct",
-                              &fields, &methods, &rbrace)) {
+                              &fields, &methods, &constants, &rbrace)) {
         ast_node_destroy(base_type);
         return NULL;
     }
@@ -1606,12 +1652,14 @@ ASTNode *parse_struct(Parser *parser) {
         ast_node_destroy(base_type);
         ast_list_destroy(fields);
         ast_list_destroy(methods);
+        ast_list_destroy(constants);
         return NULL;
     }
     struct_node->as.struct_decl.name = *name_tok;
     struct_node->as.struct_decl.base_type = base_type;
     struct_node->as.struct_decl.fields = fields;
     struct_node->as.struct_decl.methods = methods;
+    struct_node->as.struct_decl.constants = constants;
     return struct_node;
 }
 
@@ -1753,11 +1801,12 @@ ASTNode *parse_extension(Parser *parser) {
 
     ASTList *fields = NULL;
     ASTList *methods = NULL;
+    ASTList *constants = NULL;
     const Token *rbrace = NULL;
     if (!parse_struct_members(parser,
                               "esperado '{' para abrir o corpo da extension",
                               "esperado '}' para fechar a extension",
-                              &fields, &methods, &rbrace)) {
+                              &fields, &methods, &constants, &rbrace)) {
         return NULL;
     }
 
@@ -1767,12 +1816,14 @@ ASTNode *parse_extension(Parser *parser) {
     if (ext_node == NULL) {
         ast_list_destroy(fields);
         ast_list_destroy(methods);
+        ast_list_destroy(constants);
         return NULL;
     }
     ext_node->as.extension_decl.namespace_name = ns;
     ext_node->as.extension_decl.target_name = target_name;
     ext_node->as.extension_decl.fields = fields;
     ext_node->as.extension_decl.methods = methods;
+    ext_node->as.extension_decl.constants = constants;
     return ext_node;
 }
 

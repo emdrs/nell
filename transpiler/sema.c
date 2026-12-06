@@ -968,6 +968,49 @@ static SemaType resolve_enum_variant_node(Sema *sema, ASTNode *member_node,
     return set_resolved(member_node, etype);
 }
 
+static ASTNode *find_own_struct_const(const ASTNode *struct_node,
+                                      const Token *name) {
+    if (struct_node == NULL || struct_node->kind != AST_STRUCT ||
+        name == NULL || struct_node->as.struct_decl.constants == NULL)
+        return NULL;
+
+    const ASTList *constants = struct_node->as.struct_decl.constants;
+    for (size_t i = 0; i < constants->size; i++) {
+        ASTNode *c = constants->items[i];
+        if (c != NULL && c->kind == AST_VARIABLE &&
+            token_text_equals(&c->as.variable.name, name))
+            return c;
+    }
+    return NULL;
+}
+
+static SemaType resolve_struct_const_node(Sema *sema, ASTNode *member_node,
+                                          const ASTNode *struct_decl,
+                                          const Token *mname) {
+    ASTNode *c = find_own_struct_const(struct_decl, mname);
+    const Token *sname = &struct_decl->as.struct_decl.name;
+    if (c == NULL) {
+        sema_report_error(sema, span_from_token(mname),
+                          "struct '%.*s' não possui a constante '%.*s'",
+                          (int)sname->length,
+                          sname->text != NULL ? sname->text : "",
+                          (int)mname->length,
+                          mname->text != NULL ? mname->text : "");
+        return set_resolved(member_node, sema_type_error());
+    }
+    if (!c->as.variable.defined) {
+        sema_report_error(sema, span_from_token(mname),
+                          "constante '%.*s' ainda não foi definida na struct '%.*s'",
+                          (int)mname->length,
+                          mname->text != NULL ? mname->text : "",
+                          (int)sname->length,
+                          sname->text != NULL ? sname->text : "");
+        return set_resolved(member_node, sema_type_error());
+    }
+    member_node->as.member.resolved_decl = c;
+    return set_resolved(member_node, c->resolved_type);
+}
+
 static SemaType analyze_node_with_expected(Sema *sema, ASTNode *node,
                                            SemaType expected) {
     if (sema == NULL || node == NULL || sema->oom)
@@ -985,21 +1028,27 @@ static SemaType analyze_node_with_expected(Sema *sema, ASTNode *node,
             return set_resolved(node, sema_type_error());
         if (expected.kind == SEMA_TYPE_UNRESOLVED) {
             sema_report_error(sema, node->span,
-                              "não é possível inferir o tipo enum para '.%.*s' sem contexto",
+                              "não é possível inferir o tipo para '.%.*s' sem contexto",
                               (int)mname->length,
                               mname->text != NULL ? mname->text : "");
             return set_resolved(node, sema_type_error());
         }
-        if (!type_is_enum(expected) || expected.enum_decl == NULL) {
-            char ebuf[64];
-            sema_type_format(expected, ebuf, sizeof ebuf);
-            sema_report_error(sema, node->span,
-                              "tipo esperado '%s' não é um enum para '.%.*s'",
-                              ebuf, (int)mname->length,
-                              mname->text != NULL ? mname->text : "");
-            return set_resolved(node, sema_type_error());
-        }
-        return resolve_enum_variant_node(sema, node, expected.enum_decl, mname);
+        if (type_is_enum(expected) && expected.enum_decl != NULL)
+            return resolve_enum_variant_node(sema, node, expected.enum_decl,
+                                             mname);
+        if (expected.kind == SEMA_TYPE_NAMED &&
+            expected.pointer_level == 0 &&
+            expected.struct_decl != NULL)
+            return resolve_struct_const_node(sema, node, expected.struct_decl,
+                                             mname);
+
+        char ebuf[64];
+        sema_type_format(expected, ebuf, sizeof ebuf);
+        sema_report_error(sema, node->span,
+                          "tipo esperado '%s' não é um enum ou struct para '.%.*s'",
+                          ebuf, (int)mname->length,
+                          mname->text != NULL ? mname->text : "");
+        return set_resolved(node, sema_type_error());
     }
 
     return analyze_node(sema, node);
@@ -1487,14 +1536,34 @@ static SemaType resolve_overload_call(Sema *sema, ASTNode *call_node,
             SemaType ptype = params->items[i]->resolved_type;
             if (is_contextual_member(args->items[i])) {
                 ASTNode *cm = unwrap_contextual_member(args->items[i]);
-                if (cm == NULL || !type_is_enum(ptype) ||
-                    ptype.enum_decl == NULL ||
-                    find_enum_variant(ptype.enum_decl,
-                                      &cm->as.member.member) == NULL) {
+                if (cm == NULL) {
                     ok = 0;
                     break;
                 }
-                continue;
+                if (type_is_enum(ptype) && ptype.enum_decl != NULL) {
+                    if (find_enum_variant(ptype.enum_decl,
+                                          &cm->as.member.member) == NULL) {
+                        ok = 0;
+                        break;
+                    }
+                    continue;
+                }
+                if (ptype.kind == SEMA_TYPE_NAMED &&
+                    ptype.pointer_level == 0 &&
+                    ptype.struct_decl != NULL) {
+                    ASTNode *sc = find_own_struct_const(
+                        ptype.struct_decl, &cm->as.member.member);
+                    if (sc == NULL || !sc->as.variable.defined ||
+                        !type_is_assignable(ptype, sc->resolved_type)) {
+                        ok = 0;
+                        break;
+                    }
+                    if (!type_equals(ptype, sc->resolved_type))
+                        conv++;
+                    continue;
+                }
+                ok = 0;
+                break;
             }
             SemaType atype = args->items[i]->resolved_type;
             if (!type_is_assignable_expr(ptype, atype, args->items[i])) {
@@ -2738,6 +2807,17 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                     return resolve_enum_variant_node(
                         sema, node, sym->declaration, &node->as.member.member);
                 }
+                if (sym != NULL && sym->kind == SEMA_SYMBOL_STRUCT &&
+                    sym->declaration != NULL &&
+                    sym->declaration->kind == AST_STRUCT) {
+                    if (node->as.member.op.kind != TOKEN_DOT) {
+                        sema_report_error(sema, node->span,
+                                          "operador '->' não pode ser usado em tipo struct");
+                        return set_resolved(node, sema_type_error());
+                    }
+                    return resolve_struct_const_node(
+                        sema, node, sym->declaration, &node->as.member.member);
+                }
             }
             if (obj->kind == AST_MEMBER && obj->as.member.object != NULL &&
                 obj->as.member.object->kind == AST_IDENTIFIER) {
@@ -2758,6 +2838,18 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                             return set_resolved(node, sema_type_error());
                         }
                         return resolve_enum_variant_node(
+                            sema, node, esym->declaration,
+                            &node->as.member.member);
+                    }
+                    if (esym != NULL && esym->kind == SEMA_SYMBOL_STRUCT &&
+                        esym->declaration != NULL &&
+                        esym->declaration->kind == AST_STRUCT) {
+                        if (node->as.member.op.kind != TOKEN_DOT) {
+                            sema_report_error(sema, node->span,
+                                              "operador '->' não pode ser usado em tipo struct");
+                            return set_resolved(node, sema_type_error());
+                        }
+                        return resolve_struct_const_node(
                             sema, node, esym->declaration,
                             &node->as.member.member);
                     }
@@ -2820,7 +2912,16 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                                              &base_depth);
             if (field == NULL) {
                 const Token *mname = &node->as.member.member;
-                if (find_struct_method_inherited(st, mname) != NULL) {
+                if (find_own_struct_const(st, mname) != NULL) {
+                    sema_report_error(sema, span_from_token(mname),
+                                      "constante '%.*s' da struct '%.*s' deve ser acessada pelo tipo",
+                                      (int)mname->length,
+                                      mname->text != NULL ? mname->text : "",
+                                      (int)obj_type.name.length,
+                                      obj_type.name.text != NULL
+                                          ? obj_type.name.text
+                                          : "");
+                } else if (find_struct_method_inherited(st, mname) != NULL) {
                     sema_report_error(sema, span_from_token(mname),
                                       "método '%.*s' da struct '%.*s' deve ser chamado com '()'",
                                       (int)mname->length,
@@ -3504,6 +3605,130 @@ static void merge_extension_decl(Sema *sema, ASTNode *node) {
             ext_methods->items[i] = NULL;
         }
     }
+
+    ASTList *ext_constants = node->as.extension_decl.constants;
+    if (ext_constants != NULL && target->as.struct_decl.constants != NULL) {
+        for (size_t i = 0; i < ext_constants->size; i++) {
+            ASTNode *cvar = ext_constants->items[i];
+            if (cvar == NULL)
+                continue;
+            cvar->as.variable.owner_source = sema->source;
+            cvar->as.variable.owner_scope = sema->global_scope;
+            cvar->as.variable.owner_struct = target;
+            cvar->as.variable.c_prefix = target->as.struct_decl.c_prefix;
+            if (!ast_list_push(target->as.struct_decl.constants, cvar)) {
+                sema->oom = 1;
+                return;
+            }
+            ext_constants->items[i] = NULL;
+        }
+    }
+}
+
+static void analyze_struct_constants(Sema *sema, ASTNode *node) {
+    if (sema == NULL || node == NULL || node->kind != AST_STRUCT ||
+        node->as.struct_decl.duplicate || sema->oom)
+        return;
+
+    ASTList *constants = node->as.struct_decl.constants;
+    if (constants == NULL)
+        return;
+
+    const Token *sname = &node->as.struct_decl.name;
+    for (size_t i = 0; i < constants->size && !sema->oom; i++) {
+        ASTNode *c = constants->items[i];
+        if (c == NULL || c->kind != AST_VARIABLE)
+            continue;
+
+        const DiagnosticSource *prev_source = sema->source;
+        SemaScope *prev_global = sema->global_scope;
+        SemaScope *prev_current = sema->current_scope;
+        if (c->as.variable.owner_source != NULL)
+            sema->source = c->as.variable.owner_source;
+        if (c->as.variable.owner_scope != NULL) {
+            sema->global_scope = c->as.variable.owner_scope;
+            sema->current_scope = c->as.variable.owner_scope;
+        }
+
+        c->as.variable.owner_struct = node;
+        c->as.variable.c_prefix = node->as.struct_decl.c_prefix;
+        const Token *cname = &c->as.variable.name;
+
+        int conflict = 0;
+        if (find_struct_field(node, cname) != NULL) {
+            sema_report_error(sema, span_from_token(cname),
+                              "constante '%.*s' conflita com campo de mesmo nome na struct '%.*s'",
+                              (int)cname->length,
+                              cname->text != NULL ? cname->text : "",
+                              (int)sname->length,
+                              sname->text != NULL ? sname->text : "");
+            conflict = 1;
+        } else if (find_own_struct_method(node, cname) != NULL) {
+            sema_report_error(sema, span_from_token(cname),
+                              "constante '%.*s' conflita com método de mesmo nome na struct '%.*s'",
+                              (int)cname->length,
+                              cname->text != NULL ? cname->text : "",
+                              (int)sname->length,
+                              sname->text != NULL ? sname->text : "");
+            conflict = 1;
+        } else {
+            for (size_t j = 0; j < i; j++) {
+                const ASTNode *prev = constants->items[j];
+                if (prev != NULL && prev->kind == AST_VARIABLE &&
+                    token_text_equals(&prev->as.variable.name, cname)) {
+                    sema_report_error(sema, span_from_token(cname),
+                                      "constante '%.*s' duplicada na struct '%.*s'",
+                                      (int)cname->length,
+                                      cname->text != NULL ? cname->text : "",
+                                      (int)sname->length,
+                                      sname->text != NULL ? sname->text : "");
+                    conflict = 1;
+                    break;
+                }
+            }
+        }
+
+        SemaType c_type = sema_type_error();
+        if (c->as.variable.declared_type != NULL) {
+            c_type = sema_resolve_type(sema, c->as.variable.declared_type);
+            if (c_type.kind == SEMA_TYPE_VOID && c_type.pointer_level == 0) {
+                sema_report_error(sema, c->as.variable.declared_type->span,
+                                  "constante não pode ter tipo 'void'");
+                c_type = sema_type_error();
+            }
+            if (c->as.variable.initializer != NULL) {
+                SemaType init_type = analyze_node_with_expected(
+                    sema, c->as.variable.initializer, c_type);
+                if (!type_is_error(c_type) && !type_is_error(init_type) &&
+                    !type_is_assignable_expr(c_type, init_type,
+                                             c->as.variable.initializer)) {
+                    char tbuf[64], ibuf[64];
+                    sema_type_format(c_type, tbuf, sizeof tbuf);
+                    sema_type_format(init_type, ibuf, sizeof ibuf);
+                    sema_report_error(sema, c->as.variable.initializer->span,
+                                      "não é possível inicializar constante do tipo '%s' com '%s'",
+                                      tbuf, ibuf);
+                }
+            }
+        } else if (c->as.variable.initializer != NULL) {
+            SemaType init_type = analyze_node(sema, c->as.variable.initializer);
+            if (init_type.kind == SEMA_TYPE_VOID && init_type.pointer_level == 0) {
+                sema_report_error(sema, c->span,
+                                  "não é possível inferir tipo 'void' para constante");
+                c_type = sema_type_error();
+            } else {
+                c_type = init_type;
+            }
+        }
+
+        set_resolved(c, c_type);
+        if (!conflict)
+            c->as.variable.defined = 1;
+
+        sema->source = prev_source;
+        sema->global_scope = prev_global;
+        sema->current_scope = prev_current;
+    }
 }
 
 static int validate_operator_decl(Sema *sema, ASTNode *node) {
@@ -3758,6 +3983,17 @@ int sema_analyze_modules(Sema *sema, SemaModuleUnit *units, size_t count) {
         for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
             if (ast->items[i] != NULL && ast->items[i]->kind == AST_STRUCT)
                 predeclare_struct_methods(sema, ast->items[i]);
+        }
+    }
+
+    for (size_t u = 0; u < count && !sema->oom; u++) {
+        sema->source = units[u].source;
+        sema->global_scope = units[u].scope;
+        sema->current_scope = units[u].scope;
+        ASTList *ast = units[u].ast;
+        for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
+            if (ast->items[i] != NULL && ast->items[i]->kind == AST_STRUCT)
+                analyze_struct_constants(sema, ast->items[i]);
         }
     }
 

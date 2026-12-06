@@ -284,6 +284,23 @@ static int emit_prefixed_token_buf(Codegen *cg, CodegenBuffer *buf,
     return emit_token_buf(cg, buf, token);
 }
 
+static int emit_var_c_name_buf(Codegen *cg, CodegenBuffer *buf,
+                               const ASTNode *var) {
+    if (cg == NULL || buf == NULL || var == NULL || var->kind != AST_VARIABLE)
+        return 0;
+
+    const ASTNode *owner = var->as.variable.owner_struct;
+    if (owner != NULL && owner->kind == AST_STRUCT) {
+        return emit_prefixed_token_buf(cg, buf,
+                                       owner->as.struct_decl.c_prefix,
+                                       owner->as.struct_decl.name) &&
+               buf_append_char(cg, buf, '_') &&
+               emit_token_buf(cg, buf, var->as.variable.name);
+    }
+    return emit_prefixed_token_buf(cg, buf, var->as.variable.c_prefix,
+                                   var->as.variable.name);
+}
+
 static const char *operator_c_slug(TokenKind kind, size_t param_count) {
     switch (kind) {
         case TOKEN_PLUS:          return param_count == 1 ? "pos" : "add";
@@ -795,9 +812,7 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
                 if (decl->kind == AST_FUNC)
                     return emit_func_c_name_buf(cg, &cg->body, decl);
                 if (decl->kind == AST_VARIABLE) {
-                    return emit_prefixed_token_buf(cg, &cg->body,
-                                                   decl->as.variable.c_prefix,
-                                                   decl->as.variable.name);
+                    return emit_var_c_name_buf(cg, &cg->body, decl);
                 }
                 if (decl->kind == AST_ENUM_VARIANT &&
                     decl->as.enum_variant.owner_enum != NULL &&
@@ -1121,6 +1136,55 @@ static int emit_struct(Codegen *cg, const ASTNode *node) {
 
         if (!codegen_write_indent(cg) || !codegen_write(cg, "};\n"))
             return 0;
+    }
+
+    const ASTList *constants = node->as.struct_decl.constants;
+    if (constants != NULL) {
+        for (size_t i = 0; i < constants->size; i++) {
+            const ASTNode *c = constants->items[i];
+            if (c == NULL || c->kind != AST_VARIABLE ||
+                !c->as.variable.defined)
+                continue;
+            SemaType ctype = c->resolved_type;
+            if (ctype.kind == SEMA_TYPE_UNRESOLVED ||
+                ctype.kind == SEMA_TYPE_ERROR)
+                continue;
+
+            if (!codegen_write_indent(cg))
+                return 0;
+            if (ctype.pointer_level == 0 && !codegen_write(cg, "const "))
+                return 0;
+            if (!codegen_emit_type(cg, ctype))
+                return 0;
+            if (ctype.pointer_level == 0 &&
+                !buf_append_char(cg, &cg->body, ' '))
+                return 0;
+            if (ctype.pointer_level > 0 && !codegen_write(cg, "const "))
+                return 0;
+            if (!emit_var_c_name_buf(cg, &cg->body, c))
+                return 0;
+
+            const ASTNode *init = c->as.variable.initializer;
+            if (init != NULL) {
+                if (!codegen_write(cg, " = "))
+                    return 0;
+                if (init->kind == AST_CALL &&
+                    init->as.call.resolved_struct != NULL &&
+                    ctype.pointer_level == 0 &&
+                    ctype.kind == SEMA_TYPE_NAMED &&
+                    ctype.struct_decl == init->as.call.resolved_struct) {
+                    if (!emit_struct_init_list(cg,
+                                               init->as.call.resolved_struct,
+                                               init->as.call.args))
+                        return 0;
+                } else {
+                    if (!codegen_emit_expression(cg, init))
+                        return 0;
+                }
+            }
+            if (!codegen_write(cg, ";\n"))
+                return 0;
+        }
     }
 
     const ASTList *methods = node->as.struct_decl.methods;
