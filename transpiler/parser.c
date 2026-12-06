@@ -158,9 +158,22 @@ void ast_node_clear(ASTNode *node) {
             node->as.alloc_expr.target_type = NULL;
             node->as.alloc_expr.count = NULL;
             break;
+        case AST_INDEX:
+            ast_node_destroy(node->as.index_expr.object);
+            ast_node_destroy(node->as.index_expr.index);
+            node->as.index_expr.object = NULL;
+            node->as.index_expr.index = NULL;
+            break;
+        case AST_ARRAY_LITERAL:
+            ast_list_destroy(node->as.array_literal.elements);
+            node->as.array_literal.elements = NULL;
+            break;
+        case AST_TYPE:
+            ast_node_destroy(node->as.type.array_size_expr);
+            node->as.type.array_size_expr = NULL;
+            break;
         case AST_LITERAL:
         case AST_IDENTIFIER:
-        case AST_TYPE:
         case AST_BREAK:
         case AST_CONTINUE:
         case AST_IMPORT:
@@ -239,6 +252,8 @@ static void print_sema_type(SemaType type) {
 
     for (unsigned int i = 0; i < type.pointer_level; i++)
         fputc('*', stdout);
+    if (type.array_size > 0)
+        printf("[%zu]", type.array_size);
 }
 
 void ast_node_show(const ASTNode *node, size_t depth) {
@@ -282,6 +297,8 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_IMPORT:     fputs("AST_IMPORT", stdout);     break;
         case AST_SIZEOF:     fputs("AST_SIZEOF", stdout);     break;
         case AST_ALLOC:      fputs("AST_ALLOC", stdout);      break;
+        case AST_INDEX:      fputs("AST_INDEX", stdout);      break;
+        case AST_ARRAY_LITERAL: fputs("AST_ARRAY_LITERAL", stdout); break;
         case AST_CUSTOM:     fputs("AST_CUSTOM", stdout);     break;
         default:
             if (node->kind >= AST_USER_BASE)
@@ -334,6 +351,8 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         if (node->kind == AST_TYPE) {
             for (unsigned int i = 0; i < node->as.type.pointer_level; i++)
                 fputc('*', stdout);
+            if (node->as.type.is_unsized_array)
+                fputs("[]", stdout);
         }
         fputc(']', stdout);
     } else if (node->kind == AST_CUSTOM || node->kind >= AST_USER_BASE) {
@@ -434,6 +453,16 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_ALLOC:
             ast_node_show(node->as.alloc_expr.target_type, depth + 1);
             ast_node_show(node->as.alloc_expr.count, depth + 1);
+            break;
+        case AST_TYPE:
+            ast_node_show(node->as.type.array_size_expr, depth + 1);
+            break;
+        case AST_INDEX:
+            ast_node_show(node->as.index_expr.object, depth + 1);
+            ast_node_show(node->as.index_expr.index, depth + 1);
+            break;
+        case AST_ARRAY_LITERAL:
+            ast_list_show(node->as.array_literal.elements, depth + 1);
             break;
         default:
             break;
@@ -713,7 +742,7 @@ static int is_assignable_node(const ASTNode *node) {
             return 1;
         return is_assignable_node(node->as.member.object);
     }
-    return node->kind == AST_IDENTIFIER;
+    return node->kind == AST_IDENTIFIER || node->kind == AST_INDEX;
 }
 
 static int type_add_pointer(Parser *parser, ASTNode *type,
@@ -787,6 +816,34 @@ ASTNode *parse_type(Parser *parser) {
         }
     }
 
+    if (!parser_has_line_break(parser) && parser_match(parser, TOKEN_LBRACKET)) {
+        parser->group_depth++;
+        const Token *next = parser_peek(parser);
+        if (next != NULL && next->kind == TOKEN_RBRACKET) {
+            const Token *rbracket = parser_advance(parser);
+            parser->group_depth--;
+            type->as.type.is_unsized_array = 1;
+            type->span = span_merge(type->span, span_from_token(rbracket));
+        } else {
+            ASTNode *size_expr = parse_expression(parser);
+            if (size_expr == NULL) {
+                parser->group_depth--;
+                ast_node_destroy(type);
+                return NULL;
+            }
+            const Token *rbracket = parser_expect(parser, TOKEN_RBRACKET,
+                                                  "esperado ']' após o tamanho do array");
+            parser->group_depth--;
+            if (rbracket == NULL) {
+                ast_node_destroy(size_expr);
+                ast_node_destroy(type);
+                return NULL;
+            }
+            type->as.type.array_size_expr = size_expr;
+            type->span = span_merge(type->span, span_from_token(rbracket));
+        }
+    }
+
     return type;
 }
 
@@ -839,7 +896,9 @@ ASTNode *parse_variable(Parser *parser) {
         if (parser_match(parser, TOKEN_ASSIGN)) {
             eq_tok = parser->token_list->items[parser->pos - 1];
             has_initializer = 1;
-        } else if (!parser_has_line_break(parser) &&
+        } else if (type->as.type.array_size_expr == NULL &&
+                   !type->as.type.is_unsized_array &&
+                   !parser_has_line_break(parser) &&
                    parser_match(parser, TOKEN_STAR_ASSIGN)) {
             const Token *op_tok = &parser->token_list->items[parser->pos - 1];
             if (!type_add_pointer(parser, type, op_tok, 1)) {
@@ -1541,7 +1600,9 @@ static int parse_struct_members(Parser *parser,
                 if (parser_match(parser, TOKEN_ASSIGN)) {
                     eq_tok = parser->token_list->items[parser->pos - 1];
                     has_default = 1;
-                } else if (!parser_has_line_break(parser) &&
+                } else if (field_type->as.type.array_size_expr == NULL &&
+                           !field_type->as.type.is_unsized_array &&
+                           !parser_has_line_break(parser) &&
                            parser_match(parser, TOKEN_STAR_ASSIGN)) {
                     const Token *op_tok =
                         &parser->token_list->items[parser->pos - 1];
@@ -2297,11 +2358,32 @@ static int is_sizeof_type_ahead(const Parser *parser) {
         offset++;
     }
 
+    int is_type_name = star_count > 0 || (!is_qualified && is_builtin_type_token(t0));
+    const Token *maybe_lbracket = parser_peek_offset(parser, offset);
+    if (is_type_name && maybe_lbracket != NULL &&
+        maybe_lbracket->kind == TOKEN_LBRACKET) {
+        size_t bracket_depth = 0;
+        for (;;) {
+            const Token *tok = parser_peek_offset(parser, offset);
+            if (tok == NULL || tok->kind == TOKEN_EOF)
+                return 0;
+            offset++;
+            if (tok->kind == TOKEN_LBRACKET)
+                bracket_depth++;
+            else if (tok->kind == TOKEN_RBRACKET) {
+                if (bracket_depth > 0)
+                    bracket_depth--;
+                if (bracket_depth == 0)
+                    break;
+            }
+        }
+    }
+
     const Token *rparen = parser_peek_offset(parser, offset);
     if (rparen == NULL || rparen->kind != TOKEN_RPAREN)
         return 0;
 
-    return star_count > 0 || (!is_qualified && is_builtin_type_token(t0));
+    return is_type_name;
 }
 
 static ASTNode *parse_sizeof(Parser *parser) {
@@ -2400,12 +2482,62 @@ static ASTNode *parse_alloc(Parser *parser) {
     return node;
 }
 
+static ASTNode *parse_array_literal(Parser *parser) {
+    if (parser == NULL || !parser_match(parser, TOKEN_LBRACKET))
+        return NULL;
+
+    const Token *lbracket = &parser->token_list->items[parser->pos - 1];
+    ASTList *elements = malloc(sizeof *elements);
+    if (elements == NULL)
+        return NULL;
+    ast_list_init(elements);
+
+    parser->group_depth++;
+    for (;;) {
+        const Token *tok = parser_peek(parser);
+        if (tok == NULL || tok->kind == TOKEN_EOF ||
+            tok->kind == TOKEN_RBRACKET)
+            break;
+
+        ASTNode *elem = parse_expression(parser);
+        if (elem == NULL || !ast_list_push(elements, elem)) {
+            ast_node_destroy(elem);
+            ast_list_destroy(elements);
+            parser->group_depth--;
+            return NULL;
+        }
+        if (!parser_match(parser, TOKEN_COMMA))
+            break;
+    }
+
+    const Token *rbracket = parser_expect(parser, TOKEN_RBRACKET,
+                                          "esperado ']' para fechar o literal de array");
+    parser->group_depth--;
+    if (rbracket == NULL) {
+        ast_list_destroy(elements);
+        return NULL;
+    }
+
+    ASTNode *arr = new_ast_node(AST_ARRAY_LITERAL,
+                                span_merge(span_from_token(lbracket),
+                                           span_from_token(rbracket)));
+    if (arr == NULL) {
+        ast_list_destroy(elements);
+        return NULL;
+    }
+    arr->as.array_literal.elements = elements;
+    return arr;
+}
+
 static ASTNode *parse_prefix(Parser *parser) {
     const Token *token = parser_peek(parser);
     if (token == NULL) {
         parser_report_error(parser, NULL, "esperada uma expressão");
         return NULL;
     }
+
+    if (token->kind == TOKEN_LBRACKET)
+        return parse_array_literal(parser);
 
     if (token->kind == TOKEN_KW_SIZEOF)
         return parse_sizeof(parser);
@@ -2594,6 +2726,38 @@ static ASTNode *parse_expression_prec(Parser *parser, int min_prec) {
             member->as.member.op = *op_tok;
             member->as.member.member = *member_tok;
             left = member;
+            continue;
+        }
+
+        if (tok->kind == TOKEN_LBRACKET) {
+            parser_advance(parser); /* '[' */
+            parser->group_depth++;
+            ASTNode *index = parse_expression(parser);
+            if (index == NULL) {
+                parser->group_depth--;
+                ast_node_destroy(left);
+                return NULL;
+            }
+            const Token *rbracket = parser_expect(parser, TOKEN_RBRACKET,
+                                                  "esperado ']' após o índice");
+            parser->group_depth--;
+            if (rbracket == NULL) {
+                ast_node_destroy(index);
+                ast_node_destroy(left);
+                return NULL;
+            }
+
+            ASTNode *idx_node = new_ast_node(AST_INDEX,
+                                             span_merge(left->span,
+                                                        span_from_token(rbracket)));
+            if (idx_node == NULL) {
+                ast_node_destroy(index);
+                ast_node_destroy(left);
+                return NULL;
+            }
+            idx_node->as.index_expr.object = left;
+            idx_node->as.index_expr.index = index;
+            left = idx_node;
             continue;
         }
 

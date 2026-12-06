@@ -1,0 +1,62 @@
+import "stdlib"
+
+enum Color {
+    RED = 1
+    GREEN
+    BLUE
+}
+
+struct Vec2 {
+    x: int = 0
+    y: int = 0
+
+    let ZERO := Vec2(0, 0)
+    let ONE  := Vec2(1, 1)
+    let BASE: int[] = [1, 2, 3]
+}
+
+let G_VALS: int[] = [5, 6]
+
+func sum_unsized(arr: int[], n: int) -> int {
+    var total: int = 0
+    for 0..n - 1 {
+        total += arr[it]
+    }
+    return total
+}
+
+func main() -> int {
+    var nums: int[] = [10, 20, 30]
+    let bytes: u8[] = [1, 2, 3, 4]
+    var colors: Color[] = [.RED, .BLUE]
+    var pts: Vec2[] = [.ZERO, .ONE, Vec2(2, 3)]
+
+    if nums[0] + nums[1] + nums[2] != 60 { return 1 }
+    if bytes[0] + bytes[3] != 5 { return 2 }
+    if colors[0] != Color.RED { return 3 }
+    if colors[1] != Color.BLUE { return 4 }
+    if pts[0].x != 0 { return 5 }
+    if pts[1].y != 1 { return 6 }
+    if pts[2].x + pts[2].y != 5 { return 7 }
+    if G_VALS[0] + G_VALS[1] != 11 { return 8 }
+    if Vec2.BASE[2] != 3 { return 9 }
+
+    if sizeof(nums) != 3 * sizeof(int) { return 10 }
+    if sizeof(bytes) != 4 * sizeof(u8) { return 11 }
+    if sizeof(pts) != 3 * sizeof(Vec2) { return 12 }
+
+    if sum_unsized(nums, 3) != 60 { return 13 }
+
+    let dyn := alloc(int, 3)
+    if dyn == 0 { return 14 }
+    dyn[0] = 7
+    dyn[1] = 8
+    dyn[2] = 9
+    if sum_unsized(dyn, 3) != 24 {
+        free(dyn)
+        return 15
+    }
+    free(dyn)
+
+    return 0
+}

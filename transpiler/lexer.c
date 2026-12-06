@@ -179,6 +179,8 @@ Token lexer_next(Lexer *l) {
         case ')': symbol_kind = TOKEN_RPAREN; break;
         case '{': symbol_kind = TOKEN_LBRACE; break;
         case '}': symbol_kind = TOKEN_RBRACE; break;
+        case '[': symbol_kind = TOKEN_LBRACKET; break;
+        case ']': symbol_kind = TOKEN_RBRACKET; break;
         case ',': symbol_kind = TOKEN_COMMA; break;
     }
 
@@ -349,6 +351,8 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_RPAREN:        return "RIGHT_PAREN";
         case TOKEN_LBRACE:        return "LEFT_BRACE";
         case TOKEN_RBRACE:        return "RIGHT_BRACE";
+        case TOKEN_LBRACKET:      return "LBRACKET";
+        case TOKEN_RBRACKET:      return "RBRACKET";
         case TOKEN_INCREMENT:     return "INCREMENT";
         case TOKEN_DECREMENT:     return "DECREMENT";
         case TOKEN_COLON:         return "COLON";

@@ -1,0 +1,15 @@
+função não pode retornar um array fixo
+não é possível indexar valor do tipo 'int'
+não é possível indexar ponteiro do tipo 'void*'
+índice do array exige tipo inteiro, recebido 'float'
+não é possível inferir o tipo de array vazio
+literal de array possui 3 elemento(s), mas o tipo esperado tem tamanho 2
+elemento 2 do array é do tipo 'char*', mas esperado 'int'
+tamanho do array deve ser maior que zero
+tamanho do array deve ser uma expressão inteira constante
+array não pode ter elementos do tipo 'void'
+não é possível modificar uma constante
+não é possível atribuir diretamente a um array
+array só pode ser inicializado com literal '[...]'
+não é possível usar tipo array em 'alloc'; use 'alloc(Tipo, quantidade)'
+não é possível obter endereço de array diretamente; use '&arr[0]' ou atribua a um ponteiro

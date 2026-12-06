@@ -1,0 +1,122 @@
+import "stdlib"
+
+enum Color {
+    RED = 1
+    GREEN
+    BLUE
+}
+
+struct Vec2 {
+    x: int = 0
+    y: int = 0
+
+    func add(dx: int, dy: int) {
+        self.x += dx
+        self.y += dy
+    }
+}
+
+struct Buf {
+    data: int[3] = [1, 2, 3]
+    len: int = 3
+}
+
+let G_SIZE := 3
+let G_ARR: int[G_SIZE] = [10, 20, 30]
+var g_pts: Vec2[2] = [Vec2(1, 2), Vec2(3, 4)]
+
+func sum_ptr(p: int*, n: int) -> int {
+    var total: int = 0
+    for 0..n - 1 {
+        total += p[it]
+    }
+    return total
+}
+
+func sum_arr(arr: int[3]) -> int {
+    return arr[0] + arr[1] + arr[2]
+}
+
+func main() -> int {
+    var a: int[3] = [10, 20, 30]
+    var b := [1, 2, 3]
+    var z: int[3]
+    z[0] = 7
+    z[1] = 8
+    z[2] = 9
+
+    var p: int[4] = [1, 2]
+    if p[0] != 1 { return 1 }
+    if p[1] != 2 { return 2 }
+    if p[2] != 0 { return 3 }
+    if p[3] != 0 { return 4 }
+
+    var empty: int[3] = []
+    if empty[0] != 0 { return 5 }
+    if empty[2] != 0 { return 6 }
+
+    let c: int[2] = [4, 5]
+    if c[0] + c[1] != 9 { return 7 }
+
+    let N := 3
+    var sized: int[N] = [7, 8, 9]
+    if sized[0] + sized[1] + sized[2] != 21 + N { return 8 }
+
+    var colors: Color[2] = [.RED, .BLUE]
+    if colors[0] != Color.RED { return 9 }
+    if colors[1] != Color.BLUE { return 10 }
+
+    var pts: Vec2[2] = [Vec2(1, 2), Vec2(3, 4)]
+    pts[0].add(10, 20)
+    if pts[0].x != 11 { return 11 }
+    if pts[0].y != 22 { return 12 }
+    if g_pts[1].x != 3 { return 13 }
+    if G_ARR[2] != 30 { return 14 }
+
+    var p_elem: int* = &a[1]
+    *p_elem = 99
+    if a[1] != 99 { return 15 }
+
+    var buf := Buf([9, 8, 7], 3)
+    var def_buf := Buf()
+    if buf.data[0] != 9 { return 16 }
+    if def_buf.data[2] != 3 { return 17 }
+
+    var ptr_a: int* = a
+    if ptr_a[0] != 10 { return 18 }
+    if ptr_a[1] != 99 { return 19 }
+
+    if sum_ptr(b, 3) != 6 { return 20 }
+    if sum_ptr([5, 6, 7], 3) != 18 { return 21 }
+    if sum_arr(b) != 6 { return 22 }
+    if z[0] + z[1] + z[2] != 24 { return 23 }
+
+    if sizeof(a) != 3 * sizeof(int) { return 24 }
+    if sizeof(a[0]) != sizeof(int) { return 25 }
+    if sizeof(int[3]) != 3 * sizeof(int) { return 26 }
+    if sizeof(Vec2[2]) != 2 * sizeof(Vec2) { return 27 }
+
+    let dyn := alloc(int, 3)
+    if dyn == 0 { return 28 }
+    dyn[0] = 10
+    dyn[1] = 20
+    dyn[1] += 5
+    dyn[2] = dyn[0] + dyn[1]
+    dyn[0]++
+    if dyn[0] != 11 { free(dyn); return 29 }
+    if dyn[1] != 25 { free(dyn); return 30 }
+    if dyn[2] != 35 { free(dyn); return 31 }
+    free(dyn)
+
+    var vptr := alloc(Vec2, 2)
+    if vptr == 0 { return 32 }
+    vptr[0].x = 4
+    vptr[1] = Vec2(7, 8)
+    vptr[1].add(1, 2)
+    if vptr[0].x != 4 { free(vptr); return 33 }
+    if vptr[1].x != 8 { free(vptr); return 34 }
+    if vptr[1].y != 10 { free(vptr); return 35 }
+    free(vptr)
+
+    return 0
+}

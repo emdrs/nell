@@ -3,7 +3,6 @@ import "raylib"
 let SCREEN_WIDTH := 800
 let SCREEN_HEIGHT := 600
 
-
 func main() -> int {
     init_window(SCREEN_WIDTH, SCREEN_HEIGHT, "Nell :)")
     set_target_fps(60)
@@ -15,6 +14,21 @@ func main() -> int {
     var pos := Vector2(190.0, 200.0)
     var vel := Vector2(180.0, 140.0)
 
+    var colors: Color[] = [
+        .LIGHTGRAY,
+        .RED,
+        .BLUE,
+        .GREEN,
+        .YELLOW,
+        .PURPLE,
+        .ORANGE,
+        .DARKBLUE,
+        .BROWN,
+        .PINK
+    ]
+
+
+    int count = 0
     while(!window_should_close()) {
         let dt := get_frame_time()
         pos += vel * dt
@@ -22,17 +36,21 @@ func main() -> int {
         if pos.x <= 0.0 {
             pos.x = 0.0
             vel.x = -vel.x
+            count = (count + 1) % 9
         } else if pos.x + (float)text_width >= (float)SCREEN_WIDTH {
             pos.x = (float)(SCREEN_WIDTH - text_width)
             vel.x = -vel.x
+            count = (count + 1) % 9
         }
 
         if pos.y <= 0.0 {
             pos.y = 0.0
             vel.y = -vel.y
+            count = (count + 1) % 9
         } else if pos.y + (float)font_size >= (float)SCREEN_HEIGHT {
             pos.y = (float)(SCREEN_HEIGHT - font_size)
             vel.y = -vel.y
+            count = (count + 1) % 9
         }
 
         begin_drawing()

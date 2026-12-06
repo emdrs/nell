@@ -36,6 +36,8 @@ enum {
     AST_IMPORT,
     AST_SIZEOF,
     AST_ALLOC,
+    AST_INDEX,
+    AST_ARRAY_LITERAL,
     AST_CUSTOM,
     AST_USER_BASE = 256
 };
@@ -72,6 +74,7 @@ typedef struct sema_type {
     struct ast_node *struct_decl; /* AST_STRUCT canônico para SEMA_TYPE_NAMED */
     struct ast_node *enum_decl;   /* AST_ENUM canônico para SEMA_TYPE_ENUM */
     unsigned int pointer_level;
+    size_t array_size;
 } SemaType;
 
 struct ast_node {
@@ -118,7 +121,13 @@ struct ast_node {
             struct ast_node *body; /* AST_BLOCK */
             SemaType iter_type;
         } for_stmt;
-        struct { Token namespace_name; Token name; unsigned int pointer_level; } type;
+        struct {
+            Token namespace_name;
+            Token name;
+            unsigned int pointer_level;
+            struct ast_node *array_size_expr;
+            int is_unsized_array;
+        } type;
         struct {
             Token name;
             struct ast_node *declared_type; /* AST_TYPE */
@@ -222,6 +231,13 @@ struct ast_node {
             struct ast_node *count;       /* expressão opcional (NULL => 1) */
             SemaType resolved_elem_type;
         } alloc_expr;
+        struct {
+            struct ast_node *object;
+            struct ast_node *index;
+        } index_expr;
+        struct {
+            ASTList *elements;
+        } array_literal;
         struct {
             const NamedBlock *block;
             void *data;

@@ -419,6 +419,13 @@ static int emit_type_mangled_buf(Codegen *cg, CodegenBuffer *buf,
         if (!buf_append(cg, buf, "_ptr"))
             return 0;
     }
+    if (type.array_size > 0) {
+        char arr_suffix[32];
+        int len = snprintf(arr_suffix, sizeof arr_suffix, "_arr%zu",
+                           type.array_size);
+        if (len < 0 || !buf_append_n(cg, buf, arr_suffix, (size_t)len))
+            return 0;
+    }
     return 1;
 }
 
@@ -480,7 +487,7 @@ static int emit_token(Codegen *cg, Token token) {
     return emit_token_buf(cg, &cg->body, token);
 }
 
-static int emit_type_buf(Codegen *cg, CodegenBuffer *buf, SemaType type) {
+static int emit_type_base_buf(Codegen *cg, CodegenBuffer *buf, SemaType type) {
     if (cg == NULL || buf == NULL)
         return 0;
 
@@ -585,6 +592,25 @@ static int emit_type_buf(Codegen *cg, CodegenBuffer *buf, SemaType type) {
     return 1;
 }
 
+static int emit_array_suffix_buf(Codegen *cg, CodegenBuffer *buf,
+                                 SemaType type) {
+    if (cg == NULL || buf == NULL)
+        return 0;
+    if (type.array_size == 0)
+        return 1;
+
+    char suffix[32];
+    int len = snprintf(suffix, sizeof suffix, "[%zu]", type.array_size);
+    if (len < 0)
+        return 0;
+    return buf_append_n(cg, buf, suffix, (size_t)len);
+}
+
+static int emit_type_buf(Codegen *cg, CodegenBuffer *buf, SemaType type) {
+    return emit_type_base_buf(cg, buf, type) &&
+           emit_array_suffix_buf(cg, buf, type);
+}
+
 int codegen_emit_type(Codegen *cg, SemaType type) {
     if (cg == NULL)
         return 0;
@@ -649,11 +675,13 @@ static int emit_func_signature_buf(Codegen *cg, CodegenBuffer *buf,
                                          : "");
                 return 0;
             }
-            if (!emit_type_buf(cg, buf, ptype))
+            if (!emit_type_base_buf(cg, buf, ptype))
                 return 0;
             if (ptype.pointer_level == 0 && !buf_append_char(cg, buf, ' '))
                 return 0;
             if (!emit_token_buf(cg, buf, param->as.param.name))
+                return 0;
+            if (!emit_array_suffix_buf(cg, buf, ptype))
                 return 0;
             c_params++;
         }
@@ -693,6 +721,50 @@ static size_t count_struct_fields_cg(const ASTNode *st, unsigned int depth) {
         count += count_struct_fields_cg(st->as.struct_decl.base_struct,
                                          depth + 1);
     return count;
+}
+
+static const ASTNode *unwrap_array_literal_cg(const ASTNode *node) {
+    while (node != NULL && node->kind == AST_GROUP)
+        node = node->as.group.expression;
+    if (node != NULL && node->kind == AST_ARRAY_LITERAL)
+        return node;
+    return NULL;
+}
+
+static int emit_struct_init_list(Codegen *cg, const ASTNode *st,
+                                 const ASTList *args);
+
+static int emit_array_init_list(Codegen *cg, const ASTNode *arr_lit,
+                                SemaType elem_type) {
+    const ASTNode *lit = unwrap_array_literal_cg(arr_lit);
+    if (cg == NULL || lit == NULL)
+        return 0;
+
+    const ASTList *elements = lit->as.array_literal.elements;
+    if (elements == NULL || elements->size == 0)
+        return codegen_write(cg, "{0}");
+
+    if (!codegen_write(cg, "{ "))
+        return 0;
+    for (size_t i = 0; i < elements->size; i++) {
+        const ASTNode *elem = elements->items[i];
+        while (elem != NULL && elem->kind == AST_GROUP)
+            elem = elem->as.group.expression;
+        if (i > 0 && !codegen_write(cg, ", "))
+            return 0;
+        if (elem != NULL && elem->kind == AST_CALL &&
+            elem->as.call.resolved_struct != NULL &&
+            elem_type.kind == SEMA_TYPE_NAMED &&
+            elem_type.pointer_level == 0 &&
+            elem_type.struct_decl == elem->as.call.resolved_struct) {
+            if (!emit_struct_init_list(cg, elem->as.call.resolved_struct,
+                                       elem->as.call.args))
+                return 0;
+        } else if (!codegen_emit_expression(cg, elements->items[i])) {
+            return 0;
+        }
+    }
+    return codegen_write(cg, " }");
 }
 
 static int emit_struct_init_list_at(Codegen *cg, const ASTNode *st,
@@ -742,9 +814,17 @@ static int emit_struct_init_list_at(Codegen *cg, const ASTNode *st,
             return 0;
         if (!codegen_write(cg, ".") ||
             !emit_token(cg, field->as.field.name) ||
-            !codegen_write(cg, " = ") ||
-            !codegen_emit_expression(cg, val))
+            !codegen_write(cg, " = "))
             return 0;
+        if (field->resolved_type.array_size > 0 &&
+            unwrap_array_literal_cg(val) != NULL) {
+            SemaType elem_type = field->resolved_type;
+            elem_type.array_size = 0;
+            if (!emit_array_init_list(cg, val, elem_type))
+                return 0;
+        } else if (!codegen_emit_expression(cg, val)) {
+            return 0;
+        }
         emitted++;
     }
 
@@ -813,6 +893,24 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
             if (!codegen_emit_expression(cg, node->as.group.expression))
                 return 0;
             return buf_append_char(cg, &cg->body, ')');
+
+        case AST_INDEX:
+            if (!codegen_emit_expression(cg, node->as.index_expr.object) ||
+                !buf_append_char(cg, &cg->body, '[') ||
+                !codegen_emit_expression(cg, node->as.index_expr.index) ||
+                !buf_append_char(cg, &cg->body, ']'))
+                return 0;
+            return 1;
+
+        case AST_ARRAY_LITERAL: {
+            SemaType elem_type = node->resolved_type;
+            elem_type.array_size = 0;
+            if (!buf_append_char(cg, &cg->body, '(') ||
+                !codegen_emit_type(cg, node->resolved_type) ||
+                !buf_append_char(cg, &cg->body, ')'))
+                return 0;
+            return emit_array_init_list(cg, node, elem_type);
+        }
 
         case AST_CALL: {
             if (node->as.call.resolved_struct != NULL) {
@@ -1243,10 +1341,11 @@ static int emit_struct(Codegen *cg, const ASTNode *node) {
                     return 0;
                 }
                 if (!codegen_write_indent(cg) ||
-                    !codegen_emit_type(cg, ftype) ||
+                    !emit_type_base_buf(cg, &cg->body, ftype) ||
                     (ftype.pointer_level == 0 &&
                      !buf_append_char(cg, &cg->body, ' ')) ||
                     !emit_token(cg, field->as.field.name) ||
+                    !emit_array_suffix_buf(cg, &cg->body, ftype) ||
                     !codegen_write(cg, ";\n")) {
                     cg->indent--;
                     return 0;
@@ -1275,7 +1374,7 @@ static int emit_struct(Codegen *cg, const ASTNode *node) {
                 return 0;
             if (ctype.pointer_level == 0 && !codegen_write(cg, "const "))
                 return 0;
-            if (!codegen_emit_type(cg, ctype))
+            if (!emit_type_base_buf(cg, &cg->body, ctype))
                 return 0;
             if (ctype.pointer_level == 0 &&
                 !buf_append_char(cg, &cg->body, ' '))
@@ -1284,16 +1383,25 @@ static int emit_struct(Codegen *cg, const ASTNode *node) {
                 return 0;
             if (!emit_var_c_name_buf(cg, &cg->body, c))
                 return 0;
+            if (!emit_array_suffix_buf(cg, &cg->body, ctype))
+                return 0;
 
             const ASTNode *init = c->as.variable.initializer;
             if (init != NULL) {
                 if (!codegen_write(cg, " = "))
                     return 0;
-                if (init->kind == AST_CALL &&
-                    init->as.call.resolved_struct != NULL &&
-                    ctype.pointer_level == 0 &&
-                    ctype.kind == SEMA_TYPE_NAMED &&
-                    ctype.struct_decl == init->as.call.resolved_struct) {
+                if (ctype.array_size > 0 &&
+                    unwrap_array_literal_cg(init) != NULL) {
+                    SemaType elem_type = ctype;
+                    elem_type.array_size = 0;
+                    if (!emit_array_init_list(cg, init, elem_type))
+                        return 0;
+                } else if (init->kind == AST_CALL &&
+                           init->as.call.resolved_struct != NULL &&
+                           ctype.pointer_level == 0 &&
+                           ctype.array_size == 0 &&
+                           ctype.kind == SEMA_TYPE_NAMED &&
+                           ctype.struct_decl == init->as.call.resolved_struct) {
                     if (!emit_struct_init_list(cg,
                                                init->as.call.resolved_struct,
                                                init->as.call.args))
@@ -1356,7 +1464,7 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
             if (node->as.variable.is_const && type.pointer_level == 0 &&
                 !codegen_write(cg, "const "))
                 return 0;
-            if (!codegen_emit_type(cg, type)) {
+            if (!emit_type_base_buf(cg, &cg->body, type)) {
                 if (!cg->oom) {
                     codegen_report_error(cg, node->span,
                                          "tipo inválido na geração de código");
@@ -1371,12 +1479,23 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
             if (!emit_prefixed_token_buf(cg, &cg->body,
                                          node->as.variable.c_prefix, name))
                 return 0;
+            if (!emit_array_suffix_buf(cg, &cg->body, type))
+                return 0;
 
             if (node->as.variable.initializer != NULL) {
                 if (!codegen_write(cg, " = "))
                     return 0;
-                if (!codegen_emit_expression(cg, node->as.variable.initializer))
+                if (type.array_size > 0 &&
+                    unwrap_array_literal_cg(node->as.variable.initializer) != NULL) {
+                    SemaType elem_type = type;
+                    elem_type.array_size = 0;
+                    if (!emit_array_init_list(cg, node->as.variable.initializer,
+                                              elem_type))
+                        return 0;
+                } else if (!codegen_emit_expression(
+                               cg, node->as.variable.initializer)) {
                     return 0;
+                }
             } else if (node->as.variable.resolved_struct != NULL) {
                 if (!codegen_write(cg, " = "))
                     return 0;
@@ -1447,6 +1566,8 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
         case AST_CAST:
         case AST_SIZEOF:
         case AST_ALLOC:
+        case AST_INDEX:
+        case AST_ARRAY_LITERAL:
             if (!codegen_write_indent(cg))
                 return 0;
             if (!codegen_emit_expression(cg, node))

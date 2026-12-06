@@ -23,22 +23,36 @@ static int type_is_error(SemaType type) {
     return type.kind == SEMA_TYPE_ERROR;
 }
 
+static int type_is_array(SemaType type) {
+    return type.kind != SEMA_TYPE_ERROR &&
+           type.kind != SEMA_TYPE_UNRESOLVED &&
+           type.array_size > 0;
+}
+
+static SemaType type_array_element(SemaType type) {
+    type.array_size = 0;
+    return type;
+}
+
 static int type_is_pointer(SemaType type) {
     return type.kind != SEMA_TYPE_ERROR &&
            type.kind != SEMA_TYPE_UNRESOLVED &&
+           type.array_size == 0 &&
            type.pointer_level > 0;
 }
 
 static int type_is_void_pointer(SemaType type) {
-    return type.kind == SEMA_TYPE_VOID && type.pointer_level == 1;
+    return type.kind == SEMA_TYPE_VOID && type.array_size == 0 &&
+           type.pointer_level == 1;
 }
 
 static int type_is_bool(SemaType type) {
-    return type.pointer_level == 0 && type.kind == SEMA_TYPE_BOOL;
+    return type.array_size == 0 && type.pointer_level == 0 &&
+           type.kind == SEMA_TYPE_BOOL;
 }
 
 static int type_is_integer(SemaType type) {
-    if (type.pointer_level != 0)
+    if (type.array_size != 0 || type.pointer_level != 0)
         return 0;
     switch (type.kind) {
         case SEMA_TYPE_CHAR:
@@ -61,7 +75,7 @@ static int type_is_integer(SemaType type) {
 
 static int type_is_numeric(SemaType type) {
     return type_is_integer(type) ||
-           (type.pointer_level == 0 &&
+           (type.array_size == 0 && type.pointer_level == 0 &&
             (type.kind == SEMA_TYPE_FLOAT || type.kind == SEMA_TYPE_DOUBLE));
 }
 
@@ -70,7 +84,8 @@ static int type_is_scalar(SemaType type) {
 }
 
 static int type_is_enum(SemaType type) {
-    return type.pointer_level == 0 && type.kind == SEMA_TYPE_ENUM;
+    return type.array_size == 0 && type.pointer_level == 0 &&
+           type.kind == SEMA_TYPE_ENUM;
 }
 
 static int token_text_equals(const Token *a, const Token *b) {
@@ -87,7 +102,8 @@ static int token_matches_cstr(const Token *token, const char *text) {
 }
 
 static int type_equals(SemaType a, SemaType b) {
-    if (a.kind != b.kind || a.pointer_level != b.pointer_level)
+    if (a.kind != b.kind || a.pointer_level != b.pointer_level ||
+        a.array_size != b.array_size)
         return 0;
     if (a.kind == SEMA_TYPE_NAMED) {
         if (a.struct_decl != NULL || b.struct_decl != NULL)
@@ -173,6 +189,14 @@ static int type_is_assignable(SemaType target, SemaType value) {
     if (type_is_pointer(target) && type_is_pointer(value) &&
         (type_is_void_pointer(target) || type_is_void_pointer(value)))
         return 1;
+    if (type_is_array(value) && type_is_pointer(target)) {
+        SemaType decayed = type_array_element(value);
+        if (decayed.pointer_level < UINT_MAX) {
+            decayed.pointer_level++;
+            if (type_equals(target, decayed) || type_is_void_pointer(target))
+                return 1;
+        }
+    }
     return 0;
 }
 
@@ -266,6 +290,14 @@ void sema_type_format(SemaType type, char *buffer, size_t size) {
 
     for (unsigned int i = 0; i < type.pointer_level && pos < max_content; i++)
         buffer[pos++] = '*';
+
+    if (type.array_size > 0 && pos < max_content) {
+        int n = snprintf(buffer + pos, size - pos, "[%zu]", type.array_size);
+        if (n > 0) {
+            size_t added = (size_t)n;
+            pos += (pos + added < size) ? added : max_content - pos;
+        }
+    }
 
     buffer[pos] = '\0';
 }
@@ -751,7 +783,125 @@ static const SemaSymbol *lookup_maybe_qualified(Sema *sema,
     return sema_lookup(sema, name_tok);
 }
 
-SemaType sema_resolve_type(Sema *sema, ASTNode *type_node) {
+static SemaType analyze_node(Sema *sema, ASTNode *node);
+
+static int eval_const_int_expr(const ASTNode *node, long long *out_val,
+                               unsigned int depth) {
+    if (node == NULL || out_val == NULL || depth >= 32)
+        return 0;
+
+    switch (node->kind) {
+        case AST_LITERAL: {
+            Token tok = node->as.literal.value;
+            if (tok.kind != TOKEN_INT || tok.text == NULL ||
+                tok.length == 0 || tok.length >= 64)
+                return 0;
+            char buf[64];
+            memcpy(buf, tok.text, tok.length);
+            buf[tok.length] = '\0';
+            char *end = NULL;
+            long long val = strtoll(buf, &end, 0);
+            if (end != buf + tok.length)
+                return 0;
+            *out_val = val;
+            return 1;
+        }
+        case AST_GROUP:
+            return eval_const_int_expr(node->as.group.expression, out_val,
+                                       depth + 1);
+        case AST_OPERATOR: {
+            TokenKind k = node->as.operator.symbol.kind;
+            if (node->as.operator.left == NULL) {
+                long long r = 0;
+                if (!eval_const_int_expr(node->as.operator.right, &r,
+                                         depth + 1))
+                    return 0;
+                if (k == TOKEN_PLUS) {
+                    *out_val = r;
+                    return 1;
+                }
+                if (k == TOKEN_MINUS) {
+                    *out_val = -r;
+                    return 1;
+                }
+                return 0;
+            }
+            if (node->as.operator.right == NULL)
+                return 0;
+            long long l = 0, r = 0;
+            if (!eval_const_int_expr(node->as.operator.left, &l, depth + 1) ||
+                !eval_const_int_expr(node->as.operator.right, &r, depth + 1))
+                return 0;
+            if (k == TOKEN_PLUS) { *out_val = l + r; return 1; }
+            if (k == TOKEN_MINUS) { *out_val = l - r; return 1; }
+            if (k == TOKEN_STAR) { *out_val = l * r; return 1; }
+            if (k == TOKEN_SLASH) {
+                if (r == 0)
+                    return 0;
+                *out_val = l / r;
+                return 1;
+            }
+            return 0;
+        }
+        case AST_IDENTIFIER: {
+            const ASTNode *decl = node->as.identifier.resolved_decl;
+            if (decl != NULL && decl->kind == AST_VARIABLE &&
+                decl->as.variable.is_const &&
+                decl->as.variable.initializer != NULL) {
+                return eval_const_int_expr(decl->as.variable.initializer,
+                                           out_val, depth + 1);
+            }
+            return 0;
+        }
+        case AST_MEMBER: {
+            const ASTNode *decl = node->as.member.resolved_decl;
+            if (decl != NULL && decl->kind == AST_VARIABLE &&
+                decl->as.variable.is_const &&
+                decl->as.variable.initializer != NULL) {
+                return eval_const_int_expr(decl->as.variable.initializer,
+                                           out_val, depth + 1);
+            }
+            return 0;
+        }
+        default:
+            return 0;
+    }
+}
+
+static int resolve_array_size(Sema *sema, ASTNode *size_expr, size_t *out_size) {
+    if (sema == NULL || size_expr == NULL || out_size == NULL)
+        return 0;
+
+    SemaType st = analyze_node(sema, size_expr);
+    if (type_is_error(st))
+        return 0;
+    if (!type_is_integer(st)) {
+        char buf[64];
+        sema_type_format(st, buf, sizeof buf);
+        sema_report_error(sema, size_expr->span,
+                          "tamanho do array exige tipo inteiro, recebido '%s'",
+                          buf);
+        return 0;
+    }
+
+    long long val = 0;
+    if (!eval_const_int_expr(size_expr, &val, 0)) {
+        sema_report_error(sema, size_expr->span,
+                          "tamanho do array deve ser uma expressão inteira constante");
+        return 0;
+    }
+    if (val <= 0) {
+        sema_report_error(sema, size_expr->span,
+                          "tamanho do array deve ser maior que zero");
+        return 0;
+    }
+
+    *out_size = (size_t)val;
+    return 1;
+}
+
+static SemaType resolve_type_node(Sema *sema, ASTNode *type_node,
+                                  int allow_unsized_array) {
     if (sema == NULL || type_node == NULL || type_node->kind != AST_TYPE)
         return sema_type_error();
 
@@ -816,7 +966,39 @@ SemaType sema_resolve_type(Sema *sema, ASTNode *type_node) {
     resolved.name = name;
     resolved.struct_decl = struct_decl;
     resolved.enum_decl = enum_decl;
+
+    if (type_node->as.type.is_unsized_array) {
+        if (resolved.kind == SEMA_TYPE_VOID && resolved.pointer_level == 0) {
+            sema_report_error(sema, type_node->span,
+                              "array não pode ter elementos do tipo 'void'");
+            return set_resolved(type_node, sema_type_error());
+        }
+        if (!allow_unsized_array) {
+            sema_report_error(sema, type_node->span,
+                              "tipo array sem tamanho não é permitido neste contexto");
+            return set_resolved(type_node, sema_type_error());
+        }
+        return set_resolved(type_node, resolved);
+    }
+
+    if (type_node->as.type.array_size_expr != NULL) {
+        size_t array_size = 0;
+        if (resolved.kind == SEMA_TYPE_VOID && resolved.pointer_level == 0) {
+            sema_report_error(sema, type_node->span,
+                              "array não pode ter elementos do tipo 'void'");
+            return set_resolved(type_node, sema_type_error());
+        }
+        if (!resolve_array_size(sema, type_node->as.type.array_size_expr,
+                                &array_size))
+            return set_resolved(type_node, sema_type_error());
+        resolved.array_size = array_size;
+    }
+
     return set_resolved(type_node, resolved);
+}
+
+SemaType sema_resolve_type(Sema *sema, ASTNode *type_node) {
+    return resolve_type_node(sema, type_node, 0);
 }
 
 static ASTNode *find_own_struct_field(const ASTNode *struct_node,
@@ -963,12 +1145,12 @@ static int is_addressable_receiver(const ASTNode *expr) {
             return 1;
         return is_addressable_receiver(expr->as.member.object);
     }
+    if (expr->kind == AST_INDEX)
+        return 1;
     if (expr->kind == AST_CALL && expr->as.call.resolved_struct != NULL)
         return 1;
     return 0;
 }
-
-static SemaType analyze_node(Sema *sema, ASTNode *node);
 
 static int is_const_lvalue(const Sema *sema, const ASTNode *expr) {
     if (expr == NULL)
@@ -991,6 +1173,12 @@ static int is_const_lvalue(const Sema *sema, const ASTNode *expr) {
             return 0;
         if (expr->as.member.op.kind == TOKEN_DOT)
             return is_const_lvalue(sema, expr->as.member.object);
+    }
+    if (expr->kind == AST_INDEX) {
+        const ASTNode *obj = expr->as.index_expr.object;
+        if (obj != NULL && type_is_array(obj->resolved_type))
+            return is_const_lvalue(sema, obj);
+        return 0;
     }
     return 0;
 }
@@ -1025,6 +1213,18 @@ static int is_contextual_member(const ASTNode *node) {
         node = node->as.group.expression;
     return node != NULL && node->kind == AST_MEMBER &&
            node->as.member.object == NULL;
+}
+
+static const ASTNode *unwrap_array_literal(const ASTNode *node) {
+    while (node != NULL && node->kind == AST_GROUP)
+        node = node->as.group.expression;
+    if (node != NULL && node->kind == AST_ARRAY_LITERAL)
+        return node;
+    return NULL;
+}
+
+static int is_array_literal_node(const ASTNode *node) {
+    return unwrap_array_literal(node) != NULL;
 }
 
 static SemaType resolve_enum_variant_node(Sema *sema, ASTNode *member_node,
@@ -1101,6 +1301,120 @@ static SemaType resolve_struct_const_node(Sema *sema, ASTNode *member_node,
 }
 
 static SemaType analyze_node_with_expected(Sema *sema, ASTNode *node,
+                                           SemaType expected);
+
+static SemaType analyze_array_literal(Sema *sema, ASTNode *node,
+                                      SemaType expected) {
+    ASTList *elements = node->as.array_literal.elements;
+    size_t count = elements != NULL ? elements->size : 0;
+
+    if (type_is_array(expected)) {
+        SemaType elem_expected = type_array_element(expected);
+        int has_err = 0;
+
+        if (count > expected.array_size) {
+            sema_report_error(sema, node->span,
+                              "literal de array possui %zu elemento(s), mas o tipo esperado tem tamanho %zu",
+                              count, expected.array_size);
+            has_err = 1;
+        }
+
+        for (size_t i = 0; i < count && !sema->oom; i++) {
+            ASTNode *elem = elements->items[i];
+            SemaType et = analyze_node_with_expected(sema, elem, elem_expected);
+            if (type_is_error(et)) {
+                has_err = 1;
+                continue;
+            }
+            if (!type_is_error(elem_expected) &&
+                !type_is_assignable_expr(elem_expected, et, elem)) {
+                char ebuf[64], tbuf[64];
+                sema_type_format(elem_expected, ebuf, sizeof ebuf);
+                sema_type_format(et, tbuf, sizeof tbuf);
+                sema_report_error(sema, elem->span,
+                                  "elemento %zu do array é do tipo '%s', mas esperado '%s'",
+                                  i + 1, tbuf, ebuf);
+                has_err = 1;
+            }
+        }
+
+        if (has_err)
+            return set_resolved(node, sema_type_error());
+        return set_resolved(node, expected);
+    }
+
+    if (count == 0) {
+        sema_report_error(sema, node->span,
+                          "não é possível inferir o tipo de array vazio");
+        return set_resolved(node, sema_type_error());
+    }
+
+    SemaType elem_hint = sema_type_make(SEMA_TYPE_UNRESOLVED, 0);
+    if (type_is_pointer(expected) && !type_is_void_pointer(expected)) {
+        elem_hint = expected;
+        elem_hint.pointer_level--;
+    }
+
+    SemaType common = sema_type_make(SEMA_TYPE_UNRESOLVED, 0);
+    int has_err = 0;
+    for (size_t i = 0; i < count && !sema->oom; i++) {
+        ASTNode *elem = elements->items[i];
+        SemaType et = (elem_hint.kind != SEMA_TYPE_UNRESOLVED)
+            ? analyze_node_with_expected(sema, elem, elem_hint)
+            : analyze_node(sema, elem);
+        if (type_is_error(et)) {
+            has_err = 1;
+            continue;
+        }
+        if (et.kind == SEMA_TYPE_VOID && et.pointer_level == 0 &&
+            et.array_size == 0) {
+            sema_report_error(sema, elem->span,
+                              "array não pode ter elementos do tipo 'void'");
+            has_err = 1;
+            continue;
+        }
+        if (type_is_array(et)) {
+            sema_report_error(sema, elem->span,
+                              "arrays multidimensionais ainda não são suportados");
+            has_err = 1;
+            continue;
+        }
+
+        if (common.kind == SEMA_TYPE_UNRESOLVED) {
+            common = et;
+            if (elem_hint.kind == SEMA_TYPE_UNRESOLVED)
+                elem_hint = et;
+            continue;
+        }
+
+        if (type_equals(common, et)) {
+            continue;
+        } else if (type_is_numeric(common) && type_is_numeric(et)) {
+            common = promote_numeric(common, et);
+        } else if (type_is_pointer(common) &&
+                   (is_zero_int_literal(elem) || type_is_void_pointer(et))) {
+            continue;
+        } else if (type_is_void_pointer(common) && type_is_pointer(et)) {
+            common = et;
+        } else {
+            char cbuf[64], ebuf[64];
+            sema_type_format(common, cbuf, sizeof cbuf);
+            sema_type_format(et, ebuf, sizeof ebuf);
+            sema_report_error(sema, elem->span,
+                              "elemento %zu do array tem tipo incompatível '%s' (esperado '%s')",
+                              i + 1, ebuf, cbuf);
+            has_err = 1;
+        }
+    }
+
+    if (has_err || common.kind == SEMA_TYPE_UNRESOLVED)
+        return set_resolved(node, sema_type_error());
+
+    common.array_size = count;
+    return set_resolved(node, common);
+}
+
+static SemaType analyze_node_with_expected(Sema *sema, ASTNode *node,
                                            SemaType expected) {
     if (sema == NULL || node == NULL || sema->oom)
         return sema_type_error();
@@ -1110,6 +1424,9 @@ static SemaType analyze_node_with_expected(Sema *sema, ASTNode *node,
             sema, node->as.group.expression, expected);
         return set_resolved(node, inner);
     }
+
+    if (node->kind == AST_ARRAY_LITERAL)
+        return analyze_array_literal(sema, node, expected);
 
     if (node->kind == AST_MEMBER && node->as.member.object == NULL) {
         const Token *mname = &node->as.member.member;
@@ -1171,9 +1488,14 @@ static void analyze_struct_field_defaults(Sema *sema, const ASTList *fields,
         sema->in_default_param = prev_in_default;
 
         if (!type_is_error(field->resolved_type) &&
-            !type_is_error(def_type) &&
-            !type_is_assignable_expr(field->resolved_type, def_type,
-                                     field->as.field.default_value)) {
+            type_is_array(field->resolved_type) &&
+            unwrap_array_literal(field->as.field.default_value) == NULL) {
+            sema_report_error(sema, field->as.field.default_value->span,
+                              "campo array só pode ser inicializado com literal '[...]'");
+        } else if (!type_is_error(field->resolved_type) &&
+                   !type_is_error(def_type) &&
+                   !type_is_assignable_expr(field->resolved_type, def_type,
+                                            field->as.field.default_value)) {
             char dbuf[64], fbuf[64];
             const Token *fname = &field->as.field.name;
             sema_type_format(def_type, dbuf, sizeof dbuf);
@@ -1346,11 +1668,17 @@ static SemaType validate_struct_ctor_call(Sema *sema, ASTNode *call_node,
     for (size_t i = 0; i < arg_count; i++) {
         const ASTNode *field = get_struct_field_at(st, i);
         SemaType ftype = field != NULL ? field->resolved_type : sema_type_error();
-        if (is_contextual_member(args->items[i]))
+        if (is_contextual_member(args->items[i]) ||
+            is_array_literal_node(args->items[i]))
             analyze_node_with_expected(sema, args->items[i], ftype);
         SemaType atype = args->items[i]->resolved_type;
-        if (!type_is_error(ftype) && !type_is_error(atype) &&
-            !type_is_assignable_expr(ftype, atype, args->items[i])) {
+        if (!type_is_error(ftype) && type_is_array(ftype) &&
+            unwrap_array_literal(args->items[i]) == NULL) {
+            sema_report_error(sema, args->items[i]->span,
+                              "campo array só pode ser inicializado com literal '[...]'");
+            arg_error = 1;
+        } else if (!type_is_error(ftype) && !type_is_error(atype) &&
+                   !type_is_assignable_expr(ftype, atype, args->items[i])) {
             char fbuf[64], abuf[64];
             sema_type_format(ftype, fbuf, sizeof fbuf);
             sema_type_format(atype, abuf, sizeof abuf);
@@ -1537,7 +1865,8 @@ static SemaType validate_call_args(Sema *sema, ASTNode *call_node,
     int arg_error = 0;
     for (size_t i = 0; i < arg_count; i++) {
         SemaType ptype = params->items[i]->resolved_type;
-        if (is_contextual_member(args->items[i]))
+        if (is_contextual_member(args->items[i]) ||
+            is_array_literal_node(args->items[i]))
             analyze_node_with_expected(sema, args->items[i], ptype);
         SemaType atype = args->items[i]->resolved_type;
         if (!type_is_error(ptype) && !type_is_error(atype) &&
@@ -1590,6 +1919,11 @@ static SemaType resolve_overload_call(Sema *sema, ASTNode *call_node,
 
     size_t arg_count = args != NULL ? args->size : 0;
     for (size_t i = 0; i < arg_count; i++) {
+        if (args->items[i] != NULL &&
+            is_array_literal_node(args->items[i]) &&
+            args->items[i]->resolved_type.kind == SEMA_TYPE_UNRESOLVED) {
+            analyze_node(sema, args->items[i]);
+        }
         if (args->items[i] != NULL &&
             type_is_error(args->items[i]->resolved_type)) {
             set_resolved(callee, sema_type_error());
@@ -1953,6 +2287,11 @@ static SemaType analyze_prefix_operator(Sema *sema, ASTNode *node) {
                                   "não é possível obter endereço de uma constante");
                 return set_resolved(node, sema_type_error());
             }
+            if (type_is_array(right)) {
+                sema_report_error(sema, node->span,
+                                  "não é possível obter endereço de array diretamente; use '&arr[0]' ou atribua a um ponteiro");
+                return set_resolved(node, sema_type_error());
+            }
             if (right.pointer_level == UINT_MAX) {
                 sema_report_error(sema, node->span,
                                   "nível de ponteiro excede o limite suportado");
@@ -2158,6 +2497,11 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
                                   "não é possível modificar uma constante");
                 return set_resolved(node, sema_type_error());
             }
+            if (type_is_array(left)) {
+                sema_report_error(sema, node->span,
+                                  "não é possível atribuir diretamente a um array");
+                return set_resolved(node, sema_type_error());
+            }
             if (!type_is_assignable_expr(left, right, node->as.operator.right)) {
                 char lbuf[64], rbuf[64];
                 sema_type_format(left, lbuf, sizeof lbuf);
@@ -2207,49 +2551,110 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
     }
 }
 
+static SemaType analyze_unsized_array_var(Sema *sema, ASTNode *declared_type,
+                                          ASTNode *initializer,
+                                          SourceSpan decl_span) {
+    SemaType elem_type = resolve_type_node(sema, declared_type, 1);
+
+    if (initializer == NULL) {
+        sema_report_error(sema, decl_span,
+                          "array sem tamanho exige inicialização com literal '[...]'");
+        return sema_type_error();
+    }
+
+    const ASTNode *lit = unwrap_array_literal(initializer);
+    if (lit == NULL) {
+        analyze_node(sema, initializer);
+        sema_report_error(sema, initializer->span,
+                          "array só pode ser inicializado com literal '[...]'");
+        return sema_type_error();
+    }
+
+    size_t count = lit->as.array_literal.elements != NULL
+        ? lit->as.array_literal.elements->size
+        : 0;
+    if (count == 0) {
+        sema_report_error(sema, initializer->span,
+                          "não é possível inferir o tamanho de array vazio");
+        return sema_type_error();
+    }
+
+    if (type_is_error(elem_type))
+        return sema_type_error();
+
+    SemaType expected_arr = elem_type;
+    expected_arr.array_size = count;
+    SemaType init_type =
+        analyze_node_with_expected(sema, initializer, expected_arr);
+    if (type_is_error(init_type)) {
+        set_resolved(declared_type, expected_arr);
+        return sema_type_error();
+    }
+
+    set_resolved(declared_type, expected_arr);
+    return expected_arr;
+}
+
 static SemaType analyze_variable(Sema *sema, ASTNode *node) {
     SemaType var_type = sema_type_error();
 
     if (node->as.variable.declared_type != NULL) {
-        var_type = sema_resolve_type(sema, node->as.variable.declared_type);
-        if (var_type.kind == SEMA_TYPE_VOID && var_type.pointer_level == 0) {
-            sema_report_error(sema, node->as.variable.declared_type->span,
-                              "variável não pode ter tipo 'void'");
-            var_type = sema_type_error();
-        }
-
-        if (node->as.variable.initializer != NULL) {
-            SemaType init_type = analyze_node_with_expected(
-                sema, node->as.variable.initializer, var_type);
-            if (!type_is_error(var_type) && !type_is_error(init_type) &&
-                !type_is_assignable_expr(var_type, init_type,
-                                         node->as.variable.initializer)) {
-                char tbuf[64], ibuf[64];
-                sema_type_format(var_type, tbuf, sizeof tbuf);
-                sema_type_format(init_type, ibuf, sizeof ibuf);
-                sema_report_error(sema, node->as.variable.initializer->span,
-                                  "não é possível inicializar variável do tipo '%s' com '%s'",
-                                  tbuf, ibuf);
-            }
+        if (node->as.variable.declared_type->as.type.is_unsized_array) {
+            var_type = analyze_unsized_array_var(
+                sema, node->as.variable.declared_type,
+                node->as.variable.initializer, node->span);
         } else {
-            if (node->as.variable.is_const) {
-                sema_report_error(sema, node->span,
-                                  "constante '%.*s' exige inicialização",
-                                  (int)node->as.variable.name.length,
-                                  node->as.variable.name.text != NULL
-                                      ? node->as.variable.name.text
-                                      : "");
+            var_type = sema_resolve_type(sema, node->as.variable.declared_type);
+            if (var_type.kind == SEMA_TYPE_VOID && var_type.pointer_level == 0) {
+                sema_report_error(sema, node->as.variable.declared_type->span,
+                                  "variável não pode ter tipo 'void'");
+                var_type = sema_type_error();
             }
-            if (var_type.kind == SEMA_TYPE_NAMED &&
-                var_type.pointer_level == 0) {
-                node->as.variable.resolved_struct = var_type.struct_decl;
+
+            if (node->as.variable.initializer != NULL) {
+                SemaType init_type = analyze_node_with_expected(
+                    sema, node->as.variable.initializer, var_type);
+                if (!type_is_error(var_type) && type_is_array(var_type) &&
+                    unwrap_array_literal(node->as.variable.initializer) == NULL) {
+                    sema_report_error(sema, node->as.variable.initializer->span,
+                                      "array só pode ser inicializado com literal '[...]'");
+                } else if (!type_is_error(var_type) && !type_is_error(init_type) &&
+                           !type_is_assignable_expr(var_type, init_type,
+                                                    node->as.variable.initializer)) {
+                    char tbuf[64], ibuf[64];
+                    sema_type_format(var_type, tbuf, sizeof tbuf);
+                    sema_type_format(init_type, ibuf, sizeof ibuf);
+                    sema_report_error(sema, node->as.variable.initializer->span,
+                                      "não é possível inicializar variável do tipo '%s' com '%s'",
+                                      tbuf, ibuf);
+                }
+            } else {
+                if (node->as.variable.is_const) {
+                    sema_report_error(sema, node->span,
+                                      "constante '%.*s' exige inicialização",
+                                      (int)node->as.variable.name.length,
+                                      node->as.variable.name.text != NULL
+                                          ? node->as.variable.name.text
+                                          : "");
+                }
+                if (var_type.kind == SEMA_TYPE_NAMED &&
+                    var_type.pointer_level == 0 &&
+                    var_type.array_size == 0) {
+                    node->as.variable.resolved_struct = var_type.struct_decl;
+                }
             }
         }
     } else if (node->as.variable.initializer != NULL) {
         SemaType init_type = analyze_node(sema, node->as.variable.initializer);
-        if (init_type.kind == SEMA_TYPE_VOID && init_type.pointer_level == 0) {
+        if (init_type.kind == SEMA_TYPE_VOID && init_type.pointer_level == 0 &&
+            init_type.array_size == 0) {
             sema_report_error(sema, node->span,
                               "não é possível inferir tipo 'void' para variável");
+            var_type = sema_type_error();
+        } else if (type_is_array(init_type) &&
+                   unwrap_array_literal(node->as.variable.initializer) == NULL) {
+            sema_report_error(sema, node->as.variable.initializer->span,
+                              "não é possível copiar array diretamente; use um ponteiro ou literal '[...]'");
             var_type = sema_type_error();
         } else {
             var_type = init_type;
@@ -2326,6 +2731,46 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
         case AST_GROUP:
             return set_resolved(node,
                                 analyze_node(sema, node->as.group.expression));
+
+        case AST_ARRAY_LITERAL:
+            return analyze_array_literal(
+                sema, node, sema_type_make(SEMA_TYPE_UNRESOLVED, 0));
+
+        case AST_INDEX: {
+            SemaType obj_type = analyze_node(sema, node->as.index_expr.object);
+            SemaType idx_type = analyze_node(sema, node->as.index_expr.index);
+            if (type_is_error(obj_type) || type_is_error(idx_type))
+                return set_resolved(node, sema_type_error());
+
+            if (!type_is_integer(idx_type)) {
+                char ibuf[64];
+                sema_type_format(idx_type, ibuf, sizeof ibuf);
+                sema_report_error(sema, node->as.index_expr.index->span,
+                                  "índice do array exige tipo inteiro, recebido '%s'",
+                                  ibuf);
+                return set_resolved(node, sema_type_error());
+            }
+
+            if (type_is_array(obj_type))
+                return set_resolved(node, type_array_element(obj_type));
+
+            if (type_is_pointer(obj_type)) {
+                if (type_is_void_pointer(obj_type)) {
+                    sema_report_error(sema, node->span,
+                                      "não é possível indexar ponteiro do tipo 'void*'");
+                    return set_resolved(node, sema_type_error());
+                }
+                obj_type.pointer_level--;
+                return set_resolved(node, obj_type);
+            }
+
+            char obuf[64];
+            sema_type_format(obj_type, obuf, sizeof obuf);
+            sema_report_error(sema, node->span,
+                              "não é possível indexar valor do tipo '%s'",
+                              obuf);
+            return set_resolved(node, sema_type_error());
+        }
 
         case AST_TYPE:
             return sema_resolve_type(sema, node);
@@ -2556,7 +3001,7 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                             continue;
                         }
                     }
-                    if (is_contextual_member(arg))
+                    if (is_contextual_member(arg) || is_array_literal_node(arg))
                         continue;
                     analyze_node(sema, arg);
                 }
@@ -2646,7 +3091,8 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 int receiver_is_pointer = 0;
                 if (op.kind == TOKEN_DOT) {
                     if (obj_type.kind == SEMA_TYPE_NAMED &&
-                        obj_type.pointer_level == 0) {
+                        obj_type.pointer_level == 0 &&
+                        obj_type.array_size == 0) {
                         if (!is_addressable_receiver(obj)) {
                             sema_report_error(sema, obj->span,
                                               "não é possível chamar método em valor temporário não endereçável");
@@ -2662,6 +3108,7 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                         receiver_is_pointer = 0;
                     } else if (obj_type.kind == SEMA_TYPE_NAMED &&
                                obj_type.pointer_level == 1 &&
+                               obj_type.array_size == 0 &&
                                is_self_expr(sema, obj)) {
                         receiver_is_pointer = 1;
                     } else {
@@ -2675,7 +3122,8 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                     }
                 } else if (op.kind == TOKEN_ARROW) {
                     if (obj_type.kind != SEMA_TYPE_NAMED ||
-                        obj_type.pointer_level != 1) {
+                        obj_type.pointer_level != 1 ||
+                        obj_type.array_size != 0) {
                         char buf[64];
                         sema_type_format(obj_type, buf, sizeof buf);
                         sema_report_error(sema, callee->span,
@@ -2965,10 +3413,12 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             if (op.kind == TOKEN_DOT) {
                 if (obj_type.kind == SEMA_TYPE_NAMED &&
                     obj_type.pointer_level == 1 &&
+                    obj_type.array_size == 0 &&
                     is_self_expr(sema, node->as.member.object)) {
                     node->as.member.emit_as_arrow = 1;
                 } else if (obj_type.kind != SEMA_TYPE_NAMED ||
-                           obj_type.pointer_level != 0) {
+                           obj_type.pointer_level != 0 ||
+                           obj_type.array_size != 0) {
                     char buf[64];
                     sema_type_format(obj_type, buf, sizeof buf);
                     sema_report_error(sema, node->span,
@@ -2978,7 +3428,8 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 }
             } else if (op.kind == TOKEN_ARROW) {
                 if (obj_type.kind != SEMA_TYPE_NAMED ||
-                    obj_type.pointer_level != 1) {
+                    obj_type.pointer_level != 1 ||
+                    obj_type.array_size != 0) {
                     char buf[64];
                     sema_type_format(obj_type, buf, sizeof buf);
                     sema_report_error(sema, node->span,
@@ -3054,7 +3505,16 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             if (type_is_error(target) || type_is_error(expr_type))
                 return set_resolved(node, sema_type_error());
 
+            if (type_is_array(target)) {
+                sema_report_error(sema, node->as.cast.target_type->span,
+                                  "não é possível converter para tipo array");
+                return set_resolved(node, sema_type_error());
+            }
+
             if (target.kind == SEMA_TYPE_VOID && target.pointer_level == 0)
+                return set_resolved(node, target);
+
+            if (type_is_pointer(target) && type_is_array(expr_type))
                 return set_resolved(node, target);
 
             if ((type_is_scalar(target) || type_is_enum(target)) &&
@@ -3062,8 +3522,10 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 return set_resolved(node, target);
 
             if (target.kind == SEMA_TYPE_NAMED && target.pointer_level == 0 &&
+                target.array_size == 0 &&
                 expr_type.kind == SEMA_TYPE_NAMED &&
-                expr_type.pointer_level == 0) {
+                expr_type.pointer_level == 0 &&
+                expr_type.array_size == 0) {
                 if (!is_addressable_receiver(node->as.cast.expression)) {
                     sema_report_error(sema, node->as.cast.expression->span,
                                       "cast para struct por valor exige operando endereçável");
@@ -3111,7 +3573,7 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 SemaType t =
                     sema_resolve_type(sema, node->as.sizeof_expr.target_type);
                 if (!type_is_error(t) && t.kind == SEMA_TYPE_VOID &&
-                    t.pointer_level == 0) {
+                    t.pointer_level == 0 && t.array_size == 0) {
                     sema_report_error(sema, node->as.sizeof_expr.target_type->span,
                                       "não é possível calcular 'sizeof' de 'void'");
                     return set_resolved(node, sema_type_error());
@@ -3124,6 +3586,45 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             }
 
             ASTNode *expr = node->as.sizeof_expr.expr;
+            if (expr != NULL && expr->kind == AST_INDEX) {
+                ASTNode *obj = expr->as.index_expr.object;
+                SemaType base_type = sema_type_make(SEMA_TYPE_UNRESOLVED, 0);
+                if (obj != NULL && obj->kind == AST_IDENTIFIER) {
+                    const SemaSymbol *sym =
+                        sema_lookup(sema, &obj->as.identifier.name);
+                    if (sym != NULL &&
+                        (sym->kind == SEMA_SYMBOL_STRUCT ||
+                         sym->kind == SEMA_SYMBOL_ENUM))
+                        base_type = sym->type;
+                } else if (obj != NULL && obj->kind == AST_MEMBER &&
+                           obj->as.member.object != NULL &&
+                           obj->as.member.object->kind == AST_IDENTIFIER &&
+                           obj->as.member.op.kind == TOKEN_DOT) {
+                    const SemaSymbol *ns_sym = sema_lookup(
+                        sema, &obj->as.member.object->as.identifier.name);
+                    if (ns_sym != NULL &&
+                        ns_sym->kind == SEMA_SYMBOL_NAMESPACE &&
+                        ns_sym->namespace_scope != NULL) {
+                        const SemaSymbol *msym = scope_find_exported(
+                            ns_sym->namespace_scope, &obj->as.member.member);
+                        if (msym != NULL &&
+                            (msym->kind == SEMA_SYMBOL_STRUCT ||
+                             msym->kind == SEMA_SYMBOL_ENUM))
+                            base_type = msym->type;
+                    }
+                }
+                if (base_type.kind != SEMA_TYPE_UNRESOLVED) {
+                    size_t arr_sz = 0;
+                    if (!resolve_array_size(sema, expr->as.index_expr.index,
+                                            &arr_sz))
+                        return set_resolved(node, sema_type_error());
+                    base_type.array_size = arr_sz;
+                    node->as.sizeof_expr.resolved_target_type = base_type;
+                    node->as.sizeof_expr.has_resolved_type = 1;
+                    return set_resolved(node,
+                                        sema_type_make(SEMA_TYPE_USIZE, 0));
+                }
+            }
             if (expr != NULL && expr->kind == AST_IDENTIFIER) {
                 const SemaSymbol *sym =
                     sema_lookup(sema, &expr->as.identifier.name);
@@ -3171,8 +3672,12 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
         case AST_ALLOC: {
             SemaType elem =
                 sema_resolve_type(sema, node->as.alloc_expr.target_type);
-            if (!type_is_error(elem) && elem.kind == SEMA_TYPE_VOID &&
-                elem.pointer_level == 0) {
+            if (!type_is_error(elem) && type_is_array(elem)) {
+                sema_report_error(sema, node->as.alloc_expr.target_type->span,
+                                  "não é possível usar tipo array em 'alloc'; use 'alloc(Tipo, quantidade)'");
+                elem = sema_type_error();
+            } else if (!type_is_error(elem) && elem.kind == SEMA_TYPE_VOID &&
+                       elem.pointer_level == 0) {
                 sema_report_error(sema, node->as.alloc_expr.target_type->span,
                                   "não é possível alocar tipo 'void'");
                 elem = sema_type_error();
@@ -3606,14 +4111,31 @@ static void predeclare_func_signature(Sema *sema, ASTNode *node) {
             ASTNode *param = params->items[i];
             if (param == NULL || param->kind != AST_PARAM)
                 continue;
-            SemaType ptype = sema_resolve_type(sema, param->as.param.declared_type);
-            if (ptype.kind == SEMA_TYPE_VOID && ptype.pointer_level == 0) {
-                const Token *pname = &param->as.param.name;
-                sema_report_error(sema, param->as.param.declared_type->span,
-                                  "parâmetro '%.*s' não pode ter tipo 'void'",
-                                  (int)pname->length,
-                                  pname->text != NULL ? pname->text : "");
-                ptype = sema_type_error();
+            SemaType ptype;
+            if (param->as.param.declared_type != NULL &&
+                param->as.param.declared_type->as.type.is_unsized_array) {
+                ptype = resolve_type_node(sema, param->as.param.declared_type, 1);
+                if (!type_is_error(ptype)) {
+                    if (ptype.pointer_level == UINT_MAX) {
+                        sema_report_error(sema,
+                                          param->as.param.declared_type->span,
+                                          "nível de ponteiro excede o limite suportado");
+                        ptype = sema_type_error();
+                    } else {
+                        ptype.pointer_level++;
+                    }
+                    set_resolved(param->as.param.declared_type, ptype);
+                }
+            } else {
+                ptype = sema_resolve_type(sema, param->as.param.declared_type);
+                if (ptype.kind == SEMA_TYPE_VOID && ptype.pointer_level == 0) {
+                    const Token *pname = &param->as.param.name;
+                    sema_report_error(sema, param->as.param.declared_type->span,
+                                      "parâmetro '%.*s' não pode ter tipo 'void'",
+                                      (int)pname->length,
+                                      pname->text != NULL ? pname->text : "");
+                    ptype = sema_type_error();
+                }
             }
             set_resolved(param, ptype);
 
@@ -3630,10 +4152,16 @@ static void predeclare_func_signature(Sema *sema, ASTNode *node) {
     }
 
     SemaType ret_type;
-    if (node->as.func_decl.return_type != NULL)
+    if (node->as.func_decl.return_type != NULL) {
         ret_type = sema_resolve_type(sema, node->as.func_decl.return_type);
-    else
+        if (!type_is_error(ret_type) && type_is_array(ret_type)) {
+            sema_report_error(sema, node->as.func_decl.return_type->span,
+                              "função não pode retornar um array fixo");
+            ret_type = sema_type_error();
+        }
+    } else {
         ret_type = sema_type_make(SEMA_TYPE_VOID, 0);
+    }
 
     node->as.func_decl.resolved_return_type = ret_type;
 }
@@ -3891,31 +4419,47 @@ static void analyze_struct_constants(Sema *sema, ASTNode *node) {
 
         SemaType c_type = sema_type_error();
         if (c->as.variable.declared_type != NULL) {
-            c_type = sema_resolve_type(sema, c->as.variable.declared_type);
-            if (c_type.kind == SEMA_TYPE_VOID && c_type.pointer_level == 0) {
-                sema_report_error(sema, c->as.variable.declared_type->span,
-                                  "constante não pode ter tipo 'void'");
-                c_type = sema_type_error();
-            }
-            if (c->as.variable.initializer != NULL) {
-                SemaType init_type = analyze_node_with_expected(
-                    sema, c->as.variable.initializer, c_type);
-                if (!type_is_error(c_type) && !type_is_error(init_type) &&
-                    !type_is_assignable_expr(c_type, init_type,
-                                             c->as.variable.initializer)) {
-                    char tbuf[64], ibuf[64];
-                    sema_type_format(c_type, tbuf, sizeof tbuf);
-                    sema_type_format(init_type, ibuf, sizeof ibuf);
-                    sema_report_error(sema, c->as.variable.initializer->span,
-                                      "não é possível inicializar constante do tipo '%s' com '%s'",
-                                      tbuf, ibuf);
+            if (c->as.variable.declared_type->as.type.is_unsized_array) {
+                c_type = analyze_unsized_array_var(
+                    sema, c->as.variable.declared_type,
+                    c->as.variable.initializer, c->span);
+            } else {
+                c_type = sema_resolve_type(sema, c->as.variable.declared_type);
+                if (c_type.kind == SEMA_TYPE_VOID && c_type.pointer_level == 0) {
+                    sema_report_error(sema, c->as.variable.declared_type->span,
+                                      "constante não pode ter tipo 'void'");
+                    c_type = sema_type_error();
+                }
+                if (c->as.variable.initializer != NULL) {
+                    SemaType init_type = analyze_node_with_expected(
+                        sema, c->as.variable.initializer, c_type);
+                    if (!type_is_error(c_type) && type_is_array(c_type) &&
+                        unwrap_array_literal(c->as.variable.initializer) == NULL) {
+                        sema_report_error(sema, c->as.variable.initializer->span,
+                                          "array só pode ser inicializado com literal '[...]'");
+                    } else if (!type_is_error(c_type) && !type_is_error(init_type) &&
+                               !type_is_assignable_expr(c_type, init_type,
+                                                        c->as.variable.initializer)) {
+                        char tbuf[64], ibuf[64];
+                        sema_type_format(c_type, tbuf, sizeof tbuf);
+                        sema_type_format(init_type, ibuf, sizeof ibuf);
+                        sema_report_error(sema, c->as.variable.initializer->span,
+                                          "não é possível inicializar constante do tipo '%s' com '%s'",
+                                          tbuf, ibuf);
+                    }
                 }
             }
         } else if (c->as.variable.initializer != NULL) {
             SemaType init_type = analyze_node(sema, c->as.variable.initializer);
-            if (init_type.kind == SEMA_TYPE_VOID && init_type.pointer_level == 0) {
+            if (init_type.kind == SEMA_TYPE_VOID && init_type.pointer_level == 0 &&
+                init_type.array_size == 0) {
                 sema_report_error(sema, c->span,
                                   "não é possível inferir tipo 'void' para constante");
+                c_type = sema_type_error();
+            } else if (type_is_array(init_type) &&
+                       unwrap_array_literal(c->as.variable.initializer) == NULL) {
+                sema_report_error(sema, c->as.variable.initializer->span,
+                                  "não é possível copiar array diretamente; use um ponteiro ou literal '[...]'");
                 c_type = sema_type_error();
             } else {
                 c_type = init_type;

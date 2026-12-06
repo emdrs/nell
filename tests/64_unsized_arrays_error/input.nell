@@ -1,0 +1,19 @@
+struct Bad {
+    data: int[]
+}
+
+func bad() -> int[] {
+    var r := [1, 2]
+    return r
+}
+
+func main() -> int {
+    var no_init: int[]
+    var empty: int[] = []
+    var a: int[2] = [1, 2]
+    var from_arr: int[] = a
+    var bad_void: void[] = [1]
+    var sz := sizeof(int[])
+    var al := alloc(int[])
+    return 0
+}

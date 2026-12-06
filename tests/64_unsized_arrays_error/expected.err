@@ -1,0 +1,5 @@
+tipo array sem tamanho não é permitido neste contexto
+array sem tamanho exige inicialização com literal '[...]'
+não é possível inferir o tamanho de array vazio
+array só pode ser inicializado com literal '[...]'
+array não pode ter elementos do tipo 'void'
