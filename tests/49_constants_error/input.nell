@@ -1,0 +1,24 @@
+import "defs.nell" as d
+
+struct Ponto {
+    x: int = 1
+    func inc() {
+        self.x++
+    }
+}
+
+func main() -> int {
+    let x: int = 10
+    x = 20
+    x += 1
+    ++x
+    x--
+    var px: int* = &x
+
+    let p := Ponto(5)
+    p.x = 6
+    p.inc()
+
+    d.LIMIT = 200
+    return 0
+}

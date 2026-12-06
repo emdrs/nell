@@ -1,0 +1,3 @@
+esperado ';', ',' ou quebra de linha após o valor do enum
+esperado um nome de enum depois de 'enum'
+esperado um valor depois de '='

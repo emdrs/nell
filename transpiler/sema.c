@@ -50,6 +50,10 @@ static int type_is_scalar(SemaType type) {
     return type_is_numeric(type) || type_is_pointer(type);
 }
 
+static int type_is_enum(SemaType type) {
+    return type.pointer_level == 0 && type.kind == SEMA_TYPE_ENUM;
+}
+
 static int token_text_equals(const Token *a, const Token *b) {
     if (a == NULL || b == NULL || a->text == NULL || b->text == NULL)
         return 0;
@@ -69,6 +73,11 @@ static int type_equals(SemaType a, SemaType b) {
     if (a.kind == SEMA_TYPE_NAMED) {
         if (a.struct_decl != NULL || b.struct_decl != NULL)
             return a.struct_decl == b.struct_decl;
+        return token_text_equals(&a.name, &b.name);
+    }
+    if (a.kind == SEMA_TYPE_ENUM) {
+        if (a.enum_decl != NULL || b.enum_decl != NULL)
+            return a.enum_decl == b.enum_decl;
         return token_text_equals(&a.name, &b.name);
     }
     return 1;
@@ -139,6 +148,17 @@ void sema_type_format(SemaType type, char *buffer, size_t size) {
                     ns_prefix = type.struct_decl->as.struct_decl.c_prefix;
             } else {
                 base = "<nomeado>";
+            }
+            break;
+        case SEMA_TYPE_ENUM:
+            if (type.name.text != NULL && type.name.length > 0) {
+                base = type.name.text;
+                base_len = type.name.length;
+                if (type.enum_decl != NULL &&
+                    type.enum_decl->kind == AST_ENUM)
+                    ns_prefix = type.enum_decl->as.enum_decl.c_prefix;
+            } else {
+                base = "<enum>";
             }
             break;
     }
@@ -358,6 +378,7 @@ static int declare_symbol(Sema *sema, SemaSymbolKind kind, Token name,
     symbol->namespace_scope = NULL;
     symbol->is_self = 0;
     symbol->is_imported = 0;
+    symbol->is_const = 0;
     symbol->next = sema->current_scope->buckets[bucket];
     sema->current_scope->buckets[bucket] = symbol;
     return 1;
@@ -365,8 +386,17 @@ static int declare_symbol(Sema *sema, SemaSymbolKind kind, Token name,
 
 int sema_declare(Sema *sema, Token name, SemaType type,
                  ASTNode *declaration) {
-    return declare_symbol(sema, SEMA_SYMBOL_VAR, name, type, declaration,
-                          "variável '%.*s' já foi declarada neste escopo");
+    if (!declare_symbol(sema, SEMA_SYMBOL_VAR, name, type, declaration,
+                        "variável '%.*s' já foi declarada neste escopo"))
+        return 0;
+
+    if (declaration != NULL && declaration->kind == AST_VARIABLE &&
+        declaration->as.variable.is_const) {
+        size_t bucket = hash_token(&name);
+        if (sema->current_scope->buckets[bucket] != NULL)
+            sema->current_scope->buckets[bucket]->is_const = 1;
+    }
+    return 1;
 }
 
 static int func_signatures_equal(const ASTNode *a, const ASTNode *b) {
@@ -472,6 +502,14 @@ int sema_declare_struct(Sema *sema, Token name, ASTNode *declaration) {
                           "struct '%.*s' já foi declarada neste escopo");
 }
 
+int sema_declare_enum(Sema *sema, Token name, ASTNode *declaration) {
+    SemaType type = sema_type_make(SEMA_TYPE_ENUM, 0);
+    type.name = name;
+    type.enum_decl = declaration;
+    return declare_symbol(sema, SEMA_SYMBOL_ENUM, name, type, declaration,
+                          "enum '%.*s' já foi declarado neste escopo");
+}
+
 static int sema_declare_namespace(Sema *sema, Token alias,
                                   SemaScope *ns_scope) {
     if (sema == NULL || sema->current_scope == NULL || alias.text == NULL ||
@@ -553,6 +591,7 @@ static int bind_imported_symbol(Sema *sema, SemaScope *target_scope,
     symbol->type = src->type;
     symbol->declaration = src->declaration;
     symbol->is_imported = 1;
+    symbol->is_const = src->is_const;
     symbol->next = target_scope->buckets[bucket];
     target_scope->buckets[bucket] = symbol;
     return 1;
@@ -642,6 +681,7 @@ SemaType sema_resolve_type(Sema *sema, ASTNode *type_node) {
     Token name = type_node->as.type.name;
     SemaTypeKind kind = SEMA_TYPE_UNRESOLVED;
     ASTNode *struct_decl = NULL;
+    ASTNode *enum_decl = NULL;
     int reported = 0;
 
     if (ns.length == 0) {
@@ -659,6 +699,9 @@ SemaType sema_resolve_type(Sema *sema, ASTNode *type_node) {
         if (sym != NULL && sym->kind == SEMA_SYMBOL_STRUCT) {
             kind = SEMA_TYPE_NAMED;
             struct_decl = sym->declaration;
+        } else if (sym != NULL && sym->kind == SEMA_SYMBOL_ENUM) {
+            kind = SEMA_TYPE_ENUM;
+            enum_decl = sym->declaration;
         }
     }
 
@@ -683,6 +726,7 @@ SemaType sema_resolve_type(Sema *sema, ASTNode *type_node) {
     SemaType resolved = sema_type_make(kind, type_node->as.type.pointer_level);
     resolved.name = name;
     resolved.struct_decl = struct_decl;
+    resolved.enum_decl = enum_decl;
     return set_resolved(type_node, resolved);
 }
 
@@ -837,6 +881,130 @@ static int is_addressable_receiver(const ASTNode *expr) {
 
 static SemaType analyze_node(Sema *sema, ASTNode *node);
 
+static int is_const_lvalue(const Sema *sema, const ASTNode *expr) {
+    if (expr == NULL)
+        return 0;
+    if (expr->kind == AST_GROUP)
+        return is_const_lvalue(sema, expr->as.group.expression);
+    if (expr->kind == AST_IDENTIFIER) {
+        const ASTNode *decl = expr->as.identifier.resolved_decl;
+        if (decl != NULL && decl->kind == AST_VARIABLE)
+            return decl->as.variable.is_const;
+        const SemaSymbol *sym = sema_lookup(sema, &expr->as.identifier.name);
+        return sym != NULL && sym->is_const;
+    }
+    if (expr->kind == AST_MEMBER) {
+        const ASTNode *decl = expr->as.member.resolved_decl;
+        if (decl != NULL && decl->kind == AST_VARIABLE)
+            return decl->as.variable.is_const;
+        if (expr->as.member.op.kind == TOKEN_ARROW ||
+            expr->as.member.emit_as_arrow)
+            return 0;
+        if (expr->as.member.op.kind == TOKEN_DOT)
+            return is_const_lvalue(sema, expr->as.member.object);
+    }
+    return 0;
+}
+
+static ASTNode *find_enum_variant(const ASTNode *enum_decl,
+                                  const Token *name) {
+    if (enum_decl == NULL || enum_decl->kind != AST_ENUM || name == NULL ||
+        enum_decl->as.enum_decl.variants == NULL)
+        return NULL;
+
+    const ASTList *variants = enum_decl->as.enum_decl.variants;
+    for (size_t i = 0; i < variants->size; i++) {
+        ASTNode *v = variants->items[i];
+        if (v != NULL && v->kind == AST_ENUM_VARIANT &&
+            token_text_equals(&v->as.enum_variant.name, name))
+            return v;
+    }
+    return NULL;
+}
+
+static ASTNode *unwrap_contextual_member(ASTNode *node) {
+    while (node != NULL && node->kind == AST_GROUP)
+        node = node->as.group.expression;
+    if (node != NULL && node->kind == AST_MEMBER &&
+        node->as.member.object == NULL)
+        return node;
+    return NULL;
+}
+
+static int is_contextual_member(const ASTNode *node) {
+    while (node != NULL && node->kind == AST_GROUP)
+        node = node->as.group.expression;
+    return node != NULL && node->kind == AST_MEMBER &&
+           node->as.member.object == NULL;
+}
+
+static SemaType resolve_enum_variant_node(Sema *sema, ASTNode *member_node,
+                                          const ASTNode *enum_decl,
+                                          const Token *mname) {
+    ASTNode *variant = find_enum_variant(enum_decl, mname);
+    const Token *ename = &enum_decl->as.enum_decl.name;
+    if (variant == NULL) {
+        sema_report_error(sema, span_from_token(mname),
+                          "enum '%.*s' não possui o valor '%.*s'",
+                          (int)ename->length,
+                          ename->text != NULL ? ename->text : "",
+                          (int)mname->length,
+                          mname->text != NULL ? mname->text : "");
+        return set_resolved(member_node, sema_type_error());
+    }
+    if (!variant->as.enum_variant.defined) {
+        sema_report_error(sema, span_from_token(mname),
+                          "valor '%.*s' ainda não foi definido no enum '%.*s'",
+                          (int)mname->length,
+                          mname->text != NULL ? mname->text : "",
+                          (int)ename->length,
+                          ename->text != NULL ? ename->text : "");
+        return set_resolved(member_node, sema_type_error());
+    }
+    member_node->as.member.resolved_decl = variant;
+    SemaType etype = sema_type_make(SEMA_TYPE_ENUM, 0);
+    etype.name = *ename;
+    etype.enum_decl = (ASTNode *)enum_decl;
+    return set_resolved(member_node, etype);
+}
+
+static SemaType analyze_node_with_expected(Sema *sema, ASTNode *node,
+                                           SemaType expected) {
+    if (sema == NULL || node == NULL || sema->oom)
+        return sema_type_error();
+
+    if (node->kind == AST_GROUP) {
+        SemaType inner = analyze_node_with_expected(
+            sema, node->as.group.expression, expected);
+        return set_resolved(node, inner);
+    }
+
+    if (node->kind == AST_MEMBER && node->as.member.object == NULL) {
+        const Token *mname = &node->as.member.member;
+        if (type_is_error(expected))
+            return set_resolved(node, sema_type_error());
+        if (expected.kind == SEMA_TYPE_UNRESOLVED) {
+            sema_report_error(sema, node->span,
+                              "não é possível inferir o tipo enum para '.%.*s' sem contexto",
+                              (int)mname->length,
+                              mname->text != NULL ? mname->text : "");
+            return set_resolved(node, sema_type_error());
+        }
+        if (!type_is_enum(expected) || expected.enum_decl == NULL) {
+            char ebuf[64];
+            sema_type_format(expected, ebuf, sizeof ebuf);
+            sema_report_error(sema, node->span,
+                              "tipo esperado '%s' não é um enum para '.%.*s'",
+                              ebuf, (int)mname->length,
+                              mname->text != NULL ? mname->text : "");
+            return set_resolved(node, sema_type_error());
+        }
+        return resolve_enum_variant_node(sema, node, expected.enum_decl, mname);
+    }
+
+    return analyze_node(sema, node);
+}
+
 static void analyze_struct_field_defaults(Sema *sema, const ASTList *fields,
                                           size_t start_index) {
     if (fields == NULL)
@@ -860,8 +1028,8 @@ static void analyze_struct_field_defaults(Sema *sema, const ASTList *fields,
 
         int prev_in_default = sema->in_default_param;
         sema->in_default_param = 1;
-        SemaType def_type =
-            analyze_node(sema, field->as.field.default_value);
+        SemaType def_type = analyze_node_with_expected(
+            sema, field->as.field.default_value, field->resolved_type);
         sema->in_default_param = prev_in_default;
 
         if (!type_is_error(field->resolved_type) &&
@@ -915,8 +1083,8 @@ static SemaType analyze_func_body(Sema *sema, ASTNode *node,
 
             int prev_in_default = sema->in_default_param;
             sema->in_default_param = 1;
-            SemaType def_type =
-                analyze_node(sema, param->as.param.default_value);
+            SemaType def_type = analyze_node_with_expected(
+                sema, param->as.param.default_value, param->resolved_type);
             sema->in_default_param = prev_in_default;
 
             if (!type_is_error(param->resolved_type) &&
@@ -1040,6 +1208,8 @@ static SemaType validate_struct_ctor_call(Sema *sema, ASTNode *call_node,
     for (size_t i = 0; i < arg_count; i++) {
         const ASTNode *field = get_struct_field_at(st, i);
         SemaType ftype = field != NULL ? field->resolved_type : sema_type_error();
+        if (is_contextual_member(args->items[i]))
+            analyze_node_with_expected(sema, args->items[i], ftype);
         SemaType atype = args->items[i]->resolved_type;
         if (!type_is_error(ftype) && !type_is_error(atype) &&
             !type_is_assignable_expr(ftype, atype, args->items[i])) {
@@ -1229,6 +1399,8 @@ static SemaType validate_call_args(Sema *sema, ASTNode *call_node,
     int arg_error = 0;
     for (size_t i = 0; i < arg_count; i++) {
         SemaType ptype = params->items[i]->resolved_type;
+        if (is_contextual_member(args->items[i]))
+            analyze_node_with_expected(sema, args->items[i], ptype);
         SemaType atype = args->items[i]->resolved_type;
         if (!type_is_error(ptype) && !type_is_error(atype) &&
             !type_is_assignable_expr(ptype, atype, args->items[i])) {
@@ -1313,6 +1485,17 @@ static SemaType resolve_overload_call(Sema *sema, ASTNode *call_node,
         int ok = 1;
         for (size_t i = 0; i < arg_count; i++) {
             SemaType ptype = params->items[i]->resolved_type;
+            if (is_contextual_member(args->items[i])) {
+                ASTNode *cm = unwrap_contextual_member(args->items[i]);
+                if (cm == NULL || !type_is_enum(ptype) ||
+                    ptype.enum_decl == NULL ||
+                    find_enum_variant(ptype.enum_decl,
+                                      &cm->as.member.member) == NULL) {
+                    ok = 0;
+                    break;
+                }
+                continue;
+            }
             SemaType atype = args->items[i]->resolved_type;
             if (!type_is_assignable_expr(ptype, atype, args->items[i])) {
                 ok = 0;
@@ -1605,6 +1788,11 @@ static SemaType analyze_prefix_operator(Sema *sema, ASTNode *node) {
             return set_resolved(node, right);
 
         case TOKEN_AMPERSAND:
+            if (is_const_lvalue(sema, node->as.operator.right)) {
+                sema_report_error(sema, node->span,
+                                  "não é possível obter endereço de uma constante");
+                return set_resolved(node, sema_type_error());
+            }
             if (right.pointer_level == UINT_MAX) {
                 sema_report_error(sema, node->span,
                                   "nível de ponteiro excede o limite suportado");
@@ -1615,6 +1803,11 @@ static SemaType analyze_prefix_operator(Sema *sema, ASTNode *node) {
 
         case TOKEN_INCREMENT:
         case TOKEN_DECREMENT:
+            if (is_const_lvalue(sema, node->as.operator.right)) {
+                sema_report_error(sema, node->span,
+                                  "não é possível modificar uma constante");
+                return set_resolved(node, sema_type_error());
+            }
             if (type_is_void_pointer(right)) {
                 sema_report_error(sema, node->span,
                                   "aritmética de ponteiro não é permitida em 'void*'");
@@ -1643,6 +1836,11 @@ static SemaType analyze_postfix_operator(Sema *sema, ASTNode *node) {
         return set_resolved(node, sema_type_error());
 
     if (op->kind == TOKEN_INCREMENT || op->kind == TOKEN_DECREMENT) {
+        if (is_const_lvalue(sema, node->as.operator.left)) {
+            sema_report_error(sema, node->span,
+                              "não é possível modificar uma constante");
+            return set_resolved(node, sema_type_error());
+        }
         if (type_is_void_pointer(left)) {
             sema_report_error(sema, node->span,
                               "aritmética de ponteiro não é permitida em 'void*'");
@@ -1689,8 +1887,34 @@ static SemaType resolve_binary_or_report(Sema *sema, ASTNode *node,
 
 static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
     const Token *op = &node->as.operator.symbol;
-    SemaType left = analyze_node(sema, node->as.operator.left);
-    SemaType right = analyze_node(sema, node->as.operator.right);
+    ASTNode *left_node = node->as.operator.left;
+    ASTNode *right_node = node->as.operator.right;
+    SemaType left;
+    SemaType right;
+
+    if (op->kind == TOKEN_ASSIGN) {
+        left = analyze_node(sema, left_node);
+        right = analyze_node_with_expected(sema, right_node, left);
+    } else if (op->kind == TOKEN_EQUALS || op->kind == TOKEN_NOT_EQUAL ||
+               op->kind == TOKEN_LESS || op->kind == TOKEN_LESS_EQUAL ||
+               op->kind == TOKEN_GREATER || op->kind == TOKEN_GREATER_EQUAL) {
+        int left_ctx = is_contextual_member(left_node);
+        int right_ctx = is_contextual_member(right_node);
+        if (right_ctx && !left_ctx) {
+            left = analyze_node(sema, left_node);
+            right = analyze_node_with_expected(sema, right_node, left);
+        } else if (left_ctx && !right_ctx) {
+            right = analyze_node(sema, right_node);
+            left = analyze_node_with_expected(sema, left_node, right);
+        } else {
+            left = analyze_node(sema, left_node);
+            right = analyze_node(sema, right_node);
+        }
+    } else {
+        left = analyze_node(sema, left_node);
+        right = analyze_node(sema, right_node);
+    }
+
     if (type_is_error(left) || type_is_error(right))
         return set_resolved(node, sema_type_error());
 
@@ -1749,6 +1973,7 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
         case TOKEN_GREATER:
         case TOKEN_GREATER_EQUAL:
             if ((type_is_numeric(left) && type_is_numeric(right)) ||
+                (type_is_enum(left) && type_equals(left, right)) ||
                 (type_is_pointer(left) && type_equals(left, right)))
                 return set_resolved(node, sema_type_make(SEMA_TYPE_INT, 0));
             return resolve_binary_or_report(sema, node, op, left, right, 0);
@@ -1756,6 +1981,7 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
         case TOKEN_EQUALS:
         case TOKEN_NOT_EQUAL:
             if ((type_is_numeric(left) && type_is_numeric(right)) ||
+                (type_is_enum(left) && type_equals(left, right)) ||
                 (type_is_pointer(left) && is_zero_int_literal(node->as.operator.right)) ||
                 (type_is_pointer(right) && is_zero_int_literal(node->as.operator.left)) ||
                 (type_is_pointer(left) && type_is_pointer(right) &&
@@ -1765,6 +1991,11 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
             return resolve_binary_or_report(sema, node, op, left, right, 0);
 
         case TOKEN_ASSIGN:
+            if (is_const_lvalue(sema, left_node)) {
+                sema_report_error(sema, node->span,
+                                  "não é possível modificar uma constante");
+                return set_resolved(node, sema_type_error());
+            }
             if (!type_is_assignable_expr(left, right, node->as.operator.right)) {
                 char lbuf[64], rbuf[64];
                 sema_type_format(left, lbuf, sizeof lbuf);
@@ -1778,6 +2009,11 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
 
         case TOKEN_PLUS_ASSIGN:
         case TOKEN_MINUS_ASSIGN:
+            if (is_const_lvalue(sema, left_node)) {
+                sema_report_error(sema, node->span,
+                                  "não é possível modificar uma constante");
+                return set_resolved(node, sema_type_error());
+            }
             if (type_is_numeric(left) && type_is_numeric(right))
                 return set_resolved(node, left);
             if (type_is_pointer(left) && type_is_integer(right)) {
@@ -1792,6 +2028,11 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
 
         case TOKEN_STAR_ASSIGN:
         case TOKEN_SLASH_ASSIGN:
+            if (is_const_lvalue(sema, left_node)) {
+                sema_report_error(sema, node->span,
+                                  "não é possível modificar uma constante");
+                return set_resolved(node, sema_type_error());
+            }
             if (type_is_numeric(left) && type_is_numeric(right))
                 return set_resolved(node, left);
             return resolve_binary_or_report(sema, node, op, left, right, 1);
@@ -1816,7 +2057,8 @@ static SemaType analyze_variable(Sema *sema, ASTNode *node) {
         }
 
         if (node->as.variable.initializer != NULL) {
-            SemaType init_type = analyze_node(sema, node->as.variable.initializer);
+            SemaType init_type = analyze_node_with_expected(
+                sema, node->as.variable.initializer, var_type);
             if (!type_is_error(var_type) && !type_is_error(init_type) &&
                 !type_is_assignable_expr(var_type, init_type,
                                          node->as.variable.initializer)) {
@@ -1827,9 +2069,19 @@ static SemaType analyze_variable(Sema *sema, ASTNode *node) {
                                   "não é possível inicializar variável do tipo '%s' com '%s'",
                                   tbuf, ibuf);
             }
-        } else if (var_type.kind == SEMA_TYPE_NAMED &&
-                   var_type.pointer_level == 0) {
-            node->as.variable.resolved_struct = var_type.struct_decl;
+        } else {
+            if (node->as.variable.is_const) {
+                sema_report_error(sema, node->span,
+                                  "constante '%.*s' exige inicialização",
+                                  (int)node->as.variable.name.length,
+                                  node->as.variable.name.text != NULL
+                                      ? node->as.variable.name.text
+                                      : "");
+            }
+            if (var_type.kind == SEMA_TYPE_NAMED &&
+                var_type.pointer_level == 0) {
+                node->as.variable.resolved_struct = var_type.struct_decl;
+            }
         }
     } else if (node->as.variable.initializer != NULL) {
         SemaType init_type = analyze_node(sema, node->as.variable.initializer);
@@ -1884,6 +2136,13 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             if (sym->kind == SEMA_SYMBOL_STRUCT) {
                 sema_report_error(sema, node->span,
                                   "tipo struct '%.*s' não pode ser usado como valor",
+                                  (int)name->length,
+                                  name->text != NULL ? name->text : "");
+                return set_resolved(node, sema_type_error());
+            }
+            if (sym->kind == SEMA_SYMBOL_ENUM) {
+                sema_report_error(sema, node->span,
+                                  "tipo enum '%.*s' não pode ser usado como valor",
                                   (int)name->length,
                                   name->text != NULL ? name->text : "");
                 return set_resolved(node, sema_type_error());
@@ -2046,7 +2305,8 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                                       ebuf);
                 }
             } else {
-                SemaType val_type = analyze_node(sema, value);
+                SemaType val_type = analyze_node_with_expected(
+                    sema, value, expected);
                 if (!type_is_error(expected)) {
                     if (expected_is_void) {
                         sema_report_error(sema, value->span,
@@ -2126,6 +2386,8 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                             continue;
                         }
                     }
+                    if (is_contextual_member(arg))
+                        continue;
                     analyze_node(sema, arg);
                 }
             }
@@ -2133,6 +2395,12 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             ASTNode *callee = node->as.call.callee;
             if (callee != NULL && callee->kind == AST_MEMBER) {
                 ASTNode *obj = callee->as.member.object;
+                if (obj == NULL) {
+                    sema_report_error(sema, callee->span,
+                                      "expressão não é chamável");
+                    set_resolved(callee, sema_type_error());
+                    return set_resolved(node, sema_type_error());
+                }
                 if (obj != NULL && obj->kind == AST_IDENTIFIER) {
                     const SemaSymbol *ns_sym =
                         sema_lookup(sema, &obj->as.identifier.name);
@@ -2212,6 +2480,12 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                         if (!is_addressable_receiver(obj)) {
                             sema_report_error(sema, obj->span,
                                               "não é possível chamar método em valor temporário não endereçável");
+                            set_resolved(callee, sema_type_error());
+                            return set_resolved(node, sema_type_error());
+                        }
+                        if (is_const_lvalue(sema, obj)) {
+                            sema_report_error(sema, callee->span,
+                                              "não é possível chamar método em uma constante");
                             set_resolved(callee, sema_type_error());
                             return set_resolved(node, sema_type_error());
                         }
@@ -2403,10 +2677,14 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
 
         case AST_MEMBER: {
             ASTNode *obj = node->as.member.object;
-            if (obj != NULL && obj->kind == AST_IDENTIFIER) {
-                const SemaSymbol *ns_sym =
+            if (obj == NULL) {
+                return analyze_node_with_expected(
+                    sema, node, sema_type_make(SEMA_TYPE_UNRESOLVED, 0));
+            }
+            if (obj->kind == AST_IDENTIFIER) {
+                const SemaSymbol *sym =
                     sema_lookup(sema, &obj->as.identifier.name);
-                if (ns_sym != NULL && ns_sym->kind == SEMA_SYMBOL_NAMESPACE) {
+                if (sym != NULL && sym->kind == SEMA_SYMBOL_NAMESPACE) {
                     if (node->as.member.op.kind != TOKEN_DOT) {
                         sema_report_error(sema, node->span,
                                           "operador '->' não pode ser usado em namespace");
@@ -2415,7 +2693,7 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                     const Token *nsname = &obj->as.identifier.name;
                     const Token *mname = &node->as.member.member;
                     const SemaSymbol *msym =
-                        scope_find_exported(ns_sym->namespace_scope, mname);
+                        scope_find_exported(sym->namespace_scope, mname);
                     if (msym == NULL) {
                         sema_report_error(sema, span_from_token(mname),
                                           "'%.*s' não encontrado no namespace '%.*s'",
@@ -2439,8 +2717,50 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                                           mname->text != NULL ? mname->text : "");
                         return set_resolved(node, sema_type_error());
                     }
+                    if (msym->kind == SEMA_SYMBOL_ENUM) {
+                        sema_report_error(sema, node->span,
+                                          "tipo enum '%.*s' não pode ser usado como valor",
+                                          (int)mname->length,
+                                          mname->text != NULL ? mname->text : "");
+                        return set_resolved(node, sema_type_error());
+                    }
                     node->as.member.resolved_decl = msym->declaration;
                     return set_resolved(node, msym->type);
+                }
+                if (sym != NULL && sym->kind == SEMA_SYMBOL_ENUM &&
+                    sym->declaration != NULL &&
+                    sym->declaration->kind == AST_ENUM) {
+                    if (node->as.member.op.kind != TOKEN_DOT) {
+                        sema_report_error(sema, node->span,
+                                          "operador '->' não pode ser usado em enum");
+                        return set_resolved(node, sema_type_error());
+                    }
+                    return resolve_enum_variant_node(
+                        sema, node, sym->declaration, &node->as.member.member);
+                }
+            }
+            if (obj->kind == AST_MEMBER && obj->as.member.object != NULL &&
+                obj->as.member.object->kind == AST_IDENTIFIER) {
+                const SemaSymbol *ns_sym =
+                    sema_lookup(sema, &obj->as.member.object->as.identifier.name);
+                if (ns_sym != NULL && ns_sym->kind == SEMA_SYMBOL_NAMESPACE &&
+                    ns_sym->namespace_scope != NULL &&
+                    obj->as.member.op.kind == TOKEN_DOT) {
+                    const Token *ename = &obj->as.member.member;
+                    const SemaSymbol *esym =
+                        scope_find_exported(ns_sym->namespace_scope, ename);
+                    if (esym != NULL && esym->kind == SEMA_SYMBOL_ENUM &&
+                        esym->declaration != NULL &&
+                        esym->declaration->kind == AST_ENUM) {
+                        if (node->as.member.op.kind != TOKEN_DOT) {
+                            sema_report_error(sema, node->span,
+                                              "operador '->' não pode ser usado em enum");
+                            return set_resolved(node, sema_type_error());
+                        }
+                        return resolve_enum_variant_node(
+                            sema, node, esym->declaration,
+                            &node->as.member.member);
+                    }
                 }
             }
 
@@ -2535,7 +2855,8 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             if (target.kind == SEMA_TYPE_VOID && target.pointer_level == 0)
                 return set_resolved(node, target);
 
-            if (type_is_scalar(target) && type_is_scalar(expr_type))
+            if ((type_is_scalar(target) || type_is_enum(target)) &&
+                (type_is_scalar(expr_type) || type_is_enum(expr_type)))
                 return set_resolved(node, target);
 
             if (target.kind == SEMA_TYPE_NAMED && target.pointer_level == 0 &&
@@ -2563,6 +2884,14 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             if (sema->current_scope != sema->global_scope) {
                 sema_report_error(sema, node->span,
                                   "declaração de extension só é permitida no escopo global");
+                return set_resolved(node, sema_type_error());
+            }
+            return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
+
+        case AST_ENUM:
+            if (sema->current_scope != sema->global_scope) {
+                sema_report_error(sema, node->span,
+                                  "declaração de enum só é permitida no escopo global");
                 return set_resolved(node, sema_type_error());
             }
             return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
@@ -2612,6 +2941,105 @@ static void predeclare_struct_name(Sema *sema, ASTNode *node,
     node->as.struct_decl.owner_scope = sema->global_scope;
     if (!sema_declare_struct(sema, node->as.struct_decl.name, node))
         node->as.struct_decl.duplicate = 1;
+}
+
+static void predeclare_enum_name(Sema *sema, ASTNode *node,
+                                 const char *c_prefix) {
+    if (sema == NULL || node == NULL || node->kind != AST_ENUM || sema->oom)
+        return;
+
+    node->as.enum_decl.c_prefix = c_prefix;
+    node->as.enum_decl.owner_scope = sema->global_scope;
+    if (!sema_declare_enum(sema, node->as.enum_decl.name, node))
+        node->as.enum_decl.duplicate = 1;
+}
+
+static int is_enum_const_expr(const ASTNode *node) {
+    if (node == NULL)
+        return 0;
+    switch (node->kind) {
+        case AST_LITERAL:
+            return node->as.literal.value.kind == TOKEN_INT;
+        case AST_GROUP:
+            return is_enum_const_expr(node->as.group.expression);
+        case AST_CAST:
+            return is_enum_const_expr(node->as.cast.expression);
+        case AST_OPERATOR: {
+            TokenKind k = node->as.operator.symbol.kind;
+            if (node->as.operator.left == NULL) {
+                return (k == TOKEN_PLUS || k == TOKEN_MINUS) &&
+                       is_enum_const_expr(node->as.operator.right);
+            }
+            if (node->as.operator.right == NULL)
+                return 0;
+            return (k == TOKEN_PLUS || k == TOKEN_MINUS ||
+                    k == TOKEN_STAR || k == TOKEN_SLASH) &&
+                   is_enum_const_expr(node->as.operator.left) &&
+                   is_enum_const_expr(node->as.operator.right);
+        }
+        case AST_MEMBER:
+            return node->as.member.resolved_decl != NULL &&
+                   node->as.member.resolved_decl->kind == AST_ENUM_VARIANT;
+        default:
+            return 0;
+    }
+}
+
+static void analyze_enum_decl(Sema *sema, ASTNode *node) {
+    if (sema == NULL || node == NULL || node->kind != AST_ENUM ||
+        node->as.enum_decl.duplicate || sema->oom)
+        return;
+
+    const Token *ename = &node->as.enum_decl.name;
+    ASTList *variants = node->as.enum_decl.variants;
+    if (variants == NULL || variants->size == 0) {
+        sema_report_error(sema, node->span,
+                          "enum '%.*s' deve possuir ao menos um valor",
+                          (int)ename->length,
+                          ename->text != NULL ? ename->text : "");
+        return;
+    }
+
+    for (size_t i = 0; i < variants->size && !sema->oom; i++) {
+        ASTNode *v = variants->items[i];
+        if (v == NULL || v->kind != AST_ENUM_VARIANT)
+            continue;
+
+        v->as.enum_variant.owner_enum = node;
+        const Token *vname = &v->as.enum_variant.name;
+
+        int dup = 0;
+        for (size_t j = 0; j < i; j++) {
+            const ASTNode *prev = variants->items[j];
+            if (prev != NULL && prev->kind == AST_ENUM_VARIANT &&
+                token_text_equals(&prev->as.enum_variant.name, vname)) {
+                sema_report_error(sema, span_from_token(vname),
+                                  "valor '%.*s' duplicado no enum '%.*s'",
+                                  (int)vname->length,
+                                  vname->text != NULL ? vname->text : "",
+                                  (int)ename->length,
+                                  ename->text != NULL ? ename->text : "");
+                dup = 1;
+                break;
+            }
+        }
+        if (dup)
+            continue;
+
+        if (v->as.enum_variant.value != NULL) {
+            SemaType vt = analyze_node(sema, v->as.enum_variant.value);
+            if (!type_is_error(vt) &&
+                ((!type_is_integer(vt) && !type_is_enum(vt)) ||
+                 !is_enum_const_expr(v->as.enum_variant.value))) {
+                sema_report_error(sema, v->as.enum_variant.value->span,
+                                  "valor do enum '%.*s' deve ser uma expressão inteira constante",
+                                  (int)ename->length,
+                                  ename->text != NULL ? ename->text : "");
+            }
+        }
+
+        v->as.enum_variant.defined = 1;
+    }
 }
 
 static void predeclare_struct_base(Sema *sema, ASTNode *node) {
@@ -3225,16 +3653,33 @@ int sema_analyze_modules(Sema *sema, SemaModuleUnit *units, size_t count) {
         sema->current_scope = units[u].scope;
         ASTList *ast = units[u].ast;
         for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
-            if (ast->items[i] != NULL && ast->items[i]->kind == AST_STRUCT)
+            if (ast->items[i] == NULL)
+                continue;
+            if (ast->items[i]->kind == AST_STRUCT)
                 predeclare_struct_name(sema, ast->items[i], units[u].c_prefix);
+            else if (ast->items[i]->kind == AST_ENUM)
+                predeclare_enum_name(sema, ast->items[i], units[u].c_prefix);
         }
     }
 
     for (size_t u = 0; u < count && !sema->oom; u++)
         bind_module_imports(sema, &units[u], units, count, SEMA_SYMBOL_STRUCT, 1);
 
-    for (size_t u = 0; u < count && !sema->oom; u++)
+    for (size_t u = 0; u < count && !sema->oom; u++) {
         bind_module_imports(sema, &units[u], units, count, SEMA_SYMBOL_STRUCT, 0);
+        bind_module_imports(sema, &units[u], units, count, SEMA_SYMBOL_ENUM, 0);
+    }
+
+    for (size_t u = 0; u < count && !sema->oom; u++) {
+        sema->source = units[u].source;
+        sema->global_scope = units[u].scope;
+        sema->current_scope = units[u].scope;
+        ASTList *ast = units[u].ast;
+        for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
+            if (ast->items[i] != NULL && ast->items[i]->kind == AST_ENUM)
+                analyze_enum_decl(sema, ast->items[i]);
+        }
+    }
 
     for (size_t u = 0; u < count && !sema->oom; u++) {
         sema->source = units[u].source;

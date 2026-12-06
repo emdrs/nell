@@ -27,6 +27,8 @@ enum {
     AST_CONTINUE,
     AST_CALL,
     AST_STRUCT,
+    AST_ENUM,
+    AST_ENUM_VARIANT,
     AST_FIELD,
     AST_MEMBER,
     AST_CAST,
@@ -47,6 +49,7 @@ typedef enum {
     SEMA_TYPE_FLOAT,
     SEMA_TYPE_DOUBLE,
     SEMA_TYPE_NAMED,
+    SEMA_TYPE_ENUM,
     SEMA_TYPE_CALLBACK
 } SemaTypeKind;
 
@@ -54,6 +57,7 @@ typedef struct sema_type {
     SemaTypeKind kind;
     Token name;
     struct ast_node *struct_decl; /* AST_STRUCT canônico para SEMA_TYPE_NAMED */
+    struct ast_node *enum_decl;   /* AST_ENUM canônico para SEMA_TYPE_ENUM */
     unsigned int pointer_level;
 } SemaType;
 
@@ -67,6 +71,7 @@ struct ast_node {
             struct ast_node *declared_type;
             struct ast_node *initializer;
             int infer_type;
+            int is_const;
             const struct ast_node *resolved_struct; /* AST_STRUCT não pertencente */
             const char *c_prefix;
         } variable;
@@ -149,6 +154,19 @@ struct ast_node {
             int duplicate;
             int is_extern;
         } struct_decl;
+        struct {
+            Token name;
+            struct ast_node *value;             /* NULL se implícito */
+            const struct ast_node *owner_enum;  /* AST_ENUM não pertencente */
+            int defined;
+        } enum_variant;
+        struct {
+            Token name;
+            ASTList *variants; /* lista de AST_ENUM_VARIANT */
+            const char *c_prefix;
+            struct sema_scope *owner_scope;
+            int duplicate;
+        } enum_decl;
         struct {
             struct ast_node *object;
             Token op;     /* TOKEN_DOT ou TOKEN_ARROW */
@@ -244,6 +262,7 @@ ASTNode *parse_for(Parser *parser);
 ASTNode *parse_func(Parser *parser);
 ASTNode *parse_return(Parser *parser);
 ASTNode *parse_struct(Parser *parser);
+ASTNode *parse_enum(Parser *parser);
 ASTNode *parse_extension(Parser *parser);
 ASTNode *parse_import(Parser *parser);
 ASTNode *parse_variable(Parser *parser);

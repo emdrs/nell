@@ -1,0 +1,12 @@
+enum 'Empty' deve possuir ao menos um valor
+valor 'A' duplicado no enum 'Dup'
+valor do enum 'BadVal' deve ser uma expressão inteira constante
+declaração de enum só é permitida no escopo global
+não é possível inferir o tipo enum para '.A' sem contexto
+tipo esperado 'int' não é um enum para '.A'
+não é possível inicializar variável do tipo 'Dup' com 'int'
+não é possível inicializar variável do tipo 'Dup' com 'Other'
+enum 'Dup' não possui o valor 'MISSING'
+tipo enum 'Dup' não pode ser usado como valor
+tipos incompatíveis 'Dup' e 'Other' para o operador '=='
+argumento 1 incompatível para 'take_dup': esperado 'Dup', recebido 'Other'

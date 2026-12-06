@@ -1,0 +1,9 @@
+enum BadSyntax {
+    A B
+}
+enum {
+    X
+}
+enum BadEq {
+    Y =
+}

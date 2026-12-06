@@ -1,0 +1,100 @@
+import "http.nell" as h
+
+enum Direction {
+    UP
+    DOWN
+    LEFT; RIGHT,
+    NONE = -1
+    BACK = (int) Direction.UP + 10
+    ALIAS = Direction.UP
+}
+
+enum State {
+    IDLE = 0
+    RUN = 1
+}
+
+struct Entity {
+    dir: Direction = .UP
+    state: State = State.IDLE
+}
+
+func check_forward(d: Direction) -> Direction {
+    if d == .UP {
+        return .DOWN
+    }
+    return d
+}
+
+func choose(d: Direction) -> int {
+    if d == .UP {
+        return 1
+    }
+    return 10
+}
+
+func choose(s: State) -> int {
+    if s == .RUN {
+        return 2
+    }
+    return 20
+}
+
+func take_dir(d: Direction = .LEFT) -> Direction {
+    return d
+}
+
+func main() -> int {
+    var d: Direction = .UP
+    var e := Direction.RIGHT
+    let c: Direction = .NONE
+    var hm: h.Method = .GET
+    var hm2 := h.Method.POST
+
+    if d != .UP { return 1 }
+    if .UP != d { return 1 }
+    if !(d < e) { return 2 }
+    if (int) c != -1 { return 3 }
+    if (int) Direction.BACK != 10 { return 4 }
+    if Direction.ALIAS != .UP { return 4 }
+
+    d = .DOWN
+    if d != Direction.DOWN { return 5 }
+
+    var next: Direction = check_forward(.UP)
+    if next != .DOWN { return 6 }
+    if forward_after(.UP) != .DOWN { return 6 }
+
+    if choose(.UP) != 1 { return 7 }
+    if choose(.RUN) != 2 { return 8 }
+
+    if take_dir() != .LEFT { return 9 }
+    if take_dir(.RIGHT) != .RIGHT { return 10 }
+
+    var ent := Entity(.LEFT, .RUN)
+    if ent.dir != .LEFT { return 11 }
+    if ent.state != .RUN { return 12 }
+
+    var ent_def := Entity()
+    if ent_def.dir != .UP { return 13 }
+    if ent_def.state != .IDLE { return 14 }
+
+    var dp: Direction* = &d
+    *dp = .RIGHT
+    if d != .RIGHT { return 15 }
+
+    var casted := (Direction) 0
+    if casted != .UP { return 16 }
+
+    if hm != h.Method.GET { return 17 }
+    if hm2 != .POST { return 18 }
+
+    return 0
+}
+
+func forward_after(d: Direction) -> Direction {
+    if d == .UP {
+        return .DOWN
+    }
+    return d
+}

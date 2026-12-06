@@ -10,6 +10,7 @@ typedef enum {
     SEMA_SYMBOL_VAR = 0,
     SEMA_SYMBOL_FUNC,
     SEMA_SYMBOL_STRUCT,
+    SEMA_SYMBOL_ENUM,
     SEMA_SYMBOL_NAMESPACE
 } SemaSymbolKind;
 
@@ -21,6 +22,7 @@ typedef struct sema_symbol {
     struct sema_scope *namespace_scope;
     int is_self;
     int is_imported;
+    int is_const;
     struct sema_symbol *next;
 } SemaSymbol;
 
@@ -76,6 +78,7 @@ int sema_declare(Sema *sema, Token name, SemaType type,
 int sema_declare_func(Sema *sema, Token name, SemaType return_type,
                       ASTNode *declaration);
 int sema_declare_struct(Sema *sema, Token name, ASTNode *declaration);
+int sema_declare_enum(Sema *sema, Token name, ASTNode *declaration);
 
 SemaType sema_resolve_type(Sema *sema, ASTNode *type_node);
 void sema_type_format(SemaType type, char *buffer, size_t size);

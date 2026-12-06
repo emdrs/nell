@@ -116,6 +116,15 @@ void ast_node_clear(ASTNode *node) {
             node->as.struct_decl.fields = NULL;
             node->as.struct_decl.methods = NULL;
             break;
+        case AST_ENUM:
+            ast_list_destroy(node->as.enum_decl.variants);
+            node->as.enum_decl.variants = NULL;
+            break;
+        case AST_ENUM_VARIANT:
+            ast_node_destroy(node->as.enum_variant.value);
+            node->as.enum_variant.value = NULL;
+            node->as.enum_variant.owner_enum = NULL;
+            break;
         case AST_MEMBER:
             ast_node_destroy(node->as.member.object);
             node->as.member.object = NULL;
@@ -188,6 +197,7 @@ static void print_sema_type(SemaType type) {
         case SEMA_TYPE_DOUBLE:   fputs("double", stdout); break;
         case SEMA_TYPE_CALLBACK: fputs("NellCallbackFn", stdout); break;
         case SEMA_TYPE_NAMED:
+        case SEMA_TYPE_ENUM:
             if (type.name.text != NULL && type.name.length > 0)
                 printf("%.*s", (int)type.name.length, type.name.text);
             else
@@ -235,6 +245,8 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_CONTINUE:   fputs("AST_CONTINUE", stdout);   break;
         case AST_CALL:       fputs("AST_CALL", stdout);       break;
         case AST_STRUCT:     fputs("AST_STRUCT", stdout);     break;
+        case AST_ENUM:       fputs("AST_ENUM", stdout);       break;
+        case AST_ENUM_VARIANT: fputs("AST_ENUM_VARIANT", stdout); break;
         case AST_FIELD:      fputs("AST_FIELD", stdout);      break;
         case AST_MEMBER:     fputs("AST_MEMBER", stdout);     break;
         case AST_CAST:       fputs("AST_CAST", stdout);       break;
@@ -259,6 +271,8 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_FUNC:       token = node->as.func_decl.name;  break;
         case AST_PARAM:      token = node->as.param.name;      break;
         case AST_STRUCT:     token = node->as.struct_decl.name;       break;
+        case AST_ENUM:       token = node->as.enum_decl.name;         break;
+        case AST_ENUM_VARIANT: token = node->as.enum_variant.name;    break;
         case AST_EXTENSION:  token = node->as.extension_decl.target_name; break;
         case AST_IMPORT:     token = node->as.import_stmt.path;       break;
         case AST_FIELD:      token = node->as.field.name;             break;
@@ -278,6 +292,8 @@ void ast_node_show(const ASTNode *node, size_t depth) {
                    node->as.extension_decl.namespace_name.text);
         }
         printf("%.*s", (int)token.length, token.text);
+        if (node->kind == AST_VARIABLE && node->as.variable.is_const)
+            fputs(": const", stdout);
         if (node->kind == AST_VARIABLE && node->as.variable.infer_type)
             fputs(": inferred", stdout);
         if (node->kind == AST_IMPORT && node->as.import_stmt.has_alias &&
@@ -299,7 +315,8 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         node->kind != AST_FOR && node->kind != AST_FUNC &&
         node->kind != AST_RETURN && node->kind != AST_BREAK &&
         node->kind != AST_CONTINUE && node->kind != AST_STRUCT &&
-        node->kind != AST_EXTENSION && node->kind != AST_IMPORT &&
+        node->kind != AST_ENUM && node->kind != AST_EXTENSION &&
+        node->kind != AST_IMPORT &&
         node->resolved_type.kind != SEMA_TYPE_UNRESOLVED &&
         node->resolved_type.kind != SEMA_TYPE_ERROR) {
         fputs(" : ", stdout);
@@ -360,6 +377,12 @@ void ast_node_show(const ASTNode *node, size_t depth) {
             ast_node_show(node->as.struct_decl.base_type, depth + 1);
             ast_list_show(node->as.struct_decl.fields, depth + 1);
             ast_list_show(node->as.struct_decl.methods, depth + 1);
+            break;
+        case AST_ENUM:
+            ast_list_show(node->as.enum_decl.variants, depth + 1);
+            break;
+        case AST_ENUM_VARIANT:
+            ast_node_show(node->as.enum_variant.value, depth + 1);
             break;
         case AST_MEMBER:
             ast_node_show(node->as.member.object, depth + 1);
@@ -728,12 +751,18 @@ ASTNode *parse_type(Parser *parser) {
 }
 
 ASTNode *parse_variable(Parser *parser) {
-    if (parser == NULL || !parser_match(parser, TOKEN_KW_VAR))
+    if (parser == NULL)
+        return NULL;
+
+    int is_const = parser_match(parser, TOKEN_KW_LET);
+    if (!is_const && !parser_match(parser, TOKEN_KW_VAR))
         return NULL;
 
     const Token *kw_tok = &parser->token_list->items[parser->pos - 1];
-    const Token *name_tok = parser_expect(parser, TOKEN_IDENTIFIER,
-                                          "esperado um identificador depois de 'var'");
+    const Token *name_tok = parser_expect(
+        parser, TOKEN_IDENTIFIER,
+        is_const ? "esperado um identificador depois de 'let'"
+                 : "esperado um identificador depois de 'var'");
     if (name_tok == NULL)
         return NULL;
 
@@ -741,6 +770,7 @@ ASTNode *parse_variable(Parser *parser) {
     if (variable == NULL)
         return NULL;
     variable->as.variable.name = *name_tok;
+    variable->as.variable.is_const = is_const;
 
     if (parser_match(parser, TOKEN_COLON_ASSIGN)) {
         const Token *op_tok = &parser->token_list->items[parser->pos - 1];
@@ -788,6 +818,13 @@ ASTNode *parse_variable(Parser *parser) {
             has_initializer = 1;
         }
 
+        if (is_const && !has_initializer) {
+            parser_report_error(parser, parser_peek(parser),
+                                "constante exige inicialização com '='");
+            ast_node_destroy(variable);
+            return NULL;
+        }
+
         if (has_initializer) {
             if (parser_has_line_break(parser)) {
                 parser_report_error(parser, &eq_tok,
@@ -802,8 +839,10 @@ ASTNode *parse_variable(Parser *parser) {
             }
         }
     } else {
-        parser_report_error(parser, parser_peek(parser),
-                            "esperado ':' ou ':=' depois do nome da variável");
+        parser_report_error(
+            parser, parser_peek(parser),
+            is_const ? "esperado ':' ou ':=' depois do nome da constante"
+                     : "esperado ':' ou ':=' depois do nome da variável");
         ast_node_destroy(variable);
         return NULL;
     }
@@ -1576,6 +1615,129 @@ ASTNode *parse_struct(Parser *parser) {
     return struct_node;
 }
 
+ASTNode *parse_enum(Parser *parser) {
+    if (parser == NULL || !parser_match(parser, TOKEN_KW_ENUM))
+        return NULL;
+
+    const Token *enum_tok = &parser->token_list->items[parser->pos - 1];
+    const Token *name_tok = parser_expect(parser, TOKEN_IDENTIFIER,
+                                          "esperado um nome de enum depois de 'enum'");
+    if (name_tok == NULL)
+        return NULL;
+
+    if (parser_expect(parser, TOKEN_LBRACE,
+                      "esperado '{' para abrir o corpo do enum") == NULL)
+        return NULL;
+
+    ASTList *variants = malloc(sizeof *variants);
+    if (variants == NULL)
+        return NULL;
+    ast_list_init(variants);
+
+    parser->level++;
+    for (;;) {
+        const Token *tok = parser_peek(parser);
+        if (tok == NULL || tok->kind == TOKEN_EOF || tok->kind == TOKEN_RBRACE)
+            break;
+
+        if (tok->kind == TOKEN_ERROR) {
+            parser_report_error(parser, tok,
+                                "token inválido recebido pelo parser");
+            parser_advance(parser);
+            parser_synchronize(parser);
+            continue;
+        }
+
+        size_t start_pos = parser->pos;
+        const Token *vname = parser_expect(parser, TOKEN_IDENTIFIER,
+                                           "esperado nome do valor do enum");
+        ASTNode *val = NULL;
+        int variant_ok = 0;
+
+        if (vname != NULL) {
+            if (parser_match(parser, TOKEN_ASSIGN)) {
+                const Token *eq_tok = &parser->token_list->items[parser->pos - 1];
+                if (parser_has_line_break(parser)) {
+                    parser_report_error(parser, eq_tok,
+                                        "esperado um valor depois de '='");
+                } else {
+                    val = parse_expression(parser);
+                    if (val != NULL)
+                        variant_ok = 1;
+                }
+            } else {
+                variant_ok = 1;
+            }
+        }
+
+        if (variant_ok) {
+            if (!parser_match(parser, TOKEN_SEMICOLON) &&
+                !parser_match(parser, TOKEN_COMMA)) {
+                const Token *next = parser_peek(parser);
+                if (next != NULL && next->kind != TOKEN_EOF &&
+                    next->kind != TOKEN_RBRACE &&
+                    !parser_has_line_break(parser)) {
+                    parser_report_error(parser, next,
+                                        "esperado ';', ',' ou quebra de linha após o valor do enum");
+                    variant_ok = 0;
+                }
+            }
+        }
+
+        if (!variant_ok) {
+            ast_node_destroy(val);
+            if (parser->pos == start_pos) {
+                const Token *cur = parser_peek(parser);
+                if (cur == NULL || cur->kind == TOKEN_EOF ||
+                    cur->kind == TOKEN_RBRACE)
+                    break;
+                parser_advance(parser);
+            }
+            parser_synchronize(parser);
+            continue;
+        }
+
+        SourceSpan end_span = val != NULL ? val->span : span_from_token(vname);
+        ASTNode *variant = new_ast_node(AST_ENUM_VARIANT,
+                                        span_merge(span_from_token(vname),
+                                                   end_span));
+        if (variant == NULL) {
+            ast_node_destroy(val);
+            ast_list_destroy(variants);
+            parser->level--;
+            return NULL;
+        }
+        variant->as.enum_variant.name = *vname;
+        variant->as.enum_variant.value = val;
+
+        if (!ast_list_push(variants, variant)) {
+            ast_node_destroy(variant);
+            ast_list_destroy(variants);
+            parser->level--;
+            return NULL;
+        }
+    }
+    parser->level--;
+
+    const Token *rbrace = parser_expect(parser, TOKEN_RBRACE,
+                                        "esperado '}' para fechar o enum");
+    if (rbrace == NULL) {
+        ast_list_destroy(variants);
+        return NULL;
+    }
+
+    ASTNode *enum_node = new_ast_node(AST_ENUM,
+                                      span_merge(span_from_token(enum_tok),
+                                                 span_from_token(rbrace)));
+    if (enum_node == NULL) {
+        ast_list_destroy(variants);
+        return NULL;
+    }
+    enum_node->as.enum_decl.name = *name_tok;
+    enum_node->as.enum_decl.variants = variants;
+    return enum_node;
+}
+
 ASTNode *parse_extension(Parser *parser) {
     if (parser == NULL || !parser_match(parser, TOKEN_KW_EXTENSION))
         return NULL;
@@ -1670,7 +1832,7 @@ int parse_statement(Parser *parser, ASTNode **out) {
         return 1;
     }
 
-    if (token->kind == TOKEN_KW_VAR) {
+    if (token->kind == TOKEN_KW_VAR || token->kind == TOKEN_KW_LET) {
         ASTNode *var_node = parse_variable(parser);
         if (var_node == NULL)
             return 0;
@@ -1726,11 +1888,13 @@ int parse_statement(Parser *parser, ASTNode **out) {
         return 1;
     }
 
-    if (token->kind == TOKEN_KW_STRUCT || token->kind == TOKEN_KW_EXTENSION ||
-        token->kind == TOKEN_KW_IMPORT) {
+    if (token->kind == TOKEN_KW_STRUCT || token->kind == TOKEN_KW_ENUM ||
+        token->kind == TOKEN_KW_EXTENSION || token->kind == TOKEN_KW_IMPORT) {
         ASTNode *decl = NULL;
         if (token->kind == TOKEN_KW_STRUCT)
             decl = parse_struct(parser);
+        else if (token->kind == TOKEN_KW_ENUM)
+            decl = parse_enum(parser);
         else if (token->kind == TOKEN_KW_EXTENSION)
             decl = parse_extension(parser);
         else
@@ -2077,6 +2241,23 @@ static ASTNode *parse_prefix(Parser *parser) {
             return NULL;
         ident->as.identifier.name = *id_tok;
         return ident;
+    }
+
+    if (token->kind == TOKEN_DOT) {
+        const Token *dot_tok = parser_advance(parser);
+        const Token *member_tok = parser_expect(parser, TOKEN_IDENTIFIER,
+                                                "esperado nome do valor após '.'");
+        if (member_tok == NULL)
+            return NULL;
+        ASTNode *member = new_ast_node(AST_MEMBER,
+                                       span_merge(span_from_token(dot_tok),
+                                                  span_from_token(member_tok)));
+        if (member == NULL)
+            return NULL;
+        member->as.member.object = NULL;
+        member->as.member.op = *dot_tok;
+        member->as.member.member = *member_tok;
+        return member;
     }
 
     parser_report_error(parser, token, "esperada uma expressão");

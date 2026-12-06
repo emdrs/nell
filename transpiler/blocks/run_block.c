@@ -544,8 +544,8 @@ static int run_block_lex(const NamedBlock *self, Lexer *sub_lexer,
         if (item == NULL)
             continue;
         if (item->kind == AST_IMPORT || item->kind == AST_STRUCT ||
-            item->kind == AST_EXTENSION || item->kind == AST_FUNC ||
-            item->kind == AST_CUSTOM) {
+            item->kind == AST_ENUM || item->kind == AST_EXTENSION ||
+            item->kind == AST_FUNC || item->kind == AST_CUSTOM) {
             if (!ast_list_push(&combined_ast, item))
                 ok = 0;
             else

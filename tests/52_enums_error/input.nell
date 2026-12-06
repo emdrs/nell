@@ -1,0 +1,38 @@
+enum Empty {
+}
+
+enum Dup {
+    A
+    A
+}
+
+enum Other {
+    X
+}
+
+enum BadVal {
+    B = 1.5
+}
+
+func bad_scope() -> int {
+    enum Local {
+        L
+    }
+    return 0
+}
+
+func take_dup(v: Dup) -> int {
+    return 0
+}
+
+func main() -> int {
+    var a := .A
+    var n: int = .A
+    var d: Dup = 1
+    var d2: Dup = Other.X
+    var u: Dup = Dup.MISSING
+    var e := Dup
+    if d == Other.X { return 1 }
+    take_dup(Other.X)
+    return 0
+}

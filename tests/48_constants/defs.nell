@@ -1,0 +1,2 @@
+let LIMIT: int = 100
+let SCALE := 2.5

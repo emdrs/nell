@@ -6,16 +6,18 @@
 #include <string.h>
 
 static const Keyword keywords[] = {
-    { "var",      TOKEN_KW_VAR },
-    { "if",       TOKEN_KW_IF },
-    { "else",     TOKEN_KW_ELSE },
-    { "while",    TOKEN_KW_WHILE },
-    { "for",      TOKEN_KW_FOR },
-    { "func",     TOKEN_KW_FUNC },
-    { "return",   TOKEN_KW_RETURN },
+    { "var",       TOKEN_KW_VAR },
+    { "let",       TOKEN_KW_LET },
+    { "if",        TOKEN_KW_IF },
+    { "else",      TOKEN_KW_ELSE },
+    { "while",     TOKEN_KW_WHILE },
+    { "for",       TOKEN_KW_FOR },
+    { "func",      TOKEN_KW_FUNC },
+    { "return",    TOKEN_KW_RETURN },
     { "break",     TOKEN_KW_BREAK },
     { "continue",  TOKEN_KW_CONTINUE },
     { "struct",    TOKEN_KW_STRUCT },
+    { "enum",      TOKEN_KW_ENUM },
     { "extension", TOKEN_KW_EXTENSION },
     { "import",    TOKEN_KW_IMPORT },
     { "as",        TOKEN_KW_AS },
@@ -303,6 +305,7 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_FLOAT:         return "FLOAT";
         case TOKEN_STRING:        return "STRING";
         case TOKEN_KW_VAR:        return "KW_VAR";
+        case TOKEN_KW_LET:        return "KW_LET";
         case TOKEN_KW_IF:         return "KW_IF";
         case TOKEN_KW_ELSE:       return "KW_ELSE";
         case TOKEN_KW_WHILE:      return "KW_WHILE";
@@ -312,6 +315,7 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_KW_BREAK:      return "KW_BREAK";
         case TOKEN_KW_CONTINUE:   return "KW_CONTINUE";
         case TOKEN_KW_STRUCT:     return "KW_STRUCT";
+        case TOKEN_KW_ENUM:       return "KW_ENUM";
         case TOKEN_KW_EXTENSION:  return "KW_EXTENSION";
         case TOKEN_KW_IMPORT:     return "KW_IMPORT";
         case TOKEN_KW_AS:         return "KW_AS";

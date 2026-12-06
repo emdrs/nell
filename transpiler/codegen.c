@@ -340,6 +340,17 @@ static int emit_type_mangled_buf(Codegen *cg, CodegenBuffer *buf,
                 return 0;
             break;
         }
+        case SEMA_TYPE_ENUM: {
+            const char *c_prefix = NULL;
+            if (type.name.text == NULL || type.name.length == 0)
+                return 0;
+            if (type.enum_decl != NULL &&
+                type.enum_decl->kind == AST_ENUM)
+                c_prefix = type.enum_decl->as.enum_decl.c_prefix;
+            if (!emit_prefixed_token_buf(cg, buf, c_prefix, type.name))
+                return 0;
+            break;
+        }
         case SEMA_TYPE_UNRESOLVED:
         case SEMA_TYPE_ERROR:
         default:
@@ -440,6 +451,16 @@ static int emit_type_buf(Codegen *cg, CodegenBuffer *buf, SemaType type) {
                 return 0;
             if (type.struct_decl != NULL && type.struct_decl->kind == AST_STRUCT)
                 c_prefix = type.struct_decl->as.struct_decl.c_prefix;
+            if (!emit_prefixed_token_buf(cg, buf, c_prefix, type.name))
+                return 0;
+            break;
+        }
+        case SEMA_TYPE_ENUM: {
+            const char *c_prefix = NULL;
+            if (type.name.text == NULL || type.name.length == 0)
+                return 0;
+            if (type.enum_decl != NULL && type.enum_decl->kind == AST_ENUM)
+                c_prefix = type.enum_decl->as.enum_decl.c_prefix;
             if (!emit_prefixed_token_buf(cg, buf, c_prefix, type.name))
                 return 0;
             break;
@@ -777,6 +798,17 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
                     return emit_prefixed_token_buf(cg, &cg->body,
                                                    decl->as.variable.c_prefix,
                                                    decl->as.variable.name);
+                }
+                if (decl->kind == AST_ENUM_VARIANT &&
+                    decl->as.enum_variant.owner_enum != NULL &&
+                    decl->as.enum_variant.owner_enum->kind == AST_ENUM) {
+                    const ASTNode *en = decl->as.enum_variant.owner_enum;
+                    return emit_prefixed_token_buf(cg, &cg->body,
+                                                   en->as.enum_decl.c_prefix,
+                                                   en->as.enum_decl.name) &&
+                           buf_append_char(cg, &cg->body, '_') &&
+                           emit_token_buf(cg, &cg->body,
+                                          decl->as.enum_variant.name);
                 }
             }
             if (!codegen_emit_expression(cg, node->as.member.object))
@@ -1136,6 +1168,9 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
 
             if (!codegen_write_indent(cg))
                 return 0;
+            if (node->as.variable.is_const && type.pointer_level == 0 &&
+                !codegen_write(cg, "const "))
+                return 0;
             if (!codegen_emit_type(cg, type)) {
                 if (!cg->oom) {
                     codegen_report_error(cg, node->span,
@@ -1144,6 +1179,9 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
                 return 0;
             }
             if (type.pointer_level == 0 && !buf_append_char(cg, &cg->body, ' '))
+                return 0;
+            if (node->as.variable.is_const && type.pointer_level > 0 &&
+                !codegen_write(cg, "const "))
                 return 0;
             if (!emit_prefixed_token_buf(cg, &cg->body,
                                          node->as.variable.c_prefix, name))
@@ -1193,6 +1231,7 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
         case AST_STRUCT:
             return emit_struct(cg, node);
 
+        case AST_ENUM:
         case AST_EXTENSION:
         case AST_IMPORT:
             return 1;
@@ -1276,6 +1315,72 @@ static int emit_forward_typedef_if_named(Codegen *cg, SemaType t,
            buf_append(cg, &cg->header, ";\n");
 }
 
+static int emit_enum(Codegen *cg, const ASTNode *node) {
+    if (cg == NULL || node == NULL || node->kind != AST_ENUM)
+        return 0;
+    if (node->as.enum_decl.duplicate)
+        return 1;
+
+    Token name = node->as.enum_decl.name;
+    const char *c_prefix = node->as.enum_decl.c_prefix;
+    if (!codegen_write(cg, "typedef enum ") ||
+        !emit_prefixed_token_buf(cg, &cg->body, c_prefix, name) ||
+        !codegen_write(cg, " {\n"))
+        return 0;
+
+    cg->indent++;
+    const ASTList *variants = node->as.enum_decl.variants;
+    if (variants != NULL) {
+        for (size_t i = 0; i < variants->size; i++) {
+            const ASTNode *v = variants->items[i];
+            if (v == NULL || v->kind != AST_ENUM_VARIANT)
+                continue;
+            if (!codegen_write_indent(cg) ||
+                !emit_prefixed_token_buf(cg, &cg->body, c_prefix, name) ||
+                !buf_append_char(cg, &cg->body, '_') ||
+                !emit_token(cg, v->as.enum_variant.name)) {
+                cg->indent--;
+                return 0;
+            }
+            if (v->as.enum_variant.value != NULL) {
+                if (!codegen_write(cg, " = ") ||
+                    !codegen_emit_expression(cg, v->as.enum_variant.value)) {
+                    cg->indent--;
+                    return 0;
+                }
+            }
+            if (!codegen_write(cg, i + 1 < variants->size ? ",\n" : "\n")) {
+                cg->indent--;
+                return 0;
+            }
+        }
+    }
+    cg->indent--;
+
+    return codegen_write(cg, "} ") &&
+           emit_prefixed_token_buf(cg, &cg->body, c_prefix, name) &&
+           codegen_write(cg, ";\n");
+}
+
+static int emit_enum_to_header(Codegen *cg, const ASTNode *node) {
+    if (cg == NULL || node == NULL || node->kind != AST_ENUM)
+        return 0;
+    if (node->as.enum_decl.duplicate)
+        return 1;
+
+    CodegenBuffer saved_body = cg->body;
+    unsigned int saved_indent = cg->indent;
+    cg->body = cg->header;
+    cg->indent = 0;
+
+    int ok = emit_enum(cg, node);
+
+    cg->header = cg->body;
+    cg->body = saved_body;
+    cg->indent = saved_indent;
+    return ok;
+}
+
 int codegen_generate_modules(Codegen *cg, const CodegenModuleUnit *units,
                              size_t count) {
     if (cg == NULL || (count > 0 && units == NULL))
@@ -1292,6 +1397,19 @@ int codegen_generate_modules(Codegen *cg, const CodegenModuleUnit *units,
     const DiagnosticSource *orig_source = cg->source;
     const ASTNode *emitted_typedefs[256];
     size_t emitted_typedef_count = 0;
+
+    for (size_t u = 0; u < count && !cg->oom && !cg->has_error; u++) {
+        const ASTList *program = units[u].ast;
+        cg->source = units[u].source;
+        for (size_t i = 0; program != NULL && i < program->size &&
+                           !cg->oom && !cg->has_error; i++) {
+            const ASTNode *node = program->items[i];
+            if (node != NULL && node->kind == AST_ENUM) {
+                if (!emit_enum_to_header(cg, node))
+                    break;
+            }
+        }
+    }
 
     for (size_t u = 0; u < count && !cg->oom && !cg->has_error; u++) {
         const ASTList *program = units[u].ast;
