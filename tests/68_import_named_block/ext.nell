@@ -1,0 +1,8 @@
+#run {
+    func emit_hello(self: NamedBlock *, cg: Codegen *, node: ASTNode *) -> int {
+        if codegen_write_indent(cg) == 0 { return 0 }
+        return codegen_write(cg, "ok = 1;\n")
+    }
+
+    api.add_named_block("hello_block", 0, 0, 0, emit_hello)
+}

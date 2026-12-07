@@ -384,6 +384,129 @@ static int load_module_recursive(ModuleLoader *loader,
                                  int is_root,
                                  Module **out_mod);
 
+static void skip_leading_trivia(const char *code, size_t len, size_t *pos) {
+    while (*pos < len) {
+        char c = code[*pos];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ';') {
+            (*pos)++;
+            continue;
+        }
+        if (c == '/' && *pos + 1 < len && code[*pos + 1] == '/') {
+            *pos += 2;
+            while (*pos < len && code[*pos] != '\n')
+                (*pos)++;
+            continue;
+        }
+        if (c == '/' && *pos + 1 < len && code[*pos + 1] == '*') {
+            *pos += 2;
+            while (*pos + 1 < len &&
+                   !(code[*pos] == '*' && code[*pos + 1] == '/'))
+                (*pos)++;
+            if (*pos + 1 < len)
+                *pos += 2;
+            else
+                *pos = len;
+            continue;
+        }
+        break;
+    }
+}
+
+static int is_mod_ident_start(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+static int is_mod_ident_part(char c) {
+    return is_mod_ident_start(c) || (c >= '0' && c <= '9');
+}
+
+static void preload_leading_imports(ModuleLoader *loader,
+                                    const char *importer_path,
+                                    const char *code,
+                                    size_t code_len) {
+    if (loader == NULL || code == NULL)
+        return;
+
+    size_t pos = 0;
+    size_t brace_depth = 0;
+    while (pos < code_len && !loader->has_error && !loader->oom) {
+        skip_leading_trivia(code, code_len, &pos);
+        if (pos >= code_len)
+            break;
+
+        char c = code[pos];
+        if (c == '"' || c == '\'') {
+            char q = c;
+            pos++;
+            while (pos < code_len && code[pos] != '\n') {
+                if (code[pos] == '\\' && pos + 1 < code_len) {
+                    pos += 2;
+                    continue;
+                }
+                if (code[pos++] == q)
+                    break;
+            }
+            continue;
+        }
+        if (c == '{') {
+            brace_depth++;
+            pos++;
+            continue;
+        }
+        if (c == '}') {
+            if (brace_depth > 0)
+                brace_depth--;
+            pos++;
+            continue;
+        }
+
+        if (brace_depth == 0 && pos + 6 <= code_len &&
+            memcmp(code + pos, "import", 6) == 0 &&
+            (pos + 6 == code_len || !is_mod_ident_part(code[pos + 6])) &&
+            (pos == 0 || !is_mod_ident_part(code[pos - 1]))) {
+            pos += 6;
+            skip_leading_trivia(code, code_len, &pos);
+            if (pos >= code_len || code[pos] != '"')
+                continue;
+
+            pos++;
+            size_t str_start = pos;
+            while (pos < code_len && code[pos] != '"' && code[pos] != '\n') {
+                if (code[pos] == '\\' && pos + 1 < code_len)
+                    pos += 2;
+                else
+                    pos++;
+            }
+            if (pos >= code_len || code[pos] != '"')
+                continue;
+
+            size_t raw_len = pos - str_start;
+            pos++;
+
+            if (raw_len > 0 && raw_len < 4096) {
+                char raw[4096];
+                memcpy(raw, code + str_start, raw_len);
+                raw[raw_len] = '\0';
+
+                char target_path[4096];
+                if (resolve_import_path(loader, importer_path, raw,
+                                        target_path, sizeof target_path) &&
+                    find_module_by_path(loader, target_path) == NULL) {
+                    load_module_recursive(loader, target_path, 0, NULL);
+                }
+            }
+            continue;
+        }
+
+        if (is_mod_ident_start(c)) {
+            while (pos < code_len && is_mod_ident_part(code[pos]))
+                pos++;
+        } else {
+            pos++;
+        }
+    }
+}
+
 int module_loader_load_imports_for_ast(ModuleLoader *loader,
                                        const char *importer_path,
                                        const DiagnosticSource *source,
@@ -499,6 +622,11 @@ static int load_module_recursive(ModuleLoader *loader,
 
     if (out_mod != NULL)
         *out_mod = mod;
+
+    preload_leading_imports(loader, mod->canonical_path,
+                            mod->source_code, code_len);
+    if (loader->has_error || loader->oom)
+        return 0;
 
     Lexer lexer;
     lexer_init(&lexer, &mod->source, loader->diagnostics, loader->api);

@@ -1,0 +1,8 @@
+import "ext.nell"
+
+func main() -> int {
+    var ok: int = 0
+    #hello_block { }
+    if ok != 1 { return 1 }
+    return 0
+}

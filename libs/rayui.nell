@@ -1,0 +1,1280 @@
+import "raylib"
+
+#C {
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+
+static inline void _rayui_append_str(char *buf, size_t cap, const char *s) {
+    if (buf == NULL || cap == 0 || s == NULL)
+        return;
+    size_t len = strlen(buf);
+    if (len + 1 >= cap)
+        return;
+    size_t avail = cap - len - 1;
+    size_t slen = strlen(s);
+    if (slen > avail)
+        slen = avail;
+    memcpy(buf + len, s, slen);
+    buf[len + slen] = '\0';
+}
+
+static inline void _rayui_append_int(char *buf, size_t cap, long long v) {
+    char tmp[64];
+    snprintf(tmp, sizeof tmp, "%lld", v);
+    _rayui_append_str(buf, cap, tmp);
+}
+
+static inline void _rayui_append_uint(char *buf, size_t cap, unsigned long long v) {
+    char tmp[64];
+    snprintf(tmp, sizeof tmp, "%llu", v);
+    _rayui_append_str(buf, cap, tmp);
+}
+
+static inline void _rayui_append_float(char *buf, size_t cap, double v) {
+    char tmp[64];
+    snprintf(tmp, sizeof tmp, "%.2f", v);
+    _rayui_append_str(buf, cap, tmp);
+}
+
+static inline void _rayui_append_bool(char *buf, size_t cap, _Bool v) {
+    _rayui_append_str(buf, cap, v ? "true" : "false");
+}
+
+#define _RAYUI_APPEND(buf, cap, val) _Generic((val), \
+    _Bool: _rayui_append_bool, \
+    char: _rayui_append_int, \
+    signed char: _rayui_append_int, \
+    unsigned char: _rayui_append_uint, \
+    short: _rayui_append_int, \
+    unsigned short: _rayui_append_uint, \
+    int: _rayui_append_int, \
+    unsigned int: _rayui_append_uint, \
+    long: _rayui_append_int, \
+    unsigned long: _rayui_append_uint, \
+    long long: _rayui_append_int, \
+    unsigned long long: _rayui_append_uint, \
+    float: _rayui_append_float, \
+    double: _rayui_append_float, \
+    char *: _rayui_append_str, \
+    const char *: _rayui_append_str \
+)((buf), (cap), (val))
+
+#define _RAYUI_MAX_NODES 64
+#define _RAYUI_MAX_CHILDREN 32
+#define _RAYUI_TEXT_CAP 128
+
+typedef enum {
+    _RAYUI_VSTACK = 0,
+    _RAYUI_HSTACK,
+    _RAYUI_TEXT,
+    _RAYUI_SPACER
+} _RayUINodeKind;
+
+typedef enum {
+    _RAYUI_ALIGN_CENTER = 0,
+    _RAYUI_ALIGN_START,
+    _RAYUI_ALIGN_END
+} _RayUIAlign;
+
+typedef struct {
+    _RayUINodeKind kind;
+    int children[_RAYUI_MAX_CHILDREN];
+    int child_count;
+    char text[_RAYUI_TEXT_CAP];
+    int font_size;
+    int has_font_size;
+    int has_color;
+    Color color;
+    int has_bg;
+    Color bg_color;
+    float padding;
+    float spacing;
+    float fixed_w;
+    float fixed_h;
+    int has_bounds;
+    Rectangle bounds;
+    _RayUIAlign align;
+    int flex_w;
+    int flex_h;
+    float min_w;
+    float min_h;
+    float x;
+    float y;
+    float w;
+    float h;
+} _RayUINode;
+
+typedef struct {
+    int root;
+    int count;
+    _RayUINode nodes[_RAYUI_MAX_NODES];
+} _RayUICache;
+
+static inline void _rayui_cache_reset(_RayUICache *c) {
+    c->root = -1;
+    c->count = 0;
+}
+
+static inline int _rayui_add_node(_RayUICache *c, int parent, _RayUINodeKind kind) {
+    if (c == NULL || c->count >= _RAYUI_MAX_NODES)
+        return -1;
+    int idx = c->count++;
+    _RayUINode *n = &c->nodes[idx];
+    memset(n, 0, sizeof *n);
+    n->kind = kind;
+    n->align = _RAYUI_ALIGN_CENTER;
+    n->spacing = (kind == _RAYUI_VSTACK || kind == _RAYUI_HSTACK) ? 8.0f : 0.0f;
+    if (parent >= 0 && parent < c->count) {
+        _RayUINode *p = &c->nodes[parent];
+        if (p->child_count < _RAYUI_MAX_CHILDREN)
+            p->children[p->child_count++] = idx;
+    } else if (c->root < 0) {
+        c->root = idx;
+    }
+    return idx;
+}
+
+static inline void _rayui_measure(_RayUICache *c, int idx, int inherited_font,
+                                  Color inherited_color) {
+    if (c == NULL || idx < 0 || idx >= c->count)
+        return;
+    _RayUINode *n = &c->nodes[idx];
+    int effective_font = n->has_font_size ? n->font_size : inherited_font;
+    Color effective_color = n->has_color ? n->color : inherited_color;
+    n->font_size = effective_font;
+    n->color = effective_color;
+
+    if (n->kind == _RAYUI_SPACER) {
+        n->flex_w = 1;
+        n->flex_h = 1;
+        n->min_w = n->fixed_w;
+        n->min_h = n->fixed_h;
+        return;
+    }
+
+    if (n->kind == _RAYUI_TEXT) {
+        float tw = (float)MeasureText(n->text, effective_font);
+        float th = (float)effective_font;
+        n->min_w = (n->fixed_w > 0.0f ? n->fixed_w : tw) + n->padding * 2.0f;
+        n->min_h = (n->fixed_h > 0.0f ? n->fixed_h : th) + n->padding * 2.0f;
+        return;
+    }
+
+    float total_main = 0.0f;
+    float max_cross = 0.0f;
+    int is_v = (n->kind == _RAYUI_VSTACK);
+    n->flex_w = 0;
+    n->flex_h = 0;
+
+    for (int i = 0; i < n->child_count; i++) {
+        int ci = n->children[i];
+        _rayui_measure(c, ci, effective_font, effective_color);
+        _RayUINode *ch = &c->nodes[ci];
+        if (ch->kind == _RAYUI_SPACER) {
+            ch->flex_w = is_v ? 0 : 1;
+            ch->flex_h = is_v ? 1 : 0;
+        }
+        if (ch->flex_w)
+            n->flex_w = 1;
+        if (ch->flex_h)
+            n->flex_h = 1;
+        if (is_v) {
+            total_main += ch->min_h;
+            if (ch->min_w > max_cross)
+                max_cross = ch->min_w;
+        } else {
+            total_main += ch->min_w;
+            if (ch->min_h > max_cross)
+                max_cross = ch->min_h;
+        }
+    }
+
+    if (n->child_count > 1)
+        total_main += n->spacing * (float)(n->child_count - 1);
+
+    float content_w = (is_v ? max_cross : total_main) + n->padding * 2.0f;
+    float content_h = (is_v ? total_main : max_cross) + n->padding * 2.0f;
+    n->min_w = n->fixed_w > 0.0f ? n->fixed_w : content_w;
+    n->min_h = n->fixed_h > 0.0f ? n->fixed_h : content_h;
+}
+
+static inline void _rayui_layout(_RayUICache *c, int idx,
+                                 float x, float y, float w, float h) {
+    if (c == NULL || idx < 0 || idx >= c->count)
+        return;
+    _RayUINode *n = &c->nodes[idx];
+    n->x = x;
+    n->y = y;
+    n->w = w;
+    n->h = h;
+
+    if (n->kind != _RAYUI_VSTACK && n->kind != _RAYUI_HSTACK)
+        return;
+    if (n->child_count == 0)
+        return;
+
+    float inner_x = x + n->padding;
+    float inner_y = y + n->padding;
+    float inner_w = w - n->padding * 2.0f;
+    float inner_h = h - n->padding * 2.0f;
+    if (inner_w < 0.0f) inner_w = 0.0f;
+    if (inner_h < 0.0f) inner_h = 0.0f;
+
+    int is_v = (n->kind == _RAYUI_VSTACK);
+    float fixed_main = 0.0f;
+    int flex_count = 0;
+
+    for (int i = 0; i < n->child_count; i++) {
+        const _RayUINode *ch = &c->nodes[n->children[i]];
+        if (is_v) {
+            if (ch->fixed_h <= 0.0f && ch->flex_h)
+                flex_count++;
+            else
+                fixed_main += ch->min_h;
+        } else {
+            if (ch->fixed_w <= 0.0f && ch->flex_w)
+                flex_count++;
+            else
+                fixed_main += ch->min_w;
+        }
+    }
+    if (n->child_count > 1)
+        fixed_main += n->spacing * (float)(n->child_count - 1);
+
+    float avail_main = is_v ? inner_h : inner_w;
+    float extra = avail_main - fixed_main;
+    if (extra < 0.0f)
+        extra = 0.0f;
+    float flex_main = flex_count > 0 ? (extra / (float)flex_count) : 0.0f;
+
+    float cursor = is_v ? inner_y : inner_x;
+    if (flex_count == 0) {
+        if (n->align == _RAYUI_ALIGN_CENTER)
+            cursor += extra * 0.5f;
+        else if (n->align == _RAYUI_ALIGN_END)
+            cursor += extra;
+    }
+
+    for (int i = 0; i < n->child_count; i++) {
+        int ci = n->children[i];
+        const _RayUINode *ch = &c->nodes[ci];
+        float cw;
+        float ch_h;
+        float cx;
+        float cy;
+
+        if (is_v) {
+            ch_h = (ch->fixed_h <= 0.0f && ch->flex_h) ? flex_main : ch->min_h;
+            if (ch->fixed_w > 0.0f)
+                cw = ch->fixed_w;
+            else if (ch->flex_w)
+                cw = inner_w;
+            else
+                cw = ch->min_w;
+
+            if (n->align == _RAYUI_ALIGN_START)
+                cx = inner_x;
+            else if (n->align == _RAYUI_ALIGN_END)
+                cx = inner_x + inner_w - cw;
+            else
+                cx = inner_x + (inner_w - cw) * 0.5f;
+
+            cy = cursor;
+            cursor += ch_h + n->spacing;
+        } else {
+            cw = (ch->fixed_w <= 0.0f && ch->flex_w) ? flex_main : ch->min_w;
+            if (ch->fixed_h > 0.0f)
+                ch_h = ch->fixed_h;
+            else if (ch->flex_h)
+                ch_h = inner_h;
+            else
+                ch_h = ch->min_h;
+
+            if (n->align == _RAYUI_ALIGN_START)
+                cy = inner_y;
+            else if (n->align == _RAYUI_ALIGN_END)
+                cy = inner_y + inner_h - ch_h;
+            else
+                cy = inner_y + (inner_h - ch_h) * 0.5f;
+
+            cx = cursor;
+            cursor += cw + n->spacing;
+        }
+
+        _rayui_layout(c, ci, cx, cy, cw, ch_h);
+    }
+}
+
+static inline void _rayui_draw_node(const _RayUICache *c, int idx) {
+    if (c == NULL || idx < 0 || idx >= c->count)
+        return;
+    const _RayUINode *n = &c->nodes[idx];
+
+    if (n->has_bg) {
+        DrawRectangleRec((Rectangle){ n->x, n->y, n->w, n->h }, n->bg_color);
+    }
+
+    if (n->kind == _RAYUI_TEXT) {
+        float tx = n->x + n->padding;
+        float ty = n->y + n->padding;
+        DrawText(n->text, (int)tx, (int)ty, n->font_size, n->color);
+        return;
+    }
+
+    for (int i = 0; i < n->child_count; i++)
+        _rayui_draw_node(c, n->children[i]);
+}
+
+static inline void _rayui_draw_cache(const _RayUICache *c) {
+    if (c == NULL || c->root < 0)
+        return;
+    _rayui_draw_node(c, c->root);
+}
+}
+
+#run {
+    #C {
+    #include <ctype.h>
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <string.h>
+
+    typedef enum {
+        RU_VSTACK = 0,
+        RU_HSTACK,
+        RU_TEXT,
+        RU_SPACER
+    } RUKind;
+
+    typedef enum {
+        RUM_FONT_SIZE = 0,
+        RUM_COLOR,
+        RUM_BACKGROUND,
+        RUM_PADDING,
+        RUM_SPACING,
+        RUM_FRAME,
+        RUM_SIZE,
+        RUM_BOUNDS,
+        RUM_ALIGNMENT
+    } RUModKind;
+
+    typedef struct {
+        int is_interp;
+        char *text;
+    } RUTextPart;
+
+    typedef struct {
+        RUModKind kind;
+        char *arg0;
+        char *arg1;
+    } RUMod;
+
+    typedef struct RUNode {
+        RUKind kind;
+        RUTextPart *parts;
+        size_t part_count;
+        RUMod *mods;
+        size_t mod_count;
+        struct RUNode **children;
+        size_t child_count;
+    } RUNode;
+
+    typedef struct {
+        RUNode *root;
+        char *error_msg;
+        SourceSpan error_span;
+    } RUData;
+
+    typedef struct {
+        const char *src;
+        size_t len;
+        size_t pos;
+        SourceSpan base_span;
+        char *error_msg;
+    } RUParser;
+
+    static unsigned int _rayui_emit_counter = 0;
+
+    static char *ru_dup_n(const char *s, size_t n) {
+        char *out = malloc(n + 1);
+        if (out == NULL)
+            return NULL;
+        if (n > 0)
+            memcpy(out, s, n);
+        out[n] = '\0';
+        return out;
+    }
+
+    static char *ru_trim_dup(const char *s, size_t n) {
+        size_t a = 0;
+        size_t b = n;
+        while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\n' || s[a] == '\r'))
+            a++;
+        while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\n' || s[b - 1] == '\r'))
+            b--;
+        return ru_dup_n(s + a, b - a);
+    }
+
+    static void ru_node_free(RUNode *n) {
+        if (n == NULL)
+            return;
+        for (size_t i = 0; i < n->part_count; i++)
+            free(n->parts[i].text);
+        free(n->parts);
+        for (size_t i = 0; i < n->mod_count; i++) {
+            free(n->mods[i].arg0);
+            free(n->mods[i].arg1);
+        }
+        free(n->mods);
+        for (size_t i = 0; i < n->child_count; i++)
+            ru_node_free(n->children[i]);
+        free(n->children);
+        free(n);
+    }
+
+    static void ru_skip_ws(RUParser *p) {
+        while (p->pos < p->len) {
+            char c = p->src[p->pos];
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ';') {
+                p->pos++;
+                continue;
+            }
+            if (c == '/' && p->pos + 1 < p->len && p->src[p->pos + 1] == '/') {
+                p->pos += 2;
+                while (p->pos < p->len && p->src[p->pos] != '\n')
+                    p->pos++;
+                continue;
+            }
+            if (c == '/' && p->pos + 1 < p->len && p->src[p->pos + 1] == '*') {
+                p->pos += 2;
+                while (p->pos + 1 < p->len &&
+                       !(p->src[p->pos] == '*' && p->src[p->pos + 1] == '/'))
+                    p->pos++;
+                p->pos = (p->pos + 1 < p->len) ? (p->pos + 2) : p->len;
+                continue;
+            }
+            break;
+        }
+    }
+
+    static void ru_set_error(RUParser *p, const char *msg) {
+        if (p->error_msg == NULL)
+            p->error_msg = ru_dup_n(msg, strlen(msg));
+    }
+
+    static int ru_is_ident_start(char c) {
+        return isalpha((unsigned char)c) || c == '_';
+    }
+
+    static int ru_is_ident_part(char c) {
+        return isalnum((unsigned char)c) || c == '_';
+    }
+
+    static char *ru_read_ident(RUParser *p) {
+        ru_skip_ws(p);
+        if (p->pos >= p->len || !ru_is_ident_start(p->src[p->pos]))
+            return NULL;
+        size_t start = p->pos;
+        while (p->pos < p->len && ru_is_ident_part(p->src[p->pos]))
+            p->pos++;
+        return ru_dup_n(p->src + start, p->pos - start);
+    }
+
+    static char *ru_read_paren_arg(RUParser *p, int stop_at_comma) {
+        size_t start = p->pos;
+        size_t depth = 0;
+        while (p->pos < p->len) {
+            char c = p->src[p->pos];
+            if (c == '"' || c == '\'') {
+                char q = c;
+                p->pos++;
+                while (p->pos < p->len && p->src[p->pos] != '\n') {
+                    if (p->src[p->pos] == '\\' && p->pos + 1 < p->len) {
+                        p->pos += 2;
+                        continue;
+                    }
+                    char ch = p->src[p->pos++];
+                    if (ch == q)
+                        break;
+                }
+                continue;
+            }
+            if (c == '(' || c == '[' || c == '{') {
+                depth++;
+                p->pos++;
+                continue;
+            }
+            if (c == ')') {
+                if (depth == 0)
+                    break;
+                depth--;
+                p->pos++;
+                continue;
+            }
+            if (c == ']' || c == '}') {
+                if (depth > 0)
+                    depth--;
+                p->pos++;
+                continue;
+            }
+            if (stop_at_comma && depth == 0 && c == ',')
+                break;
+            p->pos++;
+        }
+        return ru_trim_dup(p->src + start, p->pos - start);
+    }
+
+    static int ru_add_mod(RUNode *n, RUModKind kind, char *a0, char *a1) {
+        RUMod *next = realloc(n->mods, (n->mod_count + 1) * sizeof *next);
+        if (next == NULL)
+            return 0;
+        n->mods = next;
+        n->mods[n->mod_count].kind = kind;
+        n->mods[n->mod_count].arg0 = a0;
+        n->mods[n->mod_count].arg1 = a1;
+        n->mod_count++;
+        return 1;
+    }
+
+    static int ru_add_child(RUNode *parent, RUNode *child) {
+        RUNode **next = realloc(parent->children, (parent->child_count + 1) * sizeof *next);
+        if (next == NULL)
+            return 0;
+        parent->children = next;
+        parent->children[parent->child_count++] = child;
+        return 1;
+    }
+
+    static int ru_add_part(RUNode *n, int is_interp, char *text) {
+        RUTextPart *next = realloc(n->parts, (n->part_count + 1) * sizeof *next);
+        if (next == NULL)
+            return 0;
+        n->parts = next;
+        n->parts[n->part_count].is_interp = is_interp;
+        n->parts[n->part_count].text = text;
+        n->part_count++;
+        return 1;
+    }
+
+    static int ru_parse_text_literal(RUParser *p, RUNode *n) {
+        ru_skip_ws(p);
+        if (p->pos >= p->len || p->src[p->pos] != '"') {
+            ru_set_error(p, "esperada string entre aspas em 'Text(...)'");
+            return 0;
+        }
+        p->pos++; /* '"' */
+
+        size_t lit_buf_cap = 64;
+        size_t lit_buf_len = 0;
+        char *lit_buf = malloc(lit_buf_cap);
+        if (lit_buf == NULL)
+            return 0;
+
+        while (p->pos < p->len) {
+            char c = p->src[p->pos];
+            if (c == '"') {
+                p->pos++;
+                break;
+            }
+            if (c == '\n') {
+                free(lit_buf);
+                ru_set_error(p, "string não fechada em 'Text(...)'");
+                return 0;
+            }
+            if (c == '\\' && p->pos + 1 < p->len && p->src[p->pos + 1] == '(') {
+                if (lit_buf_len > 0) {
+                    char *chunk = ru_dup_n(lit_buf, lit_buf_len);
+                    if (chunk == NULL || !ru_add_part(n, 0, chunk)) {
+                        free(chunk);
+                        free(lit_buf);
+                        return 0;
+                    }
+                    lit_buf_len = 0;
+                }
+                p->pos += 2; /* '\(' */
+                size_t expr_start = p->pos;
+                size_t depth = 1;
+                while (p->pos < p->len && depth > 0) {
+                    char ec = p->src[p->pos];
+                    if (ec == '"' || ec == '\'') {
+                        char q = ec;
+                        p->pos++;
+                        while (p->pos < p->len && p->src[p->pos] != '\n') {
+                            if (p->src[p->pos] == '\\' && p->pos + 1 < p->len) {
+                                p->pos += 2;
+                                continue;
+                            }
+                            if (p->src[p->pos++] == q)
+                                break;
+                        }
+                        continue;
+                    }
+                    if (ec == '(') depth++;
+                    else if (ec == ')') depth--;
+                    if (depth > 0)
+                        p->pos++;
+                }
+                if (depth != 0) {
+                    free(lit_buf);
+                    ru_set_error(p, "interpolação '\\(...)' sem ')' de fechamento");
+                    return 0;
+                }
+                char *expr = ru_trim_dup(p->src + expr_start, p->pos - expr_start);
+                p->pos++; /* ')' */
+                if (expr == NULL || expr[0] == '\0') {
+                    free(expr);
+                    free(lit_buf);
+                    ru_set_error(p, "expressão vazia dentro de '\\(...)'");
+                    return 0;
+                }
+                if (!ru_add_part(n, 1, expr)) {
+                    free(expr);
+                    free(lit_buf);
+                    return 0;
+                }
+                continue;
+            }
+
+            size_t add = 1;
+            if (c == '\\' && p->pos + 1 < p->len)
+                add = 2;
+            if (lit_buf_len + add + 1 > lit_buf_cap) {
+                lit_buf_cap *= 2;
+                char *nb = realloc(lit_buf, lit_buf_cap);
+                if (nb == NULL) {
+                    free(lit_buf);
+                    return 0;
+                }
+                lit_buf = nb;
+            }
+            memcpy(lit_buf + lit_buf_len, p->src + p->pos, add);
+            lit_buf_len += add;
+            p->pos += add;
+        }
+
+        if (lit_buf_len > 0) {
+            char *chunk = ru_dup_n(lit_buf, lit_buf_len);
+            if (chunk == NULL || !ru_add_part(n, 0, chunk)) {
+                free(chunk);
+                free(lit_buf);
+                return 0;
+            }
+        }
+        free(lit_buf);
+        return 1;
+    }
+
+    static RUNode *ru_parse_view(RUParser *p);
+
+    static int ru_parse_modifiers(RUParser *p, RUNode *n) {
+        for (;;) {
+            ru_skip_ws(p);
+            if (p->pos >= p->len || p->src[p->pos] != '.')
+                break;
+            p->pos++; /* '.' */
+
+            char *mname = ru_read_ident(p);
+            if (mname == NULL) {
+                ru_set_error(p, "esperado nome do modifier após '.' em '#RayUI'");
+                return 0;
+            }
+
+            ru_skip_ws(p);
+            if (p->pos >= p->len || p->src[p->pos] != '(') {
+                free(mname);
+                ru_set_error(p, "esperado '(' após o modifier em '#RayUI'");
+                return 0;
+            }
+            p->pos++; /* '(' */
+
+            char *a0 = NULL;
+            char *a1 = NULL;
+            RUModKind mk = RUM_PADDING;
+
+            if (strcmp(mname, "fontSize") == 0) {
+                mk = RUM_FONT_SIZE;
+                a0 = ru_read_paren_arg(p, 0);
+            } else if (strcmp(mname, "color") == 0) {
+                mk = RUM_COLOR;
+                a0 = ru_read_paren_arg(p, 0);
+            } else if (strcmp(mname, "background") == 0) {
+                mk = RUM_BACKGROUND;
+                a0 = ru_read_paren_arg(p, 0);
+            } else if (strcmp(mname, "padding") == 0) {
+                mk = RUM_PADDING;
+                a0 = ru_read_paren_arg(p, 0);
+            } else if (strcmp(mname, "spacing") == 0) {
+                mk = RUM_SPACING;
+                a0 = ru_read_paren_arg(p, 0);
+            } else if (strcmp(mname, "size") == 0) {
+                mk = RUM_SIZE;
+                a0 = ru_read_paren_arg(p, 0);
+            } else if (strcmp(mname, "bounds") == 0) {
+                mk = RUM_BOUNDS;
+                a0 = ru_read_paren_arg(p, 0);
+            } else if (strcmp(mname, "alignment") == 0) {
+                mk = RUM_ALIGNMENT;
+                a0 = ru_read_paren_arg(p, 0);
+            } else if (strcmp(mname, "frame") == 0) {
+                mk = RUM_FRAME;
+                a0 = ru_read_paren_arg(p, 1);
+                ru_skip_ws(p);
+                if (p->pos < p->len && p->src[p->pos] == ',') {
+                    p->pos++;
+                    a1 = ru_read_paren_arg(p, 0);
+                }
+            } else {
+                free(mname);
+                free(a0);
+                ru_set_error(p, "modifier desconhecido em '#RayUI'");
+                return 0;
+            }
+
+            free(mname);
+            ru_skip_ws(p);
+            if (p->pos >= p->len || p->src[p->pos] != ')') {
+                free(a0);
+                free(a1);
+                ru_set_error(p, "esperado ')' ao fechar modifier em '#RayUI'");
+                return 0;
+            }
+            p->pos++; /* ')' */
+
+            if (!ru_add_mod(n, mk, a0, a1)) {
+                free(a0);
+                free(a1);
+                return 0;
+            }
+        }
+        return 1;
+    }
+
+    static RUNode *ru_parse_view(RUParser *p) {
+        char *name = ru_read_ident(p);
+        if (name == NULL) {
+            ru_set_error(p, "esperado componente ('VStack', 'HStack', 'Text' ou 'Spacer') em '#RayUI'");
+            return NULL;
+        }
+
+        RUKind kind;
+        if (strcmp(name, "VStack") == 0)      kind = RU_VSTACK;
+        else if (strcmp(name, "HStack") == 0) kind = RU_HSTACK;
+        else if (strcmp(name, "Text") == 0)   kind = RU_TEXT;
+        else if (strcmp(name, "Spacer") == 0) kind = RU_SPACER;
+        else {
+            free(name);
+            ru_set_error(p, "componente desconhecido em '#RayUI'");
+            return NULL;
+        }
+        free(name);
+
+        RUNode *n = calloc(1, sizeof *n);
+        if (n == NULL)
+            return NULL;
+        n->kind = kind;
+
+        ru_skip_ws(p);
+        if (kind == RU_TEXT) {
+            if (p->pos >= p->len || p->src[p->pos] != '(') {
+                ru_set_error(p, "esperado '(' depois de 'Text'");
+                ru_node_free(n);
+                return NULL;
+            }
+            p->pos++;
+            if (!ru_parse_text_literal(p, n)) {
+                ru_node_free(n);
+                return NULL;
+            }
+            ru_skip_ws(p);
+            if (p->pos >= p->len || p->src[p->pos] != ')') {
+                ru_set_error(p, "esperado ')' depois do texto de 'Text'");
+                ru_node_free(n);
+                return NULL;
+            }
+            p->pos++;
+        } else if (kind == RU_SPACER) {
+            if (p->pos < p->len && p->src[p->pos] == '(') {
+                p->pos++;
+                ru_skip_ws(p);
+                if (p->pos >= p->len || p->src[p->pos] != ')') {
+                    ru_set_error(p, "'Spacer()' não aceita argumentos");
+                    ru_node_free(n);
+                    return NULL;
+                }
+                p->pos++;
+            }
+        } else {
+            if (p->pos < p->len && p->src[p->pos] == '(') {
+                p->pos++;
+                char *sp = ru_read_paren_arg(p, 0);
+                ru_skip_ws(p);
+                if (p->pos >= p->len || p->src[p->pos] != ')') {
+                    free(sp);
+                    ru_set_error(p, "esperado ')' após argumentos do stack");
+                    ru_node_free(n);
+                    return NULL;
+                }
+                p->pos++;
+                if (sp != NULL && sp[0] != '\0') {
+                    if (!ru_add_mod(n, RUM_SPACING, sp, NULL)) {
+                        free(sp);
+                        ru_node_free(n);
+                        return NULL;
+                    }
+                } else {
+                    free(sp);
+                }
+                ru_skip_ws(p);
+            }
+            if (p->pos >= p->len || p->src[p->pos] != '{') {
+                ru_set_error(p, "esperado '{' para abrir o corpo do stack em '#RayUI'");
+                ru_node_free(n);
+                return NULL;
+            }
+            p->pos++; /* '{' */
+            for (;;) {
+                ru_skip_ws(p);
+                if (p->pos >= p->len) {
+                    ru_set_error(p, "esperado '}' para fechar o stack em '#RayUI'");
+                    ru_node_free(n);
+                    return NULL;
+                }
+                if (p->src[p->pos] == '}') {
+                    p->pos++;
+                    break;
+                }
+                RUNode *child = ru_parse_view(p);
+                if (child == NULL || !ru_add_child(n, child)) {
+                    ru_node_free(child);
+                    ru_node_free(n);
+                    return NULL;
+                }
+            }
+        }
+
+        if (!ru_parse_modifiers(p, n)) {
+            ru_node_free(n);
+            return NULL;
+        }
+        return n;
+    }
+
+    static int _rayui_lex(const NamedBlock *self, Lexer *sub_lexer,
+                          TokenList **out) {
+        if (self == NULL || sub_lexer == NULL || out == NULL)
+            return 0;
+        *out = NULL;
+        TokenList *list = malloc(sizeof *list);
+        if (list == NULL)
+            return 0;
+        token_list_init(list);
+
+        Token tok = {0};
+        tok.kind = TOKEN_USER_BASE;
+        tok.text = sub_lexer->source + sub_lexer->pos;
+        tok.length = sub_lexer->length - sub_lexer->pos;
+        tok.offset = sub_lexer->pos;
+        tok.line = sub_lexer->line;
+        tok.column = sub_lexer->column;
+        tok.block = self;
+        tok.token_list = NULL;
+
+        if (!token_list_push(list, tok)) {
+            token_list_free(list);
+            free(list);
+            return 0;
+        }
+        *out = list;
+        return 1;
+    }
+
+    static int _rayui_parse(const NamedBlock *self, const TokenList *tokens,
+                            NellAPI *host, ASTNode **out) {
+        (void)host;
+        if (out == NULL)
+            return 0;
+        *out = NULL;
+
+        ASTNode *ast = ast_node_create(AST_CUSTOM);
+        if (ast == NULL)
+            return 0;
+
+        RUData *data = calloc(1, sizeof *data);
+        if (data == NULL) {
+            ast_node_destroy(ast);
+            return 0;
+        }
+
+        const char *src = "";
+        size_t len = 0;
+        if (tokens != NULL && tokens->size > 0 && tokens->items[0].text != NULL) {
+            src = tokens->items[0].text;
+            len = tokens->items[0].length;
+            ast->span = span_from_token(&tokens->items[0]);
+        }
+        data->error_span = ast->span;
+
+        RUParser p = {0};
+        p.src = src;
+        p.len = len;
+        p.base_span = ast->span;
+
+        RUNode **top_views = NULL;
+        size_t top_count = 0;
+
+        for (;;) {
+            ru_skip_ws(&p);
+            if (p.pos >= p.len)
+                break;
+            RUNode *v = ru_parse_view(&p);
+            if (v == NULL)
+                break;
+            RUNode **next = realloc(top_views, (top_count + 1) * sizeof *next);
+            if (next == NULL) {
+                ru_node_free(v);
+                break;
+            }
+            top_views = next;
+            top_views[top_count++] = v;
+        }
+
+        if (p.error_msg != NULL) {
+            for (size_t i = 0; i < top_count; i++)
+                ru_node_free(top_views[i]);
+            free(top_views);
+            data->error_msg = p.error_msg;
+        } else if (top_count == 0) {
+            data->error_msg = ru_dup_n("bloco '#RayUI' vazio", strlen("bloco '#RayUI' vazio"));
+        } else if (top_count == 1) {
+            data->root = top_views[0];
+            free(top_views);
+        } else {
+            RUNode *implicit_root = calloc(1, sizeof *implicit_root);
+            if (implicit_root != NULL) {
+                implicit_root->kind = RU_VSTACK;
+                implicit_root->children = top_views;
+                implicit_root->child_count = top_count;
+                data->root = implicit_root;
+            } else {
+                for (size_t i = 0; i < top_count; i++)
+                    ru_node_free(top_views[i]);
+                free(top_views);
+            }
+        }
+
+        ast->as.custom.block = self;
+        ast->as.custom.data = data;
+        *out = ast;
+        return 1;
+    }
+
+    static int _rayui_sema(const NamedBlock *self, Sema *sema, ASTNode *node) {
+        (void)self;
+        if (node == NULL)
+            return 1;
+        const RUData *data = (const RUData *)ast_node_get_custom_data(node);
+        if (data != NULL && data->error_msg != NULL) {
+            sema_report_error(sema, data->error_span, "%s", data->error_msg);
+            return 0;
+        }
+        node->resolved_type.kind = SEMA_TYPE_VOID;
+        return 1;
+    }
+
+    static int ru_starts_ident(const char *s, const char *kw) {
+        size_t klen = strlen(kw);
+        return strncmp(s, kw, klen) == 0 && !ru_is_ident_part(s[klen]);
+    }
+
+    static int ru_emit_expr_wrap(Codegen *cg, const char *expr,
+                                 const char *struct_name, const char *macro) {
+        if (expr == NULL || expr[0] == '\0')
+            return 0;
+        char prefix[64];
+        snprintf(prefix, sizeof prefix, "raylib__%s_", struct_name);
+
+        if (expr[0] == '.' && ru_is_ident_start(expr[1])) {
+            return codegen_write(cg, macro) &&
+                   codegen_write(cg, "(") &&
+                   codegen_write(cg, prefix) &&
+                   codegen_write(cg, expr + 1) &&
+                   codegen_write(cg, ")");
+        }
+
+        size_t slen = strlen(struct_name);
+        if (strncmp(expr, struct_name, slen) == 0 && expr[slen] == '.' &&
+            ru_is_ident_start(expr[slen + 1])) {
+            return codegen_write(cg, macro) &&
+                   codegen_write(cg, "(") &&
+                   codegen_write(cg, prefix) &&
+                   codegen_write(cg, expr + slen + 1) &&
+                   codegen_write(cg, ")");
+        }
+
+        if (strncmp(expr, "raylib.", 7) == 0 &&
+            strncmp(expr + 7, struct_name, slen) == 0 &&
+            expr[7 + slen] == '.' &&
+            ru_is_ident_start(expr[8 + slen])) {
+            return codegen_write(cg, macro) &&
+                   codegen_write(cg, "(") &&
+                   codegen_write(cg, prefix) &&
+                   codegen_write(cg, expr + 8 + slen) &&
+                   codegen_write(cg, ")");
+        }
+
+        /* Struct constructor: Color(r, g, b, a), Vector2(x, y), Rectangle(x, y, w, h) */
+        const char *after = expr + slen;
+        if (ru_starts_ident(expr, struct_name)) {
+            while (*after == ' ' || *after == '\t')
+                after++;
+            if (*after == '(') {
+                return codegen_write(cg, macro) &&
+                       codegen_write(cg, "(((raylib__") &&
+                       codegen_write(cg, struct_name) &&
+                       codegen_write(cg, "){ ") &&
+                       codegen_write_n(cg, after + 1, strlen(after + 1) - 1) &&
+                       codegen_write(cg, " }))");
+            }
+        }
+
+        return codegen_write(cg, macro) &&
+               codegen_write(cg, "((") &&
+               codegen_write(cg, expr) &&
+               codegen_write(cg, "))");
+    }
+
+    static int ru_emit_node(Codegen *cg, const RUNode *n, unsigned int cache_id,
+                            int parent_var_idx, int *node_counter) {
+        int my_idx = (*node_counter)++;
+        const char *kstr = "_RAYUI_VSTACK";
+        if (n->kind == RU_HSTACK) kstr = "_RAYUI_HSTACK";
+        else if (n->kind == RU_TEXT) kstr = "_RAYUI_TEXT";
+        else if (n->kind == RU_SPACER) kstr = "_RAYUI_SPACER";
+
+        int needs_var = (n->kind == RU_TEXT || n->mod_count > 0 || n->child_count > 0);
+        if (!codegen_write_indent(cg))
+            return 0;
+        if (needs_var && !codegen_writef(cg, "int _rn_%d = ", my_idx))
+            return 0;
+        if (!codegen_writef(cg, "_rayui_add_node(&_rayui_c_%u, ", cache_id))
+            return 0;
+        if (parent_var_idx < 0) {
+            if (!codegen_write(cg, "-1")) return 0;
+        } else {
+            if (!codegen_writef(cg, "_rn_%d", parent_var_idx)) return 0;
+        }
+        if (!codegen_writef(cg, ", %s);\n", kstr))
+            return 0;
+
+        if (n->kind == RU_TEXT || n->mod_count > 0) {
+            if (!codegen_write_indent(cg) ||
+                !codegen_writef(cg, "if (_rn_%d >= 0) {\n", my_idx))
+                return 0;
+            cg->indent++;
+            if (!codegen_write_indent(cg) ||
+                !codegen_writef(cg, "_RayUINode *_nd = &_rayui_c_%u.nodes[_rn_%d];\n",
+                                cache_id, my_idx))
+                return 0;
+
+            if (n->kind == RU_TEXT) {
+                if (!codegen_write_indent(cg) ||
+                    !codegen_write(cg, "_nd->text[0] = '\\0';\n"))
+                    return 0;
+                for (size_t i = 0; i < n->part_count; i++) {
+                    if (!n->parts[i].is_interp) {
+                        if (!codegen_write_indent(cg) ||
+                            !codegen_write(cg, "_rayui_append_str(_nd->text, sizeof _nd->text, \"") ||
+                            !codegen_write(cg, n->parts[i].text) ||
+                            !codegen_write(cg, "\");\n"))
+                            return 0;
+                    } else {
+                        if (!codegen_write_indent(cg) ||
+                            !codegen_write(cg, "_RAYUI_APPEND(_nd->text, sizeof _nd->text, (") ||
+                            !codegen_write(cg, n->parts[i].text) ||
+                            !codegen_write(cg, "));\n"))
+                            return 0;
+                    }
+                }
+            }
+
+            for (size_t i = 0; i < n->mod_count; i++) {
+                const RUMod *m = &n->mods[i];
+                if (!codegen_write_indent(cg))
+                    return 0;
+                switch (m->kind) {
+                    case RUM_FONT_SIZE:
+                        if (!codegen_writef(cg, "_nd->has_font_size = 1; _nd->font_size = (int)(%s);\n",
+                                            m->arg0 ? m->arg0 : "20"))
+                            return 0;
+                        break;
+                    case RUM_COLOR:
+                        if (!codegen_write(cg, "_nd->has_color = 1; _nd->color = ") ||
+                            !ru_emit_expr_wrap(cg, m->arg0, "Color", "_RL_COLOR") ||
+                            !codegen_write(cg, ";\n"))
+                            return 0;
+                        break;
+                    case RUM_BACKGROUND:
+                        if (!codegen_write(cg, "_nd->has_bg = 1; _nd->bg_color = ") ||
+                            !ru_emit_expr_wrap(cg, m->arg0, "Color", "_RL_COLOR") ||
+                            !codegen_write(cg, ";\n"))
+                            return 0;
+                        break;
+                    case RUM_PADDING:
+                        if (!codegen_writef(cg, "_nd->padding = (float)(%s);\n",
+                                            (m->arg0 != NULL && m->arg0[0] != '\0') ? m->arg0 : "10.0f"))
+                            return 0;
+                        break;
+                    case RUM_SPACING:
+                        if (!codegen_writef(cg, "_nd->spacing = (float)(%s);\n",
+                                            (m->arg0 != NULL && m->arg0[0] != '\0') ? m->arg0 : "8.0f"))
+                            return 0;
+                        break;
+                    case RUM_FRAME:
+                        if (!codegen_writef(cg, "_nd->fixed_w = (float)(%s); _nd->fixed_h = (float)(%s);\n",
+                                            (m->arg0 != NULL && m->arg0[0] != '\0') ? m->arg0 : "0.0f",
+                                            (m->arg1 != NULL && m->arg1[0] != '\0') ? m->arg1 : "0.0f"))
+                            return 0;
+                        break;
+                    case RUM_SIZE:
+                        if (!codegen_write(cg, "{ Vector2 _rs = ") ||
+                            !ru_emit_expr_wrap(cg, m->arg0, "Vector2", "_RL_VEC2") ||
+                            !codegen_write(cg, "; _nd->fixed_w = _rs.x; _nd->fixed_h = _rs.y; }\n"))
+                            return 0;
+                        break;
+                    case RUM_BOUNDS:
+                        if (!codegen_write(cg, "_nd->has_bounds = 1; _nd->bounds = ") ||
+                            !ru_emit_expr_wrap(cg, m->arg0, "Rectangle", "_RL_REC") ||
+                            !codegen_write(cg, ";\n"))
+                            return 0;
+                        break;
+                    case RUM_ALIGNMENT: {
+                        const char *al = "_RAYUI_ALIGN_CENTER";
+                        if (m->arg0 != NULL) {
+                            if (strcmp(m->arg0, ".leading") == 0 || strcmp(m->arg0, ".top") == 0)
+                                al = "_RAYUI_ALIGN_START";
+                            else if (strcmp(m->arg0, ".trailing") == 0 || strcmp(m->arg0, ".bottom") == 0)
+                                al = "_RAYUI_ALIGN_END";
+                        }
+                        if (!codegen_writef(cg, "_nd->align = %s;\n", al))
+                            return 0;
+                        break;
+                    }
+                }
+            }
+
+            cg->indent--;
+            if (!codegen_write_indent(cg) || !codegen_write(cg, "}\n"))
+                return 0;
+        }
+
+        for (size_t i = 0; i < n->child_count; i++) {
+            if (!ru_emit_node(cg, n->children[i], cache_id, my_idx, node_counter))
+                return 0;
+        }
+        return 1;
+    }
+
+    static int _rayui_emit(const NamedBlock *self, Codegen *cg,
+                           const ASTNode *node) {
+        (void)self;
+        if (node == NULL)
+            return 1;
+        const RUData *data = (const RUData *)ast_node_get_custom_data(node);
+        if (data == NULL || data->root == NULL)
+            return 1;
+
+        unsigned int cid = _rayui_emit_counter++;
+        int node_counter = 0;
+
+        if (!codegen_write_indent(cg) || !codegen_write(cg, "{\n"))
+            return 0;
+        cg->indent++;
+
+        if (!codegen_write_indent(cg) ||
+            !codegen_writef(cg, "static _RayUICache _rayui_c_%u = {0};\n", cid) ||
+            !codegen_write_indent(cg) ||
+            !codegen_write(cg, "int _rayui_sw = GetScreenWidth();\n") ||
+            !codegen_write_indent(cg) ||
+            !codegen_write(cg, "int _rayui_sh = GetScreenHeight();\n") ||
+            !codegen_write_indent(cg) ||
+            !codegen_writef(cg, "_rayui_cache_reset(&_rayui_c_%u);\n", cid))
+            return 0;
+
+        if (!ru_emit_node(cg, data->root, cid, -1, &node_counter))
+            return 0;
+
+        if (!codegen_write_indent(cg) ||
+            !codegen_writef(cg,
+                            "_rayui_measure(&_rayui_c_%u, _rayui_c_%u.root, 20, WHITE);\n",
+                            cid, cid) ||
+            !codegen_write_indent(cg) ||
+            !codegen_writef(cg, "if (_rayui_c_%u.root >= 0) {\n", cid))
+            return 0;
+
+        cg->indent++;
+        if (!codegen_write_indent(cg) ||
+            !codegen_writef(cg, "const _RayUINode *_rt = &_rayui_c_%u.nodes[_rayui_c_%u.root];\n",
+                            cid, cid) ||
+            !codegen_write_indent(cg) ||
+            !codegen_write(cg, "float _rx = 0.0f, _ry = 0.0f, _rw = (float)_rayui_sw, _rh = (float)_rayui_sh;\n") ||
+            !codegen_write_indent(cg) ||
+            !codegen_write(cg, "if (_rt->has_bounds) {\n") ||
+            !codegen_write_indent(cg) ||
+            !codegen_write(cg, "    _rx = _rt->bounds.x; _ry = _rt->bounds.y; _rw = _rt->bounds.width; _rh = _rt->bounds.height;\n") ||
+            !codegen_write_indent(cg) ||
+            !codegen_write(cg, "} else if (_rt->fixed_w > 0.0f || _rt->fixed_h > 0.0f) {\n") ||
+            !codegen_write_indent(cg) ||
+            !codegen_write(cg, "    if (_rt->fixed_w > 0.0f) { _rw = _rt->fixed_w; _rx = ((float)_rayui_sw - _rw) * 0.5f; }\n") ||
+            !codegen_write_indent(cg) ||
+            !codegen_write(cg, "    if (_rt->fixed_h > 0.0f) { _rh = _rt->fixed_h; _ry = ((float)_rayui_sh - _rh) * 0.5f; }\n") ||
+            !codegen_write_indent(cg) ||
+            !codegen_write(cg, "}\n") ||
+            !codegen_write_indent(cg) ||
+            !codegen_writef(cg, "_rayui_layout(&_rayui_c_%u, _rayui_c_%u.root, _rx, _ry, _rw, _rh);\n",
+                            cid, cid))
+            return 0;
+        cg->indent--;
+
+        if (!codegen_write_indent(cg) ||
+            !codegen_write(cg, "}\n") ||
+            !codegen_write_indent(cg) ||
+            !codegen_writef(cg, "_rayui_draw_cache(&_rayui_c_%u);\n", cid))
+            return 0;
+
+        cg->indent--;
+        return codegen_write_indent(cg) && codegen_write(cg, "}\n");
+    }
+
+    static void _rayui_clear(const NamedBlock *self, ASTNode *node) {
+        (void)self;
+        if (node == NULL)
+            return;
+        RUData *data = (RUData *)ast_node_get_custom_data(node);
+        if (data != NULL) {
+            ru_node_free(data->root);
+            free(data->error_msg);
+            free(data);
+            ast_node_set_custom_data(node, NULL);
+        }
+    }
+    }
+
+    func _register_rayui(host: NellAPI *) {
+        #C {
+            nell_add_named_block_full(
+                host,
+                "RayUI",
+                (NellCallbackFn)_rayui_lex,
+                (NellCallbackFn)_rayui_parse,
+                (NellCallbackFn)_rayui_sema,
+                (NellCallbackFn)_rayui_emit,
+                (NellCallbackFn)_rayui_clear,
+                NULL
+            );
+        }
+    }
+
+    _register_rayui(api)
+}

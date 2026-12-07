@@ -1,0 +1,126 @@
+#run {
+    api.set_output("pong.out")
+}
+
+import "raylib"
+import "rayui"
+
+let SCREEN_WIDTH := 800
+let SCREEN_HEIGHT := 600
+
+let PADDLE_W := 16.0
+let PADDLE_H := 100.0
+let PADDLE_SPEED := 420.0
+let PADDLE_MARGIN := 30.0
+
+let BALL_RADIUS := 10.0
+let BALL_SPEED := 360.0
+
+func clamp_paddle(p: Rectangle *) {
+    let max_y := (float)SCREEN_HEIGHT - p->height
+    if p->y < 0.0 {
+        p->y = 0.0
+    } else if p->y > max_y {
+        p->y = max_y
+    }
+}
+
+func main() -> int {
+    init_window(SCREEN_WIDTH, SCREEN_HEIGHT, "Pong")
+    set_target_fps(60)
+
+    let center_x := (float)SCREEN_WIDTH / 2.0
+    let center_y := (float)SCREEN_HEIGHT / 2.0
+
+    var left := Rectangle(PADDLE_MARGIN, center_y - PADDLE_H / 2.0, PADDLE_W, PADDLE_H)
+    var right := Rectangle((float)SCREEN_WIDTH - PADDLE_MARGIN - PADDLE_W, center_y - PADDLE_H / 2.0, PADDLE_W, PADDLE_H)
+
+    var ball_pos := Vector2(center_x, center_y)
+    var ball_vel := Vector2(BALL_SPEED, 180.0)
+    var score_p1: int = 0
+    var score_p2: int = 0
+
+    while !window_should_close() {
+        let dt := get_frame_time()
+
+        // Jogador 1 (W / S)
+        if is_key_down(.W) { left.y -= PADDLE_SPEED * dt }
+        if is_key_down(.S) { left.y += PADDLE_SPEED * dt }
+        clamp_paddle(&left)
+
+        // Jogador 2 (Setas)
+        if is_key_down(.UP) { right.y -= PADDLE_SPEED * dt }
+        if is_key_down(.DOWN) { right.y += PADDLE_SPEED * dt }
+        clamp_paddle(&right)
+
+        // Movimento da bola
+        ball_pos += ball_vel * dt
+
+        // Colisão com topo e base
+        if ball_pos.y - BALL_RADIUS <= 0.0 {
+            ball_pos.y = BALL_RADIUS
+            ball_vel.y = -ball_vel.y
+        } else if ball_pos.y + BALL_RADIUS >= (float)SCREEN_HEIGHT {
+            ball_pos.y = (float)SCREEN_HEIGHT - BALL_RADIUS
+            ball_vel.y = -ball_vel.y
+        }
+
+        // Colisão com raquete esquerda
+        if ball_vel.x < 0.0 {
+            if check_collision_circle_rec(ball_pos, BALL_RADIUS, left) {
+                ball_pos.x = left.x + left.width + BALL_RADIUS
+                ball_vel.x = -ball_vel.x
+                let hit := (ball_pos.y - (left.y + left.height / 2.0)) / (left.height / 2.0)
+                ball_vel.y = hit * BALL_SPEED
+            }
+        }
+
+        // Colisão com raquete direita
+        if ball_vel.x > 0.0 {
+            if check_collision_circle_rec(ball_pos, BALL_RADIUS, right) {
+                ball_pos.x = right.x - BALL_RADIUS
+                ball_vel.x = -ball_vel.x
+                let hit := (ball_pos.y - (right.y + right.height / 2.0)) / (right.height / 2.0)
+                ball_vel.y = hit * BALL_SPEED
+            }
+        }
+
+        // Reinicia no centro se sair pelas laterais e atualiza o placar
+        if ball_pos.x + BALL_RADIUS < 0.0 {
+            score_p2++
+            ball_pos = Vector2(center_x, center_y)
+            ball_vel = Vector2(BALL_SPEED, 180.0)
+        } else if ball_pos.x - BALL_RADIUS > (float)SCREEN_WIDTH {
+            score_p1++
+            ball_pos = Vector2(center_x, center_y)
+            ball_vel = Vector2(-BALL_SPEED, 180.0)
+        }
+
+        begin_drawing()
+            clear_background(.BLACK)
+            draw_line(SCREEN_WIDTH / 2, 0, SCREEN_WIDTH / 2, SCREEN_HEIGHT, .DARKGRAY)
+            draw_rectangle(left, .WHITE)
+            draw_rectangle(right, .WHITE)
+            draw_circle(ball_pos, BALL_RADIUS, .WHITE)
+            #RayUI {
+                VStack {
+                    HStack {
+                        Spacer()
+                        Text("\(score_p1)")
+                            .fontSize(48)
+                            .color(.WHITE)
+                        Spacer()
+                        Text("\(score_p2)")
+                            .fontSize(48)
+                            .color(.WHITE)
+                        Spacer()
+                    }
+                    Spacer()
+                }
+            }
+        end_drawing()
+    }
+
+    close_window()
+    return 0
+}
