@@ -1,0 +1,2 @@
+erro[parser]: esperado identificador antes de ',' no 'for'
+erro[parser]: esperada uma expressão inicial depois de ',' no 'for'

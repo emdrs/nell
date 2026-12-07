@@ -324,6 +324,10 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_IMPORT:     token = node->as.import_stmt.path;       break;
         case AST_FIELD:      token = node->as.field.name;             break;
         case AST_MEMBER:     token = node->as.member.member;   break;
+        case AST_FOR:
+            if (node->as.for_stmt.has_iter_name)
+                token = node->as.for_stmt.iter_name;
+            break;
         default: break;
     }
     if (token.text != NULL) {
@@ -1220,10 +1224,34 @@ ASTNode *parse_for(Parser *parser) {
         return NULL;
 
     const Token *for_tok = &parser->token_list->items[parser->pos - 1];
+    Token iter_name = {0};
+    int has_iter_name = 0;
+
     const Token *next = parser_peek(parser);
-    if (next == NULL || next->kind == TOKEN_EOF ||
-        next->kind == TOKEN_DOT_DOT || next->kind == TOKEN_LBRACE ||
-        next->kind == TOKEN_NAMED_BLOCK) {
+    if (next != NULL && next->kind == TOKEN_COMMA) {
+        parser_report_error(parser, next,
+                            "esperado identificador antes de ',' no 'for'");
+        return NULL;
+    }
+
+    const Token *after = parser_peek_offset(parser, 1);
+    if (next != NULL && next->kind == TOKEN_IDENTIFIER &&
+        after != NULL && after->kind == TOKEN_COMMA) {
+        iter_name = *parser_advance(parser);
+        has_iter_name = 1;
+        parser_advance(parser); /* ',' */
+
+        next = parser_peek(parser);
+        if (next == NULL || next->kind == TOKEN_EOF ||
+            next->kind == TOKEN_DOT_DOT || next->kind == TOKEN_LBRACE ||
+            next->kind == TOKEN_NAMED_BLOCK || next->kind == TOKEN_COMMA) {
+            parser_report_error(parser, next,
+                                "esperada uma expressão inicial depois de ',' no 'for'");
+            return NULL;
+        }
+    } else if (next == NULL || next->kind == TOKEN_EOF ||
+               next->kind == TOKEN_DOT_DOT || next->kind == TOKEN_LBRACE ||
+               next->kind == TOKEN_NAMED_BLOCK) {
         parser_report_error(parser, next,
                             "esperada uma expressão inicial depois de 'for'");
         return NULL;
@@ -1272,6 +1300,8 @@ ASTNode *parse_for(Parser *parser) {
         return NULL;
     }
 
+    for_node->as.for_stmt.iter_name = iter_name;
+    for_node->as.for_stmt.has_iter_name = has_iter_name;
     for_node->as.for_stmt.start = start;
     for_node->as.for_stmt.end = end;
     for_node->as.for_stmt.body = body;

@@ -18,7 +18,7 @@ func main() -> int {
 
     var mixed: int = 0
     for 1..3 {
-        for 1..it #C { mixed += it; }
+        for 1..it #C { mixed += it2; }
     }
     if mixed != 10 { return 3 }
 

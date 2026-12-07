@@ -116,6 +116,9 @@ struct ast_node {
             struct ast_node *body; /* AST_BLOCK */
         } while_stmt;
         struct {
+            Token iter_name;
+            int has_iter_name;
+            char implicit_iter_name[24];
             struct ast_node *start;
             struct ast_node *end;
             struct ast_node *body; /* AST_BLOCK */

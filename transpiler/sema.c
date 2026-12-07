@@ -2844,8 +2844,6 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
         }
 
         case AST_FOR: {
-            static const char for_iter_name[] = "it";
-
             SemaType start_type = analyze_node(sema, node->as.for_stmt.start);
             if (!type_is_error(start_type) && !type_is_integer(start_type)) {
                 char buf[64];
@@ -2875,16 +2873,27 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             if (!sema_push_scope(sema))
                 return set_resolved(node, sema_type_error());
 
-            Token it_tok = {
-                .kind = TOKEN_IDENTIFIER,
-                .text = for_iter_name,
-                .length = sizeof for_iter_name - 1,
-                .offset = node->span.offset,
-                .line = node->span.line,
-                .column = node->span.column,
-                .block = NULL,
-                .token_list = NULL
-            };
+            Token it_tok = {0};
+            if (node->as.for_stmt.has_iter_name) {
+                it_tok = node->as.for_stmt.iter_name;
+            } else {
+                sema->implicit_for_depth++;
+                if (sema->implicit_for_depth == 1) {
+                    snprintf(node->as.for_stmt.implicit_iter_name,
+                             sizeof node->as.for_stmt.implicit_iter_name,
+                             "it");
+                } else {
+                    snprintf(node->as.for_stmt.implicit_iter_name,
+                             sizeof node->as.for_stmt.implicit_iter_name,
+                             "it%u", sema->implicit_for_depth);
+                }
+                it_tok.kind = TOKEN_IDENTIFIER;
+                it_tok.text = node->as.for_stmt.implicit_iter_name;
+                it_tok.length = strlen(node->as.for_stmt.implicit_iter_name);
+                it_tok.offset = node->span.offset;
+                it_tok.line = node->span.line;
+                it_tok.column = node->span.column;
+            }
             sema_declare(sema, it_tok, iter_type, node);
 
             sema->loop_depth++;
@@ -2900,6 +2909,9 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 analyze_node(sema, body);
             }
             sema->loop_depth--;
+
+            if (!node->as.for_stmt.has_iter_name)
+                sema->implicit_for_depth--;
 
             sema_pop_scope(sema);
             return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));

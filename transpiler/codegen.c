@@ -1258,6 +1258,18 @@ static int emit_for(Codegen *cg, const ASTNode *node) {
         return 0;
     }
 
+    const char *iter_name = "it";
+    size_t iter_name_len = 2;
+    if (node->as.for_stmt.has_iter_name &&
+        node->as.for_stmt.iter_name.text != NULL &&
+        node->as.for_stmt.iter_name.length > 0) {
+        iter_name = node->as.for_stmt.iter_name.text;
+        iter_name_len = node->as.for_stmt.iter_name.length;
+    } else if (node->as.for_stmt.implicit_iter_name[0] != '\0') {
+        iter_name = node->as.for_stmt.implicit_iter_name;
+        iter_name_len = strlen(iter_name);
+    }
+
     unsigned int id = cg->temp_counter++;
     if (!codegen_write_indent(cg) || !codegen_write(cg, "{\n"))
         return 0;
@@ -1272,9 +1284,12 @@ static int emit_for(Codegen *cg, const ASTNode *node) {
              codegen_emit_type(cg, iter_type) &&
              (iter_type.pointer_level != 0 ||
               buf_append_char(cg, &cg->body, ' ')) &&
-             codegen_writef(cg,
-                            "it = _nell_start_%u; it <= _nell_end_%u; it++) ",
-                            id, id) &&
+             codegen_write_n(cg, iter_name, iter_name_len) &&
+             codegen_writef(cg, " = _nell_start_%u; ", id) &&
+             codegen_write_n(cg, iter_name, iter_name_len) &&
+             codegen_writef(cg, " <= _nell_end_%u; ", id) &&
+             codegen_write_n(cg, iter_name, iter_name_len) &&
+             codegen_write(cg, "++) ") &&
              emit_block_inline(cg, node->as.for_stmt.body, 1);
     cg->indent--;
 

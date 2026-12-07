@@ -81,9 +81,9 @@ if num {
 # Repetição
 
 for inicio..fim { }
-0 e 1 inclusivos; `it` existe no escopo do laço
+0 e 1 inclusivos; `it` existe no escopo do laço (em laços implícitos aninhados: `it`, `it2`, `it3`, ...)
 for 0..1 { it }
-for i : 0..1 { } // futuro: iterador nomeado
+for i, 0..1 { i } // iterador nomeado (não incrementa itN)
 
 while condicao { }
 

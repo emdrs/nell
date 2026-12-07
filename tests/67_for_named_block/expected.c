@@ -29,8 +29,8 @@ int main(void) {
             {
                 int _nell_start_3 = 1;
                 int _nell_end_3 = it;
-                for (int it = _nell_start_3; it <= _nell_end_3; it++) {
-                    mixed += it;
+                for (int it2 = _nell_start_3; it2 <= _nell_end_3; it2++) {
+                    mixed += it2;
                 }
             }
         }

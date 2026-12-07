@@ -1,0 +1,11 @@
+for i, 0..2 {
+    var x := it
+}
+var y := i
+
+for 0..1 {
+    for 0..1 {
+        var z := it2
+    }
+    var w := it2
+}

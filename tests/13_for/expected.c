@@ -30,8 +30,8 @@ int sum = 0;
         {
             int _nell_start_4 = 0;
             int _nell_end_4 = it;
-            for (int it = _nell_start_4; it <= _nell_end_4; it++) {
-                sum += it;
+            for (int it2 = _nell_start_4; it2 <= _nell_end_4; it2++) {
+                sum += it2;
             }
         }
     }
