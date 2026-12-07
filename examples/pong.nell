@@ -26,7 +26,7 @@ func clamp_paddle(p: Rectangle *) {
 }
 
 func main() -> int {
-    init_window(SCREEN_WIDTH, SCREEN_HEIGHT, "Pong")
+    init_window(SCREEN_WIDTH, SCREEN_HEIGHT, "Nell Pong")
     set_target_fps(60)
 
     let center_x := (float)SCREEN_WIDTH / 2.0
@@ -39,9 +39,14 @@ func main() -> int {
     var ball_vel := Vector2(BALL_SPEED, 180.0)
     var score_p1: int = 0
     var score_p2: int = 0
+    var last_scorer: int = 0
+    var rally: int = 0
+    var best_rally: int = 0
+    var elapsed: float = 0.0
 
     while !window_should_close() {
         let dt := get_frame_time()
+        elapsed += dt
 
         // Jogador 1 (W / S)
         if is_key_down(.W) { left.y -= PADDLE_SPEED * dt }
@@ -72,6 +77,8 @@ func main() -> int {
                 ball_vel.x = -ball_vel.x
                 let hit := (ball_pos.y - (left.y + left.height / 2.0)) / (left.height / 2.0)
                 ball_vel.y = hit * BALL_SPEED
+                rally++
+                if rally > best_rally { best_rally = rally }
             }
         }
 
@@ -82,19 +89,28 @@ func main() -> int {
                 ball_vel.x = -ball_vel.x
                 let hit := (ball_pos.y - (right.y + right.height / 2.0)) / (right.height / 2.0)
                 ball_vel.y = hit * BALL_SPEED
+                rally++
+                if rally > best_rally { best_rally = rally }
             }
         }
 
         // Reinicia no centro se sair pelas laterais e atualiza o placar
         if ball_pos.x + BALL_RADIUS < 0.0 {
             score_p2++
+            last_scorer = 2
+            rally = 0
             ball_pos = Vector2(center_x, center_y)
             ball_vel = Vector2(BALL_SPEED, 180.0)
         } else if ball_pos.x - BALL_RADIUS > (float)SCREEN_WIDTH {
             score_p1++
+            last_scorer = 1
+            rally = 0
             ball_pos = Vector2(center_x, center_y)
             ball_vel = Vector2(-BALL_SPEED, 180.0)
         }
+
+        let secs := (int)elapsed
+        let fps := get_fps()
 
         begin_drawing()
             clear_background(.BLACK)
@@ -106,16 +122,48 @@ func main() -> int {
                 VStack {
                     HStack {
                         Spacer()
-                        Text("\(score_p1)")
-                            .fontSize(48)
-                            .color(.WHITE)
+                        VStack(4) {
+                            Text("JOGADOR 1").fontSize(14).color(.SKYBLUE)
+                            Text("\(score_p1)").fontSize(44).color(.WHITE)
+                        }
                         Spacer()
-                        Text("\(score_p2)")
-                            .fontSize(48)
-                            .color(.WHITE)
+                        VStack(4) {
+                            Text("PONG").fontSize(14).color(.GRAY)
+                            Text("\(secs)s").fontSize(24).color(.YELLOW)
+                        }
                         Spacer()
-                    }
+                        VStack(4) {
+                            Text("JOGADOR 2").fontSize(14).color(.ORANGE)
+                            Text("\(score_p2)").fontSize(44).color(.WHITE)
+                        }
+                        Spacer()
+                    }.padding(16)
+                    HStack {
+                        if last_scorer == 1 {
+                            Text("ULTIMO PONTO")
+                                .fontSize(14)
+                                .color(.BLACK)
+                                .background(.SKYBLUE)
+                                .padding(6)
+                            Spacer()
+                        } else if last_scorer == 2 {
+                            Spacer()
+                            Text("ULTIMO PONTO")
+                                .fontSize(14)
+                                .color(.BLACK)
+                                .background(.ORANGE)
+                                .padding(6)
+                        }
+                    }.padding(16)
                     Spacer()
+                    HStack {
+                        Text("W / S").color(.SKYBLUE)
+                        Spacer()
+                        Text("Rally: \(rally)  |  Recorde: \(best_rally)  |  FPS: \(fps)")
+                            .color(.LIGHTGRAY)
+                        Spacer()
+                        Text("UP / DOWN").color(.ORANGE)
+                    }.fontSize(16).padding(12).background(Color(20, 20, 20, 180))
                 }
             }
         end_drawing()
