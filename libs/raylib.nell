@@ -42,6 +42,10 @@
 #define _RL_REC(r)   ((Rectangle){ (r).x, (r).y, (r).width, (r).height })
 #define _RL_CAM2D(c) ((Camera2D){ _RL_VEC2((c).offset), _RL_VEC2((c).target), (c).rotation, (c).zoom })
 #define _RL_TEX2D(t) ((Texture2D){ (t).id, (t).width, (t).height, (t).mipmaps, (t).format })
+#define _RL_WAVE(w)  ((Wave){ (w).frame_count, (w).sample_rate, (w).sample_size, (w).channels, (w).data })
+#define _RL_AUDIO_STREAM(s) ((AudioStream){ (rAudioBuffer *)(s).buffer, (rAudioProcessor *)(s).processor, (s).sample_rate, (s).sample_size, (s).channels })
+#define _RL_SOUND(s) ((Sound){ _RL_AUDIO_STREAM((s).stream), (s).frame_count })
+#define _RL_MUSIC(m) ((Music){ _RL_AUDIO_STREAM((m).stream), (m).frame_count, (m).looping, (m).ctx_type, (m).ctx_data })
 }
 
 enum ConfigFlag {
@@ -348,6 +352,35 @@ struct Texture2D {
     format: int = 0
 }
 
+struct Wave {
+    frame_count: u32 = 0
+    sample_rate: u32 = 0
+    sample_size: u32 = 0
+    channels: u32 = 0
+    data: void * = 0
+}
+
+struct AudioStream {
+    buffer: void * = 0
+    processor: void * = 0
+    sample_rate: u32 = 0
+    sample_size: u32 = 0
+    channels: u32 = 0
+}
+
+struct Sound {
+    stream: AudioStream
+    frame_count: u32 = 0
+}
+
+struct Music {
+    stream: AudioStream
+    frame_count: u32 = 0
+    looping: bool = false
+    ctx_type: int = 0
+    ctx_data: void * = 0
+}
+
 // Core / Window / Timing
 func set_config_flags(flags: u32) {
     #C { SetConfigFlags(flags); }
@@ -639,4 +672,361 @@ func draw_texture(texture: Texture2D, x: int, y: int, tint: Color = .WHITE) {
 
 func draw_texture(texture: Texture2D, pos: Vector2, tint: Color = .WHITE) {
     #C { DrawTextureV(_RL_TEX2D(texture), _RL_VEC2(pos), _RL_COLOR(tint)); }
+}
+
+// Audio device management
+func init_audio_device() {
+    #C { InitAudioDevice(); }
+}
+
+func close_audio_device() {
+    #C { CloseAudioDevice(); }
+}
+
+func is_audio_device_ready() -> bool {
+    #C { return IsAudioDeviceReady(); }
+}
+
+func set_master_volume(volume: float) {
+    #C { SetMasterVolume(volume); }
+}
+
+func get_master_volume() -> float {
+    #C { return GetMasterVolume(); }
+}
+
+// Wave/Sound loading/unloading
+func load_wave(file_name: char *) -> Wave {
+    var out := Wave()
+    #C {
+        Wave w = LoadWave(file_name);
+        out.frame_count = w.frameCount;
+        out.sample_rate = w.sampleRate;
+        out.sample_size = w.sampleSize;
+        out.channels = w.channels;
+        out.data = w.data;
+    }
+    return out
+}
+
+func load_wave_from_memory(file_type: char *, file_data: u8 *, data_size: int) -> Wave {
+    var out := Wave()
+    #C {
+        Wave w = LoadWaveFromMemory(file_type, file_data, data_size);
+        out.frame_count = w.frameCount;
+        out.sample_rate = w.sampleRate;
+        out.sample_size = w.sampleSize;
+        out.channels = w.channels;
+        out.data = w.data;
+    }
+    return out
+}
+
+func is_wave_valid(wave: Wave) -> bool {
+    #C { return IsWaveValid(_RL_WAVE(wave)); }
+}
+
+func load_sound(file_name: char *) -> Sound {
+    var out := Sound()
+    #C {
+        Sound s = LoadSound(file_name);
+        out.stream.buffer = (void *)s.stream.buffer;
+        out.stream.processor = (void *)s.stream.processor;
+        out.stream.sample_rate = s.stream.sampleRate;
+        out.stream.sample_size = s.stream.sampleSize;
+        out.stream.channels = s.stream.channels;
+        out.frame_count = s.frameCount;
+    }
+    return out
+}
+
+func load_sound_from_wave(wave: Wave) -> Sound {
+    var out := Sound()
+    #C {
+        Sound s = LoadSoundFromWave(_RL_WAVE(wave));
+        out.stream.buffer = (void *)s.stream.buffer;
+        out.stream.processor = (void *)s.stream.processor;
+        out.stream.sample_rate = s.stream.sampleRate;
+        out.stream.sample_size = s.stream.sampleSize;
+        out.stream.channels = s.stream.channels;
+        out.frame_count = s.frameCount;
+    }
+    return out
+}
+
+func load_sound_alias(source: Sound) -> Sound {
+    var out := Sound()
+    #C {
+        Sound s = LoadSoundAlias(_RL_SOUND(source));
+        out.stream.buffer = (void *)s.stream.buffer;
+        out.stream.processor = (void *)s.stream.processor;
+        out.stream.sample_rate = s.stream.sampleRate;
+        out.stream.sample_size = s.stream.sampleSize;
+        out.stream.channels = s.stream.channels;
+        out.frame_count = s.frameCount;
+    }
+    return out
+}
+
+func is_sound_valid(sound: Sound) -> bool {
+    #C { return IsSoundValid(_RL_SOUND(sound)); }
+}
+
+func update_sound(sound: Sound, data: void *, sample_count: int) {
+    #C { UpdateSound(_RL_SOUND(sound), data, sample_count); }
+}
+
+func unload_wave(wave: Wave) {
+    #C { UnloadWave(_RL_WAVE(wave)); }
+}
+
+func unload_sound(sound: Sound) {
+    #C { UnloadSound(_RL_SOUND(sound)); }
+}
+
+func unload_sound_alias(alias: Sound) {
+    #C { UnloadSoundAlias(_RL_SOUND(alias)); }
+}
+
+func export_wave(wave: Wave, file_name: char *) -> bool {
+    #C { return ExportWave(_RL_WAVE(wave), file_name); }
+}
+
+func export_wave_as_code(wave: Wave, file_name: char *) -> bool {
+    #C { return ExportWaveAsCode(_RL_WAVE(wave), file_name); }
+}
+
+// Wave/Sound management
+func play_sound(sound: Sound) {
+    #C { PlaySound(_RL_SOUND(sound)); }
+}
+
+func stop_sound(sound: Sound) {
+    #C { StopSound(_RL_SOUND(sound)); }
+}
+
+func pause_sound(sound: Sound) {
+    #C { PauseSound(_RL_SOUND(sound)); }
+}
+
+func resume_sound(sound: Sound) {
+    #C { ResumeSound(_RL_SOUND(sound)); }
+}
+
+func is_sound_playing(sound: Sound) -> bool {
+    #C { return IsSoundPlaying(_RL_SOUND(sound)); }
+}
+
+func set_sound_volume(sound: Sound, volume: float) {
+    #C { SetSoundVolume(_RL_SOUND(sound), volume); }
+}
+
+func set_sound_pitch(sound: Sound, pitch: float) {
+    #C { SetSoundPitch(_RL_SOUND(sound), pitch); }
+}
+
+func set_sound_pan(sound: Sound, pan: float) {
+    #C { SetSoundPan(_RL_SOUND(sound), pan); }
+}
+
+func wave_copy(wave: Wave) -> Wave {
+    var out := Wave()
+    #C {
+        Wave w = WaveCopy(_RL_WAVE(wave));
+        out.frame_count = w.frameCount;
+        out.sample_rate = w.sampleRate;
+        out.sample_size = w.sampleSize;
+        out.channels = w.channels;
+        out.data = w.data;
+    }
+    return out
+}
+
+func wave_crop(wave: Wave *, init_frame: int, final_frame: int) {
+    #C {
+        Wave w = _RL_WAVE(*wave);
+        WaveCrop(&w, init_frame, final_frame);
+        wave->frame_count = w.frameCount;
+        wave->sample_rate = w.sampleRate;
+        wave->sample_size = w.sampleSize;
+        wave->channels = w.channels;
+        wave->data = w.data;
+    }
+}
+
+func wave_format(wave: Wave *, sample_rate: int, sample_size: int, channels: int) {
+    #C {
+        Wave w = _RL_WAVE(*wave);
+        WaveFormat(&w, sample_rate, sample_size, channels);
+        wave->frame_count = w.frameCount;
+        wave->sample_rate = w.sampleRate;
+        wave->sample_size = w.sampleSize;
+        wave->channels = w.channels;
+        wave->data = w.data;
+    }
+}
+
+func load_wave_samples(wave: Wave) -> float * {
+    #C { return LoadWaveSamples(_RL_WAVE(wave)); }
+}
+
+func unload_wave_samples(samples: float *) {
+    #C { UnloadWaveSamples(samples); }
+}
+
+// Music management
+func load_music_stream(file_name: char *) -> Music {
+    var out := Music()
+    #C {
+        Music m = LoadMusicStream(file_name);
+        out.stream.buffer = (void *)m.stream.buffer;
+        out.stream.processor = (void *)m.stream.processor;
+        out.stream.sample_rate = m.stream.sampleRate;
+        out.stream.sample_size = m.stream.sampleSize;
+        out.stream.channels = m.stream.channels;
+        out.frame_count = m.frameCount;
+        out.looping = m.looping;
+        out.ctx_type = m.ctxType;
+        out.ctx_data = m.ctxData;
+    }
+    return out
+}
+
+func load_music_stream_from_memory(file_type: char *, data: u8 *, data_size: int) -> Music {
+    var out := Music()
+    #C {
+        Music m = LoadMusicStreamFromMemory(file_type, data, data_size);
+        out.stream.buffer = (void *)m.stream.buffer;
+        out.stream.processor = (void *)m.stream.processor;
+        out.stream.sample_rate = m.stream.sampleRate;
+        out.stream.sample_size = m.stream.sampleSize;
+        out.stream.channels = m.stream.channels;
+        out.frame_count = m.frameCount;
+        out.looping = m.looping;
+        out.ctx_type = m.ctxType;
+        out.ctx_data = m.ctxData;
+    }
+    return out
+}
+
+func is_music_valid(music: Music) -> bool {
+    #C { return IsMusicValid(_RL_MUSIC(music)); }
+}
+
+func unload_music_stream(music: Music) {
+    #C { UnloadMusicStream(_RL_MUSIC(music)); }
+}
+
+func play_music_stream(music: Music) {
+    #C { PlayMusicStream(_RL_MUSIC(music)); }
+}
+
+func is_music_stream_playing(music: Music) -> bool {
+    #C { return IsMusicStreamPlaying(_RL_MUSIC(music)); }
+}
+
+func update_music_stream(music: Music) {
+    #C { UpdateMusicStream(_RL_MUSIC(music)); }
+}
+
+func stop_music_stream(music: Music) {
+    #C { StopMusicStream(_RL_MUSIC(music)); }
+}
+
+func pause_music_stream(music: Music) {
+    #C { PauseMusicStream(_RL_MUSIC(music)); }
+}
+
+func resume_music_stream(music: Music) {
+    #C { ResumeMusicStream(_RL_MUSIC(music)); }
+}
+
+func seek_music_stream(music: Music, position: float) {
+    #C { SeekMusicStream(_RL_MUSIC(music), position); }
+}
+
+func set_music_volume(music: Music, volume: float) {
+    #C { SetMusicVolume(_RL_MUSIC(music), volume); }
+}
+
+func set_music_pitch(music: Music, pitch: float) {
+    #C { SetMusicPitch(_RL_MUSIC(music), pitch); }
+}
+
+func set_music_pan(music: Music, pan: float) {
+    #C { SetMusicPan(_RL_MUSIC(music), pan); }
+}
+
+func get_music_time_length(music: Music) -> float {
+    #C { return GetMusicTimeLength(_RL_MUSIC(music)); }
+}
+
+func get_music_time_played(music: Music) -> float {
+    #C { return GetMusicTimePlayed(_RL_MUSIC(music)); }
+}
+
+// AudioStream management
+func load_audio_stream(sample_rate: u32, sample_size: u32, channels: u32) -> AudioStream {
+    var out := AudioStream()
+    #C {
+        AudioStream s = LoadAudioStream(sample_rate, sample_size, channels);
+        out.buffer = (void *)s.buffer;
+        out.processor = (void *)s.processor;
+        out.sample_rate = s.sampleRate;
+        out.sample_size = s.sampleSize;
+        out.channels = s.channels;
+    }
+    return out
+}
+
+func is_audio_stream_valid(stream: AudioStream) -> bool {
+    #C { return IsAudioStreamValid(_RL_AUDIO_STREAM(stream)); }
+}
+
+func unload_audio_stream(stream: AudioStream) {
+    #C { UnloadAudioStream(_RL_AUDIO_STREAM(stream)); }
+}
+
+func update_audio_stream(stream: AudioStream, data: void *, frame_count: int) {
+    #C { UpdateAudioStream(_RL_AUDIO_STREAM(stream), data, frame_count); }
+}
+
+func is_audio_stream_processed(stream: AudioStream) -> bool {
+    #C { return IsAudioStreamProcessed(_RL_AUDIO_STREAM(stream)); }
+}
+
+func play_audio_stream(stream: AudioStream) {
+    #C { PlayAudioStream(_RL_AUDIO_STREAM(stream)); }
+}
+
+func pause_audio_stream(stream: AudioStream) {
+    #C { PauseAudioStream(_RL_AUDIO_STREAM(stream)); }
+}
+
+func resume_audio_stream(stream: AudioStream) {
+    #C { ResumeAudioStream(_RL_AUDIO_STREAM(stream)); }
+}
+
+func is_audio_stream_playing(stream: AudioStream) -> bool {
+    #C { return IsAudioStreamPlaying(_RL_AUDIO_STREAM(stream)); }
+}
+
+func stop_audio_stream(stream: AudioStream) {
+    #C { StopAudioStream(_RL_AUDIO_STREAM(stream)); }
+}
+
+func set_audio_stream_volume(stream: AudioStream, volume: float) {
+    #C { SetAudioStreamVolume(_RL_AUDIO_STREAM(stream), volume); }
+}
+
+func set_audio_stream_pitch(stream: AudioStream, pitch: float) {
+    #C { SetAudioStreamPitch(_RL_AUDIO_STREAM(stream), pitch); }
+}
+
+func set_audio_stream_pan(stream: AudioStream, pan: float) {
+    #C { SetAudioStreamPan(_RL_AUDIO_STREAM(stream), pan); }
+}
+
+func set_audio_stream_buffer_size_default(size: int) {
+    #C { SetAudioStreamBufferSizeDefault(size); }
 }

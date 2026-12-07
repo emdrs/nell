@@ -1,0 +1,26 @@
+#run {
+    func emit_add_ten(self: NamedBlock *, cg: Codegen *, node: ASTNode *) -> int {
+        if codegen_write_indent(cg) == 0 { return 0 }
+        return codegen_write(cg, "total += 10;\n")
+    }
+
+    api.add_named_block("add_ten", 0, 0, 0, emit_add_ten)
+}
+
+func main() -> int {
+    var sum: int = 0
+    for 0..3 #C { sum += it; }
+    if sum != 6 { return 1 }
+
+    var total: int = 0
+    for 0..2 #add_ten { }
+    if total != 30 { return 2 }
+
+    var mixed: int = 0
+    for 1..3 {
+        for 1..it #C { mixed += it; }
+    }
+    if mixed != 10 { return 3 }
+
+    return 0
+}
