@@ -345,7 +345,8 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
         RU_VSTACK = 0,
         RU_HSTACK,
         RU_TEXT,
-        RU_SPACER
+        RU_SPACER,
+        RU_IF
     } RUKind;
 
     typedef enum {
@@ -379,6 +380,9 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
         size_t mod_count;
         struct RUNode **children;
         size_t child_count;
+        char *cond_expr;
+        struct RUNode **else_children;
+        size_t else_child_count;
     } RUNode;
 
     typedef struct {
@@ -431,6 +435,10 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
         for (size_t i = 0; i < n->child_count; i++)
             ru_node_free(n->children[i]);
         free(n->children);
+        free(n->cond_expr);
+        for (size_t i = 0; i < n->else_child_count; i++)
+            ru_node_free(n->else_children[i]);
+        free(n->else_children);
         free(n);
     }
 
@@ -545,6 +553,52 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
         parent->children = next;
         parent->children[parent->child_count++] = child;
         return 1;
+    }
+
+    static int ru_add_else_child(RUNode *parent, RUNode *child) {
+        RUNode **next = realloc(parent->else_children,
+                                (parent->else_child_count + 1) * sizeof *next);
+        if (next == NULL)
+            return 0;
+        parent->else_children = next;
+        parent->else_children[parent->else_child_count++] = child;
+        return 1;
+    }
+
+    static char *ru_read_until_lbrace(RUParser *p) {
+        size_t start = p->pos;
+        size_t depth = 0;
+        while (p->pos < p->len) {
+            char c = p->src[p->pos];
+            if (c == '"' || c == '\'') {
+                char q = c;
+                p->pos++;
+                while (p->pos < p->len && p->src[p->pos] != '\n') {
+                    if (p->src[p->pos] == '\\' && p->pos + 1 < p->len) {
+                        p->pos += 2;
+                        continue;
+                    }
+                    if (p->src[p->pos++] == q)
+                        break;
+                }
+                continue;
+            }
+            if (c == '(' || c == '[') {
+                depth++;
+                p->pos++;
+                continue;
+            }
+            if (c == ')' || c == ']') {
+                if (depth > 0)
+                    depth--;
+                p->pos++;
+                continue;
+            }
+            if (c == '{' && depth == 0)
+                break;
+            p->pos++;
+        }
+        return ru_trim_dup(p->src + start, p->pos - start);
     }
 
     static int ru_add_part(RUNode *n, int is_interp, char *text) {
@@ -754,8 +808,98 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
     static RUNode *ru_parse_view(RUParser *p) {
         char *name = ru_read_ident(p);
         if (name == NULL) {
-            ru_set_error(p, "esperado componente ('VStack', 'HStack', 'Text' ou 'Spacer') em '#RayUI'");
+            ru_set_error(p, "esperado componente ('VStack', 'HStack', 'Text', 'Spacer' ou 'if') em '#RayUI'");
             return NULL;
+        }
+
+        if (strcmp(name, "if") == 0) {
+            free(name);
+            RUNode *n = calloc(1, sizeof *n);
+            if (n == NULL)
+                return NULL;
+            n->kind = RU_IF;
+
+            n->cond_expr = ru_read_until_lbrace(p);
+            if (n->cond_expr == NULL || n->cond_expr[0] == '\0') {
+                ru_set_error(p, "esperada condição depois de 'if' em '#RayUI'");
+                ru_node_free(n);
+                return NULL;
+            }
+            if (p->pos >= p->len || p->src[p->pos] != '{') {
+                ru_set_error(p, "esperado '{' após a condição do 'if' em '#RayUI'");
+                ru_node_free(n);
+                return NULL;
+            }
+            p->pos++; /* '{' */
+
+            for (;;) {
+                ru_skip_ws(p);
+                if (p->pos >= p->len) {
+                    ru_set_error(p, "esperado '}' para fechar o bloco 'if' em '#RayUI'");
+                    ru_node_free(n);
+                    return NULL;
+                }
+                if (p->src[p->pos] == '}') {
+                    p->pos++;
+                    break;
+                }
+                RUNode *child = ru_parse_view(p);
+                if (child == NULL || !ru_add_child(n, child)) {
+                    ru_node_free(child);
+                    ru_node_free(n);
+                    return NULL;
+                }
+            }
+
+            size_t saved_pos = p->pos;
+            char *kw = ru_read_ident(p);
+            if (kw != NULL && strcmp(kw, "else") == 0) {
+                free(kw);
+                ru_skip_ws(p);
+                if (p->pos < p->len && p->src[p->pos] == '{') {
+                    p->pos++; /* '{' */
+                    for (;;) {
+                        ru_skip_ws(p);
+                        if (p->pos >= p->len) {
+                            ru_set_error(p, "esperado '}' para fechar o bloco 'else' em '#RayUI'");
+                            ru_node_free(n);
+                            return NULL;
+                        }
+                        if (p->src[p->pos] == '}') {
+                            p->pos++;
+                            break;
+                        }
+                        RUNode *ech = ru_parse_view(p);
+                        if (ech == NULL || !ru_add_else_child(n, ech)) {
+                            ru_node_free(ech);
+                            ru_node_free(n);
+                            return NULL;
+                        }
+                    }
+                } else {
+                    size_t save2 = p->pos;
+                    char *if_kw = ru_read_ident(p);
+                    if (if_kw != NULL && strcmp(if_kw, "if") == 0) {
+                        free(if_kw);
+                        p->pos = save2;
+                        RUNode *nested_if = ru_parse_view(p);
+                        if (nested_if == NULL || !ru_add_else_child(n, nested_if)) {
+                            ru_node_free(nested_if);
+                            ru_node_free(n);
+                            return NULL;
+                        }
+                    } else {
+                        free(if_kw);
+                        ru_set_error(p, "esperado '{' ou 'if' após 'else' em '#RayUI'");
+                        ru_node_free(n);
+                        return NULL;
+                    }
+                }
+            } else {
+                free(kw);
+                p->pos = saved_pos;
+            }
+            return n;
         }
 
         RUKind kind;
@@ -1047,6 +1191,33 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
 
     static int ru_emit_node(Codegen *cg, const RUNode *n, unsigned int cache_id,
                             int parent_var_idx, int *node_counter) {
+        if (n->kind == RU_IF) {
+            if (!codegen_write_indent(cg) ||
+                !codegen_writef(cg, "if (%s) {\n",
+                                n->cond_expr != NULL ? n->cond_expr : "0"))
+                return 0;
+            cg->indent++;
+            for (size_t i = 0; i < n->child_count; i++) {
+                if (!ru_emit_node(cg, n->children[i], cache_id,
+                                 parent_var_idx, node_counter))
+                    return 0;
+            }
+            cg->indent--;
+            if (n->else_child_count > 0) {
+                if (!codegen_write_indent(cg) ||
+                    !codegen_write(cg, "} else {\n"))
+                    return 0;
+                cg->indent++;
+                for (size_t i = 0; i < n->else_child_count; i++) {
+                    if (!ru_emit_node(cg, n->else_children[i], cache_id,
+                                      parent_var_idx, node_counter))
+                        return 0;
+                }
+                cg->indent--;
+            }
+            return codegen_write_indent(cg) && codegen_write(cg, "}\n");
+        }
+
         int my_idx = (*node_counter)++;
         const char *kstr = "_RAYUI_VSTACK";
         if (n->kind == RU_HSTACK) kstr = "_RAYUI_HSTACK";
