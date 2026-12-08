@@ -1035,8 +1035,7 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
     }
 
     static int _rayui_parse(const NamedBlock *self, const TokenList *tokens,
-                            NellAPI *host, ASTNode **out) {
-        (void)host;
+                            Parser *parser, ASTNode **out) {
         if (out == NULL)
             return 0;
         *out = NULL;
@@ -1084,14 +1083,26 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
             top_views[top_count++] = v;
         }
 
-        if (p.error_msg != NULL) {
+        if (p.error_msg != NULL || top_count == 0) {
+            const char *msg = p.error_msg != NULL ? p.error_msg : "bloco '#RayUI' vazio";
+            if (parser != NULL) {
+                parser->has_error = 1;
+                if (parser->diagnostics != NULL) {
+                    diagnostics_add(parser->diagnostics, parser->source,
+                                    DIAGNOSTIC_PARSER, DIAGNOSTIC_ERROR,
+                                    data->error_span, "%s", msg);
+                }
+            }
             for (size_t i = 0; i < top_count; i++)
                 ru_node_free(top_views[i]);
             free(top_views);
-            data->error_msg = p.error_msg;
-        } else if (top_count == 0) {
-            data->error_msg = ru_dup_n("bloco '#RayUI' vazio", strlen("bloco '#RayUI' vazio"));
-        } else if (top_count == 1) {
+            free(p.error_msg);
+            free(data);
+            ast_node_destroy(ast);
+            return 0;
+        }
+
+        if (top_count == 1) {
             data->root = top_views[0];
             free(top_views);
         } else {

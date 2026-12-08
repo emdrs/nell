@@ -44,11 +44,11 @@ struct named_block {
     int (*lex)(const NamedBlock *self, Lexer *sub_lexer, TokenList **out);
 
     /* Retorna 1 em sucesso (nenhum DIAGNOSTIC_ERROR) e 0 em erro sintático ou
-       falta de memória.
+       falta de memória. Pode emitir diagnósticos sintáticos via parser.
        Em retorno 0, deve liberar eventual nó parcial e deixar *out == NULL.
        Em retorno 1, *out é opcional: se permanecer NULL, nenhum nó é adicionado
        à ASTList principal. */
-    int (*parse)(const NamedBlock *self, const TokenList *tokens, NellAPI *api,
+    int (*parse)(const NamedBlock *self, const TokenList *tokens, Parser *parser,
                  ASTNode **out);
 
     /* Retorna 1 em sucesso (nenhum DIAGNOSTIC_ERROR) e 0 em erro semântico ou

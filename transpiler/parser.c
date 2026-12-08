@@ -149,9 +149,11 @@ void ast_node_clear(ASTNode *node) {
             ast_list_destroy(node->as.extension_decl.fields);
             ast_list_destroy(node->as.extension_decl.methods);
             ast_list_destroy(node->as.extension_decl.constants);
+            ast_list_destroy(node->as.extension_decl.variants);
             node->as.extension_decl.fields = NULL;
             node->as.extension_decl.methods = NULL;
             node->as.extension_decl.constants = NULL;
+            node->as.extension_decl.variants = NULL;
             break;
         case AST_SIZEOF:
             ast_node_destroy(node->as.sizeof_expr.target_type);
@@ -461,6 +463,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
             ast_list_show(node->as.extension_decl.fields, depth + 1);
             ast_list_show(node->as.extension_decl.constants, depth + 1);
             ast_list_show(node->as.extension_decl.methods, depth + 1);
+            ast_list_show(node->as.extension_decl.variants, depth + 1);
             break;
         case AST_SIZEOF:
             ast_node_show(node->as.sizeof_expr.target_type, depth + 1);
@@ -1166,7 +1169,7 @@ static int parse_named_block_node(Parser *parser, ASTNode **out) {
     *out = NULL;
     if (block->parse != NULL) {
         ASTNode *custom_node = NULL;
-        if (!block->parse(block, nb_tok->token_list, parser->api,
+        if (!block->parse(block, nb_tok->token_list, parser,
                           &custom_node)) {
             ast_node_destroy(custom_node);
             parser->has_error = 1;
@@ -1522,12 +1525,75 @@ ASTNode *parse_return(Parser *parser) {
     return ret_node;
 }
 
+static void destroy_member_lists(ASTList *fields, ASTList *methods,
+                                 ASTList *constants, ASTList *variants) {
+    ast_list_destroy(fields);
+    ast_list_destroy(methods);
+    ast_list_destroy(constants);
+    ast_list_destroy(variants);
+}
+
+static ASTNode *parse_enum_variant(Parser *parser) {
+    const Token *vname = parser_expect(parser, TOKEN_IDENTIFIER,
+                                       "esperado nome do valor do enum");
+    ASTNode *val = NULL;
+    int variant_ok = 0;
+
+    if (vname != NULL) {
+        if (parser_match(parser, TOKEN_ASSIGN)) {
+            const Token *eq_tok = &parser->token_list->items[parser->pos - 1];
+            if (parser_has_line_break(parser)) {
+                parser_report_error(parser, eq_tok,
+                                    "esperado um valor depois de '='");
+            } else {
+                val = parse_expression(parser);
+                if (val != NULL)
+                    variant_ok = 1;
+            }
+        } else {
+            variant_ok = 1;
+        }
+    }
+
+    if (variant_ok) {
+        if (!parser_match(parser, TOKEN_SEMICOLON) &&
+            !parser_match(parser, TOKEN_COMMA)) {
+            const Token *next = parser_peek(parser);
+            if (next != NULL && next->kind != TOKEN_EOF &&
+                next->kind != TOKEN_RBRACE &&
+                !parser_has_line_break(parser)) {
+                parser_report_error(parser, next,
+                                    "esperado ';', ',' ou quebra de linha após o valor do enum");
+                variant_ok = 0;
+            }
+        }
+    }
+
+    if (!variant_ok) {
+        ast_node_destroy(val);
+        return NULL;
+    }
+
+    SourceSpan end_span = val != NULL ? val->span : span_from_token(vname);
+    ASTNode *variant = new_ast_node(AST_ENUM_VARIANT,
+                                    span_merge(span_from_token(vname),
+                                               end_span));
+    if (variant == NULL) {
+        ast_node_destroy(val);
+        return NULL;
+    }
+    variant->as.enum_variant.name = *vname;
+    variant->as.enum_variant.value = val;
+    return variant;
+}
+
 static int parse_struct_members(Parser *parser,
                                 const char *open_message,
                                 const char *close_message,
                                 ASTList **out_fields,
                                 ASTList **out_methods,
                                 ASTList **out_constants,
+                                ASTList **out_variants,
                                 const Token **out_rbrace) {
     if (parser_expect(parser, TOKEN_LBRACE, open_message) == NULL)
         return 0;
@@ -1546,11 +1612,20 @@ static int parse_struct_members(Parser *parser,
 
     ASTList *constants = malloc(sizeof *constants);
     if (constants == NULL) {
-        ast_list_destroy(fields);
-        ast_list_destroy(methods);
+        destroy_member_lists(fields, methods, NULL, NULL);
         return 0;
     }
     ast_list_init(constants);
+
+    ASTList *variants = NULL;
+    if (out_variants != NULL) {
+        variants = malloc(sizeof *variants);
+        if (variants == NULL) {
+            destroy_member_lists(fields, methods, constants, NULL);
+            return 0;
+        }
+        ast_list_init(variants);
+    }
 
     parser->level++;
     for (;;) {
@@ -1586,9 +1661,7 @@ static int parse_struct_members(Parser *parser,
             }
             if (!ast_list_push(methods, method)) {
                 ast_node_destroy(method);
-                ast_list_destroy(fields);
-                ast_list_destroy(methods);
-                ast_list_destroy(constants);
+                destroy_member_lists(fields, methods, constants, variants);
                 parser->level--;
                 return 0;
             }
@@ -1610,13 +1683,39 @@ static int parse_struct_members(Parser *parser,
             }
             if (!ast_list_push(constants, cvar)) {
                 ast_node_destroy(cvar);
-                ast_list_destroy(fields);
-                ast_list_destroy(methods);
-                ast_list_destroy(constants);
+                destroy_member_lists(fields, methods, constants, variants);
                 parser->level--;
                 return 0;
             }
             continue;
+        }
+
+        if (out_variants != NULL && tok->kind == TOKEN_IDENTIFIER) {
+            const Token *next = parser_peek_offset(parser, 1);
+            if (next == NULL || next->kind == TOKEN_EOF ||
+                next->kind == TOKEN_RBRACE || next->kind == TOKEN_ASSIGN ||
+                next->kind == TOKEN_COMMA || next->kind == TOKEN_SEMICOLON ||
+                next->line > tok->line) {
+                ASTNode *variant = parse_enum_variant(parser);
+                if (variant == NULL) {
+                    if (parser->pos == start_pos) {
+                        const Token *cur = parser_peek(parser);
+                        if (cur == NULL || cur->kind == TOKEN_EOF ||
+                            cur->kind == TOKEN_RBRACE)
+                            break;
+                        parser_advance(parser);
+                    }
+                    parser_synchronize(parser);
+                    continue;
+                }
+                if (!ast_list_push(variants, variant)) {
+                    ast_node_destroy(variant);
+                    destroy_member_lists(fields, methods, constants, variants);
+                    parser->level--;
+                    return 0;
+                }
+                continue;
+            }
         }
 
         const Token *field_name = parser_expect(parser, TOKEN_IDENTIFIER,
@@ -1700,9 +1799,7 @@ static int parse_struct_members(Parser *parser,
         if (field == NULL) {
             ast_node_destroy(default_value);
             ast_node_destroy(field_type);
-            ast_list_destroy(fields);
-            ast_list_destroy(methods);
-            ast_list_destroy(constants);
+            destroy_member_lists(fields, methods, constants, variants);
             parser->level--;
             return 0;
         }
@@ -1712,9 +1809,7 @@ static int parse_struct_members(Parser *parser,
 
         if (!ast_list_push(fields, field)) {
             ast_node_destroy(field);
-            ast_list_destroy(fields);
-            ast_list_destroy(methods);
-            ast_list_destroy(constants);
+            destroy_member_lists(fields, methods, constants, variants);
             parser->level--;
             return 0;
         }
@@ -1723,15 +1818,15 @@ static int parse_struct_members(Parser *parser,
 
     const Token *rbrace = parser_expect(parser, TOKEN_RBRACE, close_message);
     if (rbrace == NULL) {
-        ast_list_destroy(fields);
-        ast_list_destroy(methods);
-        ast_list_destroy(constants);
+        destroy_member_lists(fields, methods, constants, variants);
         return 0;
     }
 
     *out_fields = fields;
     *out_methods = methods;
     *out_constants = constants;
+    if (out_variants != NULL)
+        *out_variants = variants;
     *out_rbrace = rbrace;
     return 1;
 }
@@ -1769,7 +1864,7 @@ ASTNode *parse_struct(Parser *parser) {
     if (!parse_struct_members(parser,
                               "esperado '{' para abrir o corpo da struct",
                               "esperado '}' para fechar a struct",
-                              &fields, &methods, &constants, &rbrace)) {
+                              &fields, &methods, &constants, NULL, &rbrace)) {
         ast_node_destroy(base_type);
         return NULL;
     }
@@ -1826,43 +1921,8 @@ ASTNode *parse_enum(Parser *parser) {
         }
 
         size_t start_pos = parser->pos;
-        const Token *vname = parser_expect(parser, TOKEN_IDENTIFIER,
-                                           "esperado nome do valor do enum");
-        ASTNode *val = NULL;
-        int variant_ok = 0;
-
-        if (vname != NULL) {
-            if (parser_match(parser, TOKEN_ASSIGN)) {
-                const Token *eq_tok = &parser->token_list->items[parser->pos - 1];
-                if (parser_has_line_break(parser)) {
-                    parser_report_error(parser, eq_tok,
-                                        "esperado um valor depois de '='");
-                } else {
-                    val = parse_expression(parser);
-                    if (val != NULL)
-                        variant_ok = 1;
-                }
-            } else {
-                variant_ok = 1;
-            }
-        }
-
-        if (variant_ok) {
-            if (!parser_match(parser, TOKEN_SEMICOLON) &&
-                !parser_match(parser, TOKEN_COMMA)) {
-                const Token *next = parser_peek(parser);
-                if (next != NULL && next->kind != TOKEN_EOF &&
-                    next->kind != TOKEN_RBRACE &&
-                    !parser_has_line_break(parser)) {
-                    parser_report_error(parser, next,
-                                        "esperado ';', ',' ou quebra de linha após o valor do enum");
-                    variant_ok = 0;
-                }
-            }
-        }
-
-        if (!variant_ok) {
-            ast_node_destroy(val);
+        ASTNode *variant = parse_enum_variant(parser);
+        if (variant == NULL) {
             if (parser->pos == start_pos) {
                 const Token *cur = parser_peek(parser);
                 if (cur == NULL || cur->kind == TOKEN_EOF ||
@@ -1873,19 +1933,6 @@ ASTNode *parse_enum(Parser *parser) {
             parser_synchronize(parser);
             continue;
         }
-
-        SourceSpan end_span = val != NULL ? val->span : span_from_token(vname);
-        ASTNode *variant = new_ast_node(AST_ENUM_VARIANT,
-                                        span_merge(span_from_token(vname),
-                                                   end_span));
-        if (variant == NULL) {
-            ast_node_destroy(val);
-            ast_list_destroy(variants);
-            parser->level--;
-            return NULL;
-        }
-        variant->as.enum_variant.name = *vname;
-        variant->as.enum_variant.value = val;
 
         if (!ast_list_push(variants, variant)) {
             ast_node_destroy(variant);
@@ -1924,18 +1971,20 @@ ASTNode *parse_extension(Parser *parser) {
     Token target_name = {0};
     SourceSpan target_span = {0};
     if (!parse_qualified_name(parser,
-                              "esperado um nome de struct depois de 'extension'",
+                              "esperado um nome de struct ou enum depois de 'extension'",
                               &ns, &target_name, &target_span))
         return NULL;
 
     ASTList *fields = NULL;
     ASTList *methods = NULL;
     ASTList *constants = NULL;
+    ASTList *variants = NULL;
     const Token *rbrace = NULL;
     if (!parse_struct_members(parser,
                               "esperado '{' para abrir o corpo da extension",
                               "esperado '}' para fechar a extension",
-                              &fields, &methods, &constants, &rbrace)) {
+                              &fields, &methods, &constants, &variants,
+                              &rbrace)) {
         return NULL;
     }
 
@@ -1943,9 +1992,7 @@ ASTNode *parse_extension(Parser *parser) {
                                      span_merge(span_from_token(ext_tok),
                                                 span_from_token(rbrace)));
     if (ext_node == NULL) {
-        ast_list_destroy(fields);
-        ast_list_destroy(methods);
-        ast_list_destroy(constants);
+        destroy_member_lists(fields, methods, constants, variants);
         return NULL;
     }
     ext_node->as.extension_decl.namespace_name = ns;
@@ -1953,6 +2000,7 @@ ASTNode *parse_extension(Parser *parser) {
     ext_node->as.extension_decl.fields = fields;
     ext_node->as.extension_decl.methods = methods;
     ext_node->as.extension_decl.constants = constants;
+    ext_node->as.extension_decl.variants = variants;
     return ext_node;
 }
 

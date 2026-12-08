@@ -1,0 +1,33 @@
+extension Direction {
+    BACK = (int) Direction.DOWN + 10
+}
+
+enum Direction {
+    UP
+    DOWN
+}
+
+extension Direction {
+    LEFT
+    RIGHT = 10
+}
+
+func step(d: Direction) -> Direction {
+    if d == .LEFT {
+        return .RIGHT
+    }
+    return d
+}
+
+func main() -> int {
+    var d1: Direction = .BACK
+    var d2 := Direction.LEFT
+    var d3 := step(.LEFT)
+
+    if (int) d1 != 11 { return 1 }
+    if d2 != .LEFT { return 2 }
+    if d3 != Direction.RIGHT { return 3 }
+    if (int) Direction.RIGHT != 10 { return 4 }
+
+    return 0
+}

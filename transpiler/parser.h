@@ -191,6 +191,8 @@ struct ast_node {
             Token name;
             struct ast_node *value;             /* NULL se implícito */
             const struct ast_node *owner_enum;  /* AST_ENUM não pertencente */
+            const DiagnosticSource *owner_source;
+            struct sema_scope *owner_scope;
             int defined;
         } enum_variant;
         struct {
@@ -219,6 +221,7 @@ struct ast_node {
             ASTList *fields;    /* lista de AST_FIELD */
             ASTList *methods;   /* lista de AST_FUNC */
             ASTList *constants; /* lista de AST_VARIABLE */
+            ASTList *variants;  /* lista de AST_ENUM_VARIANT */
         } extension_decl;
         struct {
             Token path;            /* TOKEN_STRING */

@@ -1,0 +1,10 @@
+enum Direction {
+    UP
+    DOWN
+}
+
+extension Direction {
+    func extra() -> int {
+        return 1
+    }
+}

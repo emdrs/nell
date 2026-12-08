@@ -4096,6 +4096,16 @@ static void analyze_enum_decl(Sema *sema, ASTNode *node) {
         if (v == NULL || v->kind != AST_ENUM_VARIANT)
             continue;
 
+        const DiagnosticSource *prev_source = sema->source;
+        SemaScope *prev_global = sema->global_scope;
+        SemaScope *prev_current = sema->current_scope;
+        if (v->as.enum_variant.owner_source != NULL)
+            sema->source = v->as.enum_variant.owner_source;
+        if (v->as.enum_variant.owner_scope != NULL) {
+            sema->global_scope = v->as.enum_variant.owner_scope;
+            sema->current_scope = v->as.enum_variant.owner_scope;
+        }
+
         v->as.enum_variant.owner_enum = node;
         const Token *vname = &v->as.enum_variant.name;
 
@@ -4114,22 +4124,25 @@ static void analyze_enum_decl(Sema *sema, ASTNode *node) {
                 break;
             }
         }
-        if (dup)
-            continue;
-
-        if (v->as.enum_variant.value != NULL) {
-            SemaType vt = analyze_node(sema, v->as.enum_variant.value);
-            if (!type_is_error(vt) &&
-                ((!type_is_integer(vt) && !type_is_enum(vt)) ||
-                 !is_enum_const_expr(v->as.enum_variant.value))) {
-                sema_report_error(sema, v->as.enum_variant.value->span,
-                                  "valor do enum '%.*s' deve ser uma expressão inteira constante",
-                                  (int)ename->length,
-                                  ename->text != NULL ? ename->text : "");
+        if (!dup) {
+            if (v->as.enum_variant.value != NULL) {
+                SemaType vt = analyze_node(sema, v->as.enum_variant.value);
+                if (!type_is_error(vt) &&
+                    ((!type_is_integer(vt) && !type_is_enum(vt)) ||
+                     !is_enum_const_expr(v->as.enum_variant.value))) {
+                    sema_report_error(sema, v->as.enum_variant.value->span,
+                                      "valor do enum '%.*s' deve ser uma expressão inteira constante",
+                                      (int)ename->length,
+                                      ename->text != NULL ? ename->text : "");
+                }
             }
+
+            v->as.enum_variant.defined = 1;
         }
 
-        v->as.enum_variant.defined = 1;
+        sema->source = prev_source;
+        sema->global_scope = prev_global;
+        sema->current_scope = prev_current;
     }
 }
 
@@ -4548,6 +4561,46 @@ static void predeclare_struct_methods(Sema *sema, ASTNode *node) {
     }
 }
 
+static void merge_enum_extension(Sema *sema, ASTNode *node, ASTNode *target) {
+    const Token *tname = &node->as.extension_decl.target_name;
+    ASTList *ext_fields = node->as.extension_decl.fields;
+    ASTList *ext_methods = node->as.extension_decl.methods;
+    ASTList *ext_constants = node->as.extension_decl.constants;
+
+    const ASTNode *bad = NULL;
+    if (ext_fields != NULL && ext_fields->size > 0)
+        bad = ext_fields->items[0];
+    else if (ext_methods != NULL && ext_methods->size > 0)
+        bad = ext_methods->items[0];
+    else if (ext_constants != NULL && ext_constants->size > 0)
+        bad = ext_constants->items[0];
+
+    if (bad != NULL) {
+        sema_report_error(sema, bad->span.length > 0 ? bad->span : node->span,
+                          "extension de enum '%.*s' aceita apenas novas variantes",
+                          (int)tname->length,
+                          tname->text != NULL ? tname->text : "");
+        set_resolved(node, sema_type_error());
+        return;
+    }
+
+    ASTList *ext_variants = node->as.extension_decl.variants;
+    if (ext_variants != NULL && target->as.enum_decl.variants != NULL) {
+        for (size_t i = 0; i < ext_variants->size; i++) {
+            ASTNode *v = ext_variants->items[i];
+            if (v == NULL)
+                continue;
+            v->as.enum_variant.owner_source = sema->source;
+            v->as.enum_variant.owner_scope = sema->global_scope;
+            if (!ast_list_push(target->as.enum_decl.variants, v)) {
+                sema->oom = 1;
+                return;
+            }
+            ext_variants->items[i] = NULL;
+        }
+    }
+}
+
 static void merge_extension_decl(Sema *sema, ASTNode *node) {
     if (sema == NULL || node == NULL || node->kind != AST_EXTENSION || sema->oom)
         return;
@@ -4561,7 +4614,7 @@ static void merge_extension_decl(Sema *sema, ASTNode *node) {
         if (!reported) {
             if (ns->text != NULL && ns->length > 0) {
                 sema_report_error(sema, span_from_token(tname),
-                                  "struct '%.*s' não declarada no namespace '%.*s'",
+                                  "tipo '%.*s' não declarado no namespace '%.*s' para extension",
                                   (int)tname->length,
                                   tname->text != NULL ? tname->text : "",
                                   (int)ns->length, ns->text);
@@ -4575,10 +4628,30 @@ static void merge_extension_decl(Sema *sema, ASTNode *node) {
         set_resolved(node, sema_type_error());
         return;
     }
+
+    if (sym->kind == SEMA_SYMBOL_ENUM && sym->declaration != NULL &&
+        sym->declaration->kind == AST_ENUM) {
+        merge_enum_extension(sema, node, sym->declaration);
+        return;
+    }
+
     if (sym->kind != SEMA_SYMBOL_STRUCT || sym->declaration == NULL ||
         sym->declaration->kind != AST_STRUCT) {
         sema_report_error(sema, span_from_token(tname),
-                          "'%.*s' não é uma struct",
+                          "'%.*s' não é uma struct ou enum",
+                          (int)tname->length,
+                          tname->text != NULL ? tname->text : "");
+        set_resolved(node, sema_type_error());
+        return;
+    }
+
+    ASTList *ext_variants = node->as.extension_decl.variants;
+    if (ext_variants != NULL && ext_variants->size > 0) {
+        SourceSpan err_span = ext_variants->items[0] != NULL
+            ? ext_variants->items[0]->span
+            : node->span;
+        sema_report_error(sema, err_span,
+                          "extension de struct '%.*s' não pode declarar variantes de enum",
                           (int)tname->length,
                           tname->text != NULL ? tname->text : "");
         set_resolved(node, sema_type_error());
@@ -4930,8 +5003,22 @@ int sema_analyze_modules(Sema *sema, SemaModuleUnit *units, size_t count) {
         sema->current_scope = units[u].scope;
         ASTList *ast = units[u].ast;
         for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
-            if (ast->items[i] != NULL && ast->items[i]->kind == AST_ENUM)
-                analyze_enum_decl(sema, ast->items[i]);
+            if (ast->items[i] != NULL && ast->items[i]->kind == AST_FUNC)
+                predeclare_function(sema, ast->items[i], units[u].c_prefix);
+        }
+    }
+
+    for (size_t u = 0; u < count && !sema->oom; u++)
+        bind_module_imports(sema, &units[u], units, count, SEMA_SYMBOL_FUNC, 0);
+
+    for (size_t u = 0; u < count && !sema->oom; u++) {
+        sema->source = units[u].source;
+        sema->global_scope = units[u].scope;
+        sema->current_scope = units[u].scope;
+        ASTList *ast = units[u].ast;
+        for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
+            if (ast->items[i] != NULL && ast->items[i]->kind == AST_EXTENSION)
+                merge_extension_decl(sema, ast->items[i]);
         }
     }
 
@@ -4941,13 +5028,10 @@ int sema_analyze_modules(Sema *sema, SemaModuleUnit *units, size_t count) {
         sema->current_scope = units[u].scope;
         ASTList *ast = units[u].ast;
         for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
-            if (ast->items[i] != NULL && ast->items[i]->kind == AST_FUNC)
-                predeclare_function(sema, ast->items[i], units[u].c_prefix);
+            if (ast->items[i] != NULL && ast->items[i]->kind == AST_ENUM)
+                analyze_enum_decl(sema, ast->items[i]);
         }
     }
-
-    for (size_t u = 0; u < count && !sema->oom; u++)
-        bind_module_imports(sema, &units[u], units, count, SEMA_SYMBOL_FUNC, 0);
 
     for (size_t u = 0; u < count && !sema->oom; u++) {
         sema->source = units[u].source;
@@ -4968,17 +5052,6 @@ int sema_analyze_modules(Sema *sema, SemaModuleUnit *units, size_t count) {
         for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
             if (ast->items[i] != NULL && ast->items[i]->kind == AST_STRUCT)
                 check_struct_inheritance_cycles(sema, ast->items[i]);
-        }
-    }
-
-    for (size_t u = 0; u < count && !sema->oom; u++) {
-        sema->source = units[u].source;
-        sema->global_scope = units[u].scope;
-        sema->current_scope = units[u].scope;
-        ASTList *ast = units[u].ast;
-        for (size_t i = 0; ast != NULL && i < ast->size && !sema->oom; i++) {
-            if (ast->items[i] != NULL && ast->items[i]->kind == AST_EXTENSION)
-                merge_extension_decl(sema, ast->items[i]);
         }
     }
 

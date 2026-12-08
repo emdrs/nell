@@ -1,0 +1,27 @@
+#run {
+    func my_lex(self: NamedBlock *, sub: Lexer *, out: TokenList **) -> int {
+        var list: TokenList * = token_list_create()
+        if list == 0 {
+            return 0
+        }
+        if lexer_tokenize(sub, list) == 0 {
+            token_list_free(list)
+            return 0
+        }
+        *out = list
+        return 1
+    }
+
+    func bad_parse(self: NamedBlock *, tokens: TokenList *, parser: Parser *, out: ASTNode **) -> int {
+        var tok: Token * = token_list_get(tokens, 0)
+        parser_report_error(parser, tok, "erro sintatico no bloco nomeado")
+        return 0
+    }
+
+    api.add_named_block("check_tok", my_lex, bad_parse, 0, 0)
+}
+
+func main() -> int {
+    #check_tok { abc }
+    return 0
+}

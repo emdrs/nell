@@ -306,7 +306,7 @@ int nell_register_block(NellAPI *api, const NamedBlock *block) {
 }
 
 typedef int  (*NellLexFn)(const NamedBlock *, Lexer *, TokenList **);
-typedef int  (*NellParseFn)(const NamedBlock *, const TokenList *, NellAPI *, ASTNode **);
+typedef int  (*NellParseFn)(const NamedBlock *, const TokenList *, Parser *, ASTNode **);
 typedef int  (*NellSemaFn)(const NamedBlock *, Sema *, ASTNode *);
 typedef int  (*NellEmitFn)(const NamedBlock *, Codegen *, const ASTNode *);
 typedef void (*NellClearNodeFn)(const NamedBlock *, ASTNode *);

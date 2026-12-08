@@ -14,7 +14,7 @@
         return 1
     }
 
-    func my_parse(self: NamedBlock *, tokens: TokenList *, host: NellAPI *, out: ASTNode **) -> int {
+    func my_parse(self: NamedBlock *, tokens: TokenList *, parser: Parser *, out: ASTNode **) -> int {
         var tok: Token * = token_list_get(tokens, 0)
         if tok == 0 {
             return 0

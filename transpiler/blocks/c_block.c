@@ -85,8 +85,8 @@ static int c_block_lex(const NamedBlock *self, Lexer *sub_lexer,
 }
 
 static int c_block_parse(const NamedBlock *self, const TokenList *tokens,
-                         NellAPI *api, ASTNode **out) {
-    (void)api;
+                         Parser *parser, ASTNode **out) {
+    (void)parser;
     if (out == NULL)
         return 0;
 
