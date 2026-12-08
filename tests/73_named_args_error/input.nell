@@ -1,0 +1,16 @@
+struct Ponto {
+    x: int = 1
+    y: int = 2
+}
+
+func soma(a: int, b: int = 10, c: int = 5) -> int {
+    return a + b + c
+}
+
+var e1 := soma(a: 1, 2)
+var e2 := soma(1, z: 3)
+var e3 := soma(1, a: 2)
+var e4 := soma(a: 1, a: 2)
+var e5 := soma(c: 10)
+var p1 := Ponto(z: 1)
+var p2 := Ponto(1, x: 2)

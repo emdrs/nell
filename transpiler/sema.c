@@ -1655,6 +1655,44 @@ static SemaType analyze_func_body(Sema *sema, ASTNode *node,
     return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
 }
 
+static ASTNode *call_arg_value(ASTNode *arg) {
+    if (arg != NULL && arg->kind == AST_NAMED_ARG)
+        return arg->as.named_arg.value;
+    return arg;
+}
+
+static int call_has_named_args(const ASTList *args) {
+    if (args == NULL)
+        return 0;
+    for (size_t i = 0; i < args->size; i++) {
+        if (args->items[i] != NULL && args->items[i]->kind == AST_NAMED_ARG)
+            return 1;
+    }
+    return 0;
+}
+
+static int store_resolved_call_args(Sema *sema, ASTNode *call_node,
+                                    ASTNode *const *slots, size_t count) {
+    if (call_node == NULL || call_node->kind != AST_CALL)
+        return 0;
+    free((void *)call_node->as.call.resolved_args);
+    call_node->as.call.resolved_args = NULL;
+    call_node->as.call.resolved_arg_count = 0;
+    if (count == 0 || slots == NULL)
+        return 1;
+    const ASTNode **copy = malloc(count * sizeof *copy);
+    if (copy == NULL) {
+        if (sema != NULL)
+            sema->oom = 1;
+        return 0;
+    }
+    for (size_t i = 0; i < count; i++)
+        copy[i] = slots[i];
+    call_node->as.call.resolved_args = copy;
+    call_node->as.call.resolved_arg_count = count;
+    return 1;
+}
+
 static SemaType validate_struct_ctor_call(Sema *sema, ASTNode *call_node,
                                           ASTNode *callee, ASTNode *st,
                                           const Token *name, ASTList *args) {
@@ -1670,25 +1708,88 @@ static SemaType validate_struct_ctor_call(Sema *sema, ASTNode *call_node,
         return set_resolved(call_node, sema_type_error());
     }
 
-    int arg_error = 0;
+    ASTNode **slots = field_count > 0 ? calloc(field_count, sizeof *slots) : NULL;
+    if (field_count > 0 && slots == NULL) {
+        sema->oom = 1;
+        set_resolved(callee, sema_type_error());
+        return set_resolved(call_node, sema_type_error());
+    }
+
+    int map_error = 0;
+    int seen_named = 0;
     for (size_t i = 0; i < arg_count; i++) {
+        ASTNode *arg = args->items[i];
+        if (arg != NULL && arg->kind == AST_NAMED_ARG) {
+            seen_named = 1;
+            const Token *fname = &arg->as.named_arg.name;
+            size_t found_idx = field_count;
+            for (size_t j = field_count; j > 0; j--) {
+                const ASTNode *field = get_struct_field_at(st, j - 1);
+                if (field != NULL && field->kind == AST_FIELD &&
+                    token_text_equals(&field->as.field.name, fname)) {
+                    found_idx = j - 1;
+                    break;
+                }
+            }
+            if (found_idx == field_count) {
+                sema_report_error(sema, arg->span,
+                                  "struct '%.*s' não possui campo chamado '%.*s'",
+                                  (int)name->length,
+                                  name->text != NULL ? name->text : "",
+                                  (int)fname->length,
+                                  fname->text != NULL ? fname->text : "");
+                map_error = 1;
+                break;
+            }
+            if (slots[found_idx] != NULL) {
+                sema_report_error(sema, arg->span,
+                                  "campo '%.*s' informado mais de uma vez na inicialização de '%.*s'",
+                                  (int)fname->length,
+                                  fname->text != NULL ? fname->text : "",
+                                  (int)name->length,
+                                  name->text != NULL ? name->text : "");
+                map_error = 1;
+                break;
+            }
+            slots[found_idx] = arg->as.named_arg.value;
+        } else {
+            if (seen_named) {
+                sema_report_error(sema, arg != NULL ? arg->span : call_node->span,
+                                  "argumento posicional não pode aparecer após argumento nomeado");
+                map_error = 1;
+                break;
+            }
+            slots[i] = arg;
+        }
+    }
+
+    if (map_error) {
+        free(slots);
+        set_resolved(callee, sema_type_error());
+        return set_resolved(call_node, sema_type_error());
+    }
+
+    int arg_error = 0;
+    for (size_t i = 0; i < field_count; i++) {
+        ASTNode *arg_val = slots[i];
+        if (arg_val == NULL)
+            continue;
         const ASTNode *field = get_struct_field_at(st, i);
         SemaType ftype = field != NULL ? field->resolved_type : sema_type_error();
-        if (is_contextual_member(args->items[i]) ||
-            is_array_literal_node(args->items[i]))
-            analyze_node_with_expected(sema, args->items[i], ftype);
-        SemaType atype = args->items[i]->resolved_type;
+        if (is_contextual_member(arg_val) || is_array_literal_node(arg_val))
+            analyze_node_with_expected(sema, arg_val, ftype);
+        SemaType atype = arg_val->resolved_type;
         if (!type_is_error(ftype) && type_is_array(ftype) &&
-            unwrap_array_literal(args->items[i]) == NULL) {
-            sema_report_error(sema, args->items[i]->span,
+            unwrap_array_literal(arg_val) == NULL) {
+            sema_report_error(sema, arg_val->span,
                               "campo array só pode ser inicializado com literal '[...]'");
             arg_error = 1;
         } else if (!type_is_error(ftype) && !type_is_error(atype) &&
-                   !type_is_assignable_expr(ftype, atype, args->items[i])) {
+                   !type_is_assignable_expr(ftype, atype, arg_val)) {
             char fbuf[64], abuf[64];
             sema_type_format(ftype, fbuf, sizeof fbuf);
             sema_type_format(atype, abuf, sizeof abuf);
-            sema_report_error(sema, args->items[i]->span,
+            sema_report_error(sema, arg_val->span,
                               "argumento %zu incompatível para struct '%.*s': esperado '%s', recebido '%s'",
                               i + 1, (int)name->length,
                               name->text != NULL ? name->text : "",
@@ -1697,10 +1798,13 @@ static SemaType validate_struct_ctor_call(Sema *sema, ASTNode *call_node,
         }
     }
 
-    if (arg_error) {
+    if (arg_error ||
+        !store_resolved_call_args(sema, call_node, slots, field_count)) {
+        free(slots);
         set_resolved(callee, sema_type_error());
         return set_resolved(call_node, sema_type_error());
     }
+    free(slots);
 
     call_node->as.call.resolved_struct = st;
     SemaType st_type = sema_type_make(SEMA_TYPE_NAMED, 0);
@@ -1833,13 +1937,19 @@ static const SemaScope *find_symbol_scope(const Sema *sema, const Token *name,
     return NULL;
 }
 
-static SemaType validate_call_args(Sema *sema, ASTNode *call_node,
-                                   ASTNode *callee, ASTNode *fn,
-                                   const Token *name, ASTList *args,
-                                   const char *label) {
+static int map_call_args_to_params(Sema *sema, const ASTNode *call_node,
+                                   const ASTNode *fn, const Token *name,
+                                   ASTList *args, const char *label,
+                                   int report_errors, ASTNode ***out_slots,
+                                   size_t *out_param_count) {
+    *out_slots = NULL;
+    *out_param_count = 0;
+
     ASTList *params = fn->as.func_decl.params;
-    size_t arg_count = args != NULL ? args->size : 0;
     size_t param_count = params != NULL ? params->size : 0;
+    size_t arg_count = args != NULL ? args->size : 0;
+    int has_named = call_has_named_args(args);
+
     size_t required_count = 0;
     if (params != NULL) {
         for (size_t i = 0; i < params->size; i++) {
@@ -1850,37 +1960,146 @@ static SemaType validate_call_args(Sema *sema, ASTNode *call_node,
         }
     }
 
-    if (arg_count < required_count || arg_count > param_count) {
-        if (required_count == param_count) {
+    if (!has_named && (arg_count < required_count || arg_count > param_count)) {
+        if (report_errors) {
+            if (required_count == param_count) {
+                sema_report_error(sema, call_node->span,
+                                  "%s '%.*s' espera %zu argumento(s), mas recebeu %zu",
+                                  label, (int)name->length,
+                                  name->text != NULL ? name->text : "",
+                                  param_count, arg_count);
+            } else {
+                sema_report_error(sema, call_node->span,
+                                  "%s '%.*s' espera entre %zu e %zu argumento(s), mas recebeu %zu",
+                                  label, (int)name->length,
+                                  name->text != NULL ? name->text : "",
+                                  required_count, param_count, arg_count);
+            }
+        }
+        return 0;
+    }
+
+    if (arg_count > param_count) {
+        if (report_errors) {
             sema_report_error(sema, call_node->span,
-                              "%s '%.*s' espera %zu argumento(s), mas recebeu %zu",
+                              "%s '%.*s' aceita no máximo %zu argumento(s), mas recebeu %zu",
                               label, (int)name->length,
                               name->text != NULL ? name->text : "",
                               param_count, arg_count);
-        } else {
-            sema_report_error(sema, call_node->span,
-                              "%s '%.*s' espera entre %zu e %zu argumento(s), mas recebeu %zu",
-                              label, (int)name->length,
-                              name->text != NULL ? name->text : "",
-                              required_count, param_count, arg_count);
         }
+        return 0;
+    }
+
+    ASTNode **slots = param_count > 0 ? calloc(param_count, sizeof *slots) : NULL;
+    if (param_count > 0 && slots == NULL) {
+        sema->oom = 1;
+        return 0;
+    }
+
+    int seen_named = 0;
+    for (size_t i = 0; i < arg_count; i++) {
+        ASTNode *arg = args->items[i];
+        if (arg != NULL && arg->kind == AST_NAMED_ARG) {
+            seen_named = 1;
+            const Token *aname = &arg->as.named_arg.name;
+            size_t found_idx = param_count;
+            for (size_t p = 0; p < param_count; p++) {
+                const ASTNode *param = params->items[p];
+                if (param != NULL && param->kind == AST_PARAM &&
+                    token_text_equals(&param->as.param.name, aname)) {
+                    found_idx = p;
+                    break;
+                }
+            }
+            if (found_idx == param_count) {
+                if (report_errors) {
+                    sema_report_error(sema, arg->span,
+                                      "%s '%.*s' não possui parâmetro chamado '%.*s'",
+                                      label, (int)name->length,
+                                      name->text != NULL ? name->text : "",
+                                      (int)aname->length,
+                                      aname->text != NULL ? aname->text : "");
+                }
+                free(slots);
+                return 0;
+            }
+            if (slots[found_idx] != NULL) {
+                if (report_errors) {
+                    sema_report_error(sema, arg->span,
+                                      "parâmetro '%.*s' informado mais de uma vez na chamada de '%.*s'",
+                                      (int)aname->length,
+                                      aname->text != NULL ? aname->text : "",
+                                      (int)name->length,
+                                      name->text != NULL ? name->text : "");
+                }
+                free(slots);
+                return 0;
+            }
+            slots[found_idx] = arg->as.named_arg.value;
+        } else {
+            if (seen_named) {
+                if (report_errors) {
+                    sema_report_error(sema, arg != NULL ? arg->span : call_node->span,
+                                      "argumento posicional não pode aparecer após argumento nomeado");
+                }
+                free(slots);
+                return 0;
+            }
+            slots[i] = arg;
+        }
+    }
+
+    for (size_t p = 0; p < param_count; p++) {
+        const ASTNode *param = params->items[p];
+        if (param != NULL && param->kind == AST_PARAM &&
+            slots[p] == NULL && param->as.param.default_value == NULL) {
+            if (report_errors) {
+                const Token *pname = &param->as.param.name;
+                sema_report_error(sema, call_node->span,
+                                  "parâmetro obrigatório '%.*s' não foi informado na chamada de '%.*s'",
+                                  (int)pname->length,
+                                  pname->text != NULL ? pname->text : "",
+                                  (int)name->length,
+                                  name->text != NULL ? name->text : "");
+            }
+            free(slots);
+            return 0;
+        }
+    }
+
+    *out_slots = slots;
+    *out_param_count = param_count;
+    return 1;
+}
+
+static SemaType validate_call_args(Sema *sema, ASTNode *call_node,
+                                   ASTNode *callee, ASTNode *fn,
+                                   const Token *name, ASTList *args,
+                                   const char *label) {
+    ASTList *params = fn->as.func_decl.params;
+    ASTNode **slots = NULL;
+    size_t param_count = 0;
+    if (!map_call_args_to_params(sema, call_node, fn, name, args, label, 1,
+                                 &slots, &param_count)) {
         set_resolved(callee, sema_type_error());
         return set_resolved(call_node, sema_type_error());
     }
 
     int arg_error = 0;
-    for (size_t i = 0; i < arg_count; i++) {
+    for (size_t i = 0; i < param_count; i++) {
+        ASTNode *arg_val = slots[i];
+        if (arg_val == NULL)
+            continue;
         SemaType ptype = params->items[i]->resolved_type;
-        if (is_contextual_member(args->items[i]) ||
-            is_array_literal_node(args->items[i]))
-            analyze_node_with_expected(sema, args->items[i], ptype);
-        SemaType atype = args->items[i]->resolved_type;
+        if (is_contextual_member(arg_val) || is_array_literal_node(arg_val))
+            analyze_node_with_expected(sema, arg_val, ptype);
+        SemaType atype = arg_val->resolved_type;
         if (!type_is_error(ptype) && !type_is_error(atype) &&
-            !type_is_assignable_expr(ptype, atype, args->items[i])) {
+            !type_is_assignable_expr(ptype, atype, arg_val)) {
             char pbuf[64], abuf[64];
             sema_type_format(ptype, pbuf, sizeof pbuf);
             sema_type_format(atype, abuf, sizeof abuf);
-            sema_report_error(sema, args->items[i]->span,
+            sema_report_error(sema, arg_val->span,
                               "argumento %zu incompatível para '%.*s': esperado '%s', recebido '%s'",
                               i + 1, (int)name->length,
                               name->text != NULL ? name->text : "",
@@ -1889,10 +2108,13 @@ static SemaType validate_call_args(Sema *sema, ASTNode *call_node,
         }
     }
 
-    if (arg_error) {
+    if (arg_error ||
+        !store_resolved_call_args(sema, call_node, slots, param_count)) {
+        free(slots);
         set_resolved(callee, sema_type_error());
         return set_resolved(call_node, sema_type_error());
     }
+    free(slots);
 
     call_node->as.call.resolved_func = fn;
     if (callee != NULL && callee->kind == AST_IDENTIFIER)
@@ -1924,14 +2146,27 @@ static SemaType resolve_overload_call(Sema *sema, ASTNode *call_node,
     }
 
     size_t arg_count = args != NULL ? args->size : 0;
+    int seen_named = 0;
     for (size_t i = 0; i < arg_count; i++) {
-        if (args->items[i] != NULL &&
-            is_array_literal_node(args->items[i]) &&
-            args->items[i]->resolved_type.kind == SEMA_TYPE_UNRESOLVED) {
-            analyze_node(sema, args->items[i]);
+        ASTNode *raw_arg = args->items[i];
+        if (raw_arg != NULL && raw_arg->kind == AST_NAMED_ARG) {
+            seen_named = 1;
+        } else if (seen_named) {
+            sema_report_error(sema, raw_arg != NULL ? raw_arg->span : call_node->span,
+                              "argumento posicional não pode aparecer após argumento nomeado");
+            set_resolved(callee, sema_type_error());
+            return set_resolved(call_node, sema_type_error());
         }
-        if (args->items[i] != NULL &&
-            type_is_error(args->items[i]->resolved_type)) {
+
+        ASTNode *arg_val = call_arg_value(raw_arg);
+        if (arg_val != NULL &&
+            is_array_literal_node(arg_val) &&
+            arg_val->resolved_type.kind == SEMA_TYPE_UNRESOLVED) {
+            analyze_node(sema, arg_val);
+            if (raw_arg != arg_val)
+                set_resolved(raw_arg, arg_val->resolved_type);
+        }
+        if (arg_val != NULL && type_is_error(arg_val->resolved_type)) {
             set_resolved(callee, sema_type_error());
             return set_resolved(call_node, sema_type_error());
         }
@@ -1946,25 +2181,28 @@ static SemaType resolve_overload_call(Sema *sema, ASTNode *call_node,
     for (size_t k = 0; k < cand_count; k++) {
         ASTNode *fn = cands[k].fn;
         ASTList *params = fn->as.func_decl.params;
-        size_t param_count = params != NULL ? params->size : 0;
-        size_t required_count = 0;
-        if (params != NULL) {
-            for (size_t i = 0; i < params->size; i++) {
-                const ASTNode *param = params->items[i];
-                if (param != NULL && param->kind == AST_PARAM &&
-                    param->as.param.default_value == NULL)
-                    required_count++;
+        ASTNode **slots = NULL;
+        size_t param_count = 0;
+        if (!map_call_args_to_params(sema, call_node, fn, name, args, label, 0,
+                                     &slots, &param_count)) {
+            if (sema->oom) {
+                set_resolved(callee, sema_type_error());
+                return set_resolved(call_node, sema_type_error());
             }
-        }
-        if (arg_count < required_count || arg_count > param_count)
             continue;
+        }
 
         size_t conv = 0;
+        size_t provided = 0;
         int ok = 1;
-        for (size_t i = 0; i < arg_count; i++) {
+        for (size_t i = 0; i < param_count; i++) {
+            ASTNode *arg_val = slots[i];
+            if (arg_val == NULL)
+                continue;
+            provided++;
             SemaType ptype = params->items[i]->resolved_type;
-            if (is_contextual_member(args->items[i])) {
-                ASTNode *cm = unwrap_contextual_member(args->items[i]);
+            if (is_contextual_member(arg_val)) {
+                ASTNode *cm = unwrap_contextual_member(arg_val);
                 if (cm == NULL) {
                     ok = 0;
                     break;
@@ -1994,18 +2232,19 @@ static SemaType resolve_overload_call(Sema *sema, ASTNode *call_node,
                 ok = 0;
                 break;
             }
-            SemaType atype = args->items[i]->resolved_type;
-            if (!type_is_assignable_expr(ptype, atype, args->items[i])) {
+            SemaType atype = arg_val->resolved_type;
+            if (!type_is_assignable_expr(ptype, atype, arg_val)) {
                 ok = 0;
                 break;
             }
             if (!type_equals(ptype, atype))
                 conv++;
         }
+        free(slots);
         if (!ok)
             continue;
 
-        size_t def = param_count - arg_count;
+        size_t def = param_count - provided;
         unsigned int depth = cands[k].inheritance_depth;
         if (best_ties == 0 || conv < best_conv ||
             (conv == best_conv &&
@@ -2692,6 +2931,10 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
         return sema_type_error();
 
     switch (node->kind) {
+        case AST_NAMED_ARG:
+            return set_resolved(node,
+                                analyze_node(sema, node->as.named_arg.value));
+
         case AST_LITERAL:
             switch (node->as.literal.value.kind) {
                 case TOKEN_INT:
@@ -2995,7 +3238,8 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             ASTList *args = node->as.call.args;
             if (args != NULL) {
                 for (size_t i = 0; i < args->size && !sema->oom; i++) {
-                    ASTNode *arg = args->items[i];
+                    ASTNode *raw_arg = args->items[i];
+                    ASTNode *arg = call_arg_value(raw_arg);
                     if (arg != NULL && arg->kind == AST_IDENTIFIER) {
                         const SemaSymbol *fsym = NULL;
                         const SemaScope *fscope = find_symbol_scope(
@@ -3022,6 +3266,8 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                                                       ? aname->text
                                                       : "");
                                 set_resolved(arg, sema_type_error());
+                                if (raw_arg != arg)
+                                    set_resolved(raw_arg, sema_type_error());
                                 continue;
                             }
                             ASTNode *decl = fsym->declaration;
@@ -3031,12 +3277,16 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                             arg->as.identifier.emit_as_callback = 1;
                             set_resolved(arg,
                                          sema_type_make(SEMA_TYPE_CALLBACK, 0));
+                            if (raw_arg != arg)
+                                set_resolved(raw_arg, arg->resolved_type);
                             continue;
                         }
                     }
                     if (is_contextual_member(arg) || is_array_literal_node(arg))
                         continue;
-                    analyze_node(sema, arg);
+                    SemaType atype = analyze_node(sema, arg);
+                    if (raw_arg != arg)
+                        set_resolved(raw_arg, atype);
                 }
             }
 

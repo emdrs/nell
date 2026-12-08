@@ -1,0 +1,71 @@
+import "lib.nell" as lib
+
+enum Color {
+    RED = 1
+    GREEN = 2
+}
+
+struct Ponto {
+    x: int = 1
+    y: int = 2
+
+    func mover(dx: int = 0, dy: int = 0) {
+        self.x += dx
+        self.y += dy
+    }
+}
+
+struct Derivada: Ponto {
+    z: int = 3
+
+    func soma(extra: int = 0) -> int {
+        return self.x + self.y + self.z + extra
+    }
+}
+
+func soma(a: int, b: int = 10, c: int = 5) -> int {
+    return a + b + c
+}
+
+func draw(size: int = 8, color: Color = .RED) -> int {
+    return size * 10 + (int) color
+}
+
+func pick(a: int, scale: int = 1) -> int {
+    return a * scale + 100
+}
+
+func pick(a: int, tag: float = 0.0) -> int {
+    return a + (int)tag + 200
+}
+
+func main() -> int {
+    if soma(10, c: 10) != 30 { return 1 }
+    if soma(b: 20, a: 1) != 26 { return 2 }
+    if soma(c: 1, b: 2, a: 3) != 6 { return 3 }
+    if soma(4, b: 6) != 15 { return 4 }
+
+    if draw(color: .GREEN, size: 3) != 32 { return 5 }
+    if draw(color: .GREEN) != 82 { return 6 }
+
+    var p := Ponto(y: 20)
+    if p.x != 1 { return 7 }
+    if p.y != 20 { return 8 }
+    p.mover(dy: 5, dx: 2)
+    if p.x != 3 { return 9 }
+    if p.y != 25 { return 10 }
+
+    var d := Derivada(z: 7, x: 10)
+    if d.x != 10 { return 11 }
+    if d.y != 2 { return 12 }
+    if d.z != 7 { return 13 }
+    d.mover(dy: 4)
+    if d.soma(extra: 1) != 24 { return 14 }
+
+    if lib.calc(c: 9, a: 1) != 209 { return 15 }
+
+    if pick(scale: 2, a: 5) != 110 { return 16 }
+    if pick(tag: 3.0, a: 5) != 208 { return 17 }
+
+    return 0
+}

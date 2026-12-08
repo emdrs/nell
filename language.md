@@ -113,6 +113,7 @@ soma(10, 5)
 // Parametros nomeados
 
 soma(b: 10, a: 20)
+soma(10, c: 10)
 
 # Structs
 

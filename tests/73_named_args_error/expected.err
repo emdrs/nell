@@ -1,0 +1,6 @@
+erro[semantica]: argumento posicional não pode aparecer após argumento nomeado
+erro[semantica]: função 'soma' não possui parâmetro chamado 'z'
+erro[semantica]: parâmetro 'a' informado mais de uma vez na chamada de 'soma'
+erro[semantica]: parâmetro obrigatório 'a' não foi informado na chamada de 'soma'
+erro[semantica]: struct 'Ponto' não possui campo chamado 'z'
+erro[semantica]: campo 'x' informado mais de uma vez na inicialização de 'Ponto'

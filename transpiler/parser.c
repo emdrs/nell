@@ -97,10 +97,17 @@ void ast_node_clear(ASTNode *node) {
         case AST_CALL:
             ast_node_destroy(node->as.call.callee);
             ast_list_destroy(node->as.call.args);
+            free((void *)node->as.call.resolved_args);
             node->as.call.callee = NULL;
             node->as.call.args = NULL;
             node->as.call.resolved_func = NULL;
             node->as.call.resolved_struct = NULL;
+            node->as.call.resolved_args = NULL;
+            node->as.call.resolved_arg_count = 0;
+            break;
+        case AST_NAMED_ARG:
+            ast_node_destroy(node->as.named_arg.value);
+            node->as.named_arg.value = NULL;
             break;
         case AST_FIELD:
             ast_node_destroy(node->as.field.declared_type);
@@ -299,6 +306,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_ALLOC:      fputs("AST_ALLOC", stdout);      break;
         case AST_INDEX:      fputs("AST_INDEX", stdout);      break;
         case AST_ARRAY_LITERAL: fputs("AST_ARRAY_LITERAL", stdout); break;
+        case AST_NAMED_ARG:  fputs("AST_NAMED_ARG", stdout);  break;
         case AST_CUSTOM:     fputs("AST_CUSTOM", stdout);     break;
         default:
             if (node->kind >= AST_USER_BASE)
@@ -324,6 +332,7 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_IMPORT:     token = node->as.import_stmt.path;       break;
         case AST_FIELD:      token = node->as.field.name;             break;
         case AST_MEMBER:     token = node->as.member.member;   break;
+        case AST_NAMED_ARG:  token = node->as.named_arg.name;  break;
         case AST_FOR:
             if (node->as.for_stmt.has_iter_name)
                 token = node->as.for_stmt.iter_name;
@@ -421,6 +430,9 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_CALL:
             ast_node_show(node->as.call.callee, depth + 1);
             ast_list_show(node->as.call.args, depth + 1);
+            break;
+        case AST_NAMED_ARG:
+            ast_node_show(node->as.named_arg.value, depth + 1);
             break;
         case AST_FIELD:
             ast_node_show(node->as.field.declared_type, depth + 1);
@@ -2697,7 +2709,55 @@ static ASTNode *parse_expression_prec(Parser *parser, int min_prec) {
             const Token *next = parser_peek(parser);
             if (next != NULL && next->kind != TOKEN_RPAREN) {
                 for (;;) {
-                    ASTNode *arg = parse_expression(parser);
+                    const Token *arg_tok = parser_peek(parser);
+                    const Token *after = parser_peek_offset(parser, 1);
+                    ASTNode *arg = NULL;
+                    if (arg_tok != NULL && arg_tok->kind == TOKEN_COLON) {
+                        parser_report_error(parser, arg_tok,
+                                            "esperado nome do parâmetro antes de ':'");
+                        ast_list_destroy(args);
+                        ast_node_destroy(left);
+                        parser->group_depth--;
+                        return NULL;
+                    }
+                    if (arg_tok != NULL && arg_tok->kind == TOKEN_IDENTIFIER &&
+                        after != NULL && after->kind == TOKEN_COLON) {
+                        Token label = *parser_advance(parser);
+                        parser_advance(parser); /* ':' */
+                        const Token *val_tok = parser_peek(parser);
+                        if (val_tok == NULL || val_tok->kind == TOKEN_EOF ||
+                            val_tok->kind == TOKEN_RPAREN ||
+                            val_tok->kind == TOKEN_COMMA) {
+                            parser_report_error(
+                                parser, val_tok != NULL ? val_tok : &label,
+                                "esperada uma expressão após ':' no argumento nomeado");
+                            ast_list_destroy(args);
+                            ast_node_destroy(left);
+                            parser->group_depth--;
+                            return NULL;
+                        }
+                        ASTNode *val = parse_expression(parser);
+                        if (val == NULL) {
+                            ast_list_destroy(args);
+                            ast_node_destroy(left);
+                            parser->group_depth--;
+                            return NULL;
+                        }
+                        arg = new_ast_node(AST_NAMED_ARG,
+                                           span_merge(span_from_token(&label),
+                                                      val->span));
+                        if (arg == NULL) {
+                            ast_node_destroy(val);
+                            ast_list_destroy(args);
+                            ast_node_destroy(left);
+                            parser->group_depth--;
+                            return NULL;
+                        }
+                        arg->as.named_arg.name = label;
+                        arg->as.named_arg.value = val;
+                    } else {
+                        arg = parse_expression(parser);
+                    }
                     if (arg == NULL || !ast_list_push(args, arg)) {
                         ast_node_destroy(arg);
                         ast_list_destroy(args);

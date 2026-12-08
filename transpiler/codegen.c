@@ -734,7 +734,9 @@ static const ASTNode *unwrap_array_literal_cg(const ASTNode *node) {
 }
 
 static int emit_struct_init_list(Codegen *cg, const ASTNode *st,
-                                 const ASTList *args);
+                                 const ASTList *args,
+                                 const ASTNode *const *resolved_args,
+                                 size_t resolved_arg_count);
 
 static int emit_array_init_list(Codegen *cg, const ASTNode *arr_lit,
                                 SemaType elem_type) {
@@ -760,7 +762,9 @@ static int emit_array_init_list(Codegen *cg, const ASTNode *arr_lit,
             elem_type.pointer_level == 0 &&
             elem_type.struct_decl == elem->as.call.resolved_struct) {
             if (!emit_struct_init_list(cg, elem->as.call.resolved_struct,
-                                       elem->as.call.args))
+                                       elem->as.call.args,
+                                       elem->as.call.resolved_args,
+                                       elem->as.call.resolved_arg_count))
                 return 0;
         } else if (!codegen_emit_expression(cg, elements->items[i])) {
             return 0;
@@ -769,8 +773,26 @@ static int emit_array_init_list(Codegen *cg, const ASTNode *arr_lit,
     return codegen_write(cg, " }");
 }
 
+static int resolved_range_has_arg(const ASTNode *const *resolved_args,
+                                  size_t resolved_arg_count,
+                                  size_t start, size_t count) {
+    if (resolved_args == NULL)
+        return 0;
+    size_t end = start + count;
+    if (end > resolved_arg_count)
+        end = resolved_arg_count;
+    for (size_t i = start; i < end; i++) {
+        if (resolved_args[i] != NULL)
+            return 1;
+    }
+    return 0;
+}
+
 static int emit_struct_init_list_at(Codegen *cg, const ASTNode *st,
-                                    const ASTList *args, size_t *arg_pos,
+                                    const ASTList *args,
+                                    const ASTNode *const *resolved_args,
+                                    size_t resolved_arg_count,
+                                    size_t *arg_pos,
                                     unsigned int depth) {
     if (cg == NULL || st == NULL || st->kind != AST_STRUCT || depth >= 64)
         return 0;
@@ -779,9 +801,12 @@ static int emit_struct_init_list_at(Codegen *cg, const ASTNode *st,
     const ASTNode *base = st->as.struct_decl.base_struct;
     size_t base_fields = base != NULL ? count_struct_fields_cg(base, depth + 1)
                                       : 0;
+    int base_has_args = resolved_args != NULL
+        ? resolved_range_has_arg(resolved_args, resolved_arg_count,
+                                 *arg_pos, base_fields)
+        : (base_fields > 0 && *arg_pos < arg_count);
     int emit_base = base != NULL &&
-                    ((base_fields > 0 && *arg_pos < arg_count) ||
-                     struct_has_any_default(base, depth + 1));
+                    (base_has_args || struct_has_any_default(base, depth + 1));
 
     if (!codegen_write(cg, "{ "))
         return 0;
@@ -789,9 +814,12 @@ static int emit_struct_init_list_at(Codegen *cg, const ASTNode *st,
     size_t emitted = 0;
     if (emit_base) {
         if (!codegen_write(cg, ".base = ") ||
-            !emit_struct_init_list_at(cg, base, args, arg_pos, depth + 1))
+            !emit_struct_init_list_at(cg, base, args, resolved_args,
+                                       resolved_arg_count, arg_pos, depth + 1))
             return 0;
         emitted++;
+    } else if (resolved_args != NULL && base_fields > 0) {
+        *arg_pos += base_fields;
     }
 
     const ASTList *fields = st->as.struct_decl.fields;
@@ -802,12 +830,16 @@ static int emit_struct_init_list_at(Codegen *cg, const ASTNode *st,
             continue;
 
         const ASTNode *val = NULL;
-        if (*arg_pos < arg_count) {
+        if (resolved_args != NULL) {
+            if (*arg_pos < resolved_arg_count)
+                val = resolved_args[*arg_pos];
+            (*arg_pos)++;
+        } else if (*arg_pos < arg_count) {
             val = args->items[*arg_pos];
             (*arg_pos)++;
-        } else if (field->as.field.default_value != NULL) {
-            val = field->as.field.default_value;
         }
+        if (val == NULL && field->as.field.default_value != NULL)
+            val = field->as.field.default_value;
 
         if (val == NULL)
             continue;
@@ -834,17 +866,24 @@ static int emit_struct_init_list_at(Codegen *cg, const ASTNode *st,
 }
 
 static int emit_struct_init_list(Codegen *cg, const ASTNode *st,
-                                 const ASTList *args) {
+                                 const ASTList *args,
+                                 const ASTNode *const *resolved_args,
+                                 size_t resolved_arg_count) {
     if (cg == NULL || st == NULL || st->kind != AST_STRUCT)
         return 0;
 
     size_t arg_count = args != NULL ? args->size : 0;
     size_t total_fields = count_struct_fields_cg(st, 0);
-    if ((total_fields == 0 || arg_count == 0) && !struct_has_any_default(st, 0))
+    int has_any = resolved_args != NULL
+        ? resolved_range_has_arg(resolved_args, resolved_arg_count,
+                                 0, resolved_arg_count)
+        : (arg_count > 0);
+    if ((total_fields == 0 || !has_any) && !struct_has_any_default(st, 0))
         return codegen_write(cg, "{0}");
 
     size_t arg_pos = 0;
-    return emit_struct_init_list_at(cg, st, args, &arg_pos, 0);
+    return emit_struct_init_list_at(cg, st, args, resolved_args,
+                                    resolved_arg_count, &arg_pos, 0);
 }
 
 static int needs_unary_space(TokenKind op_kind, const ASTNode *right) {
@@ -868,6 +907,9 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
         return 0;
 
     switch (node->kind) {
+        case AST_NAMED_ARG:
+            return codegen_emit_expression(cg, node->as.named_arg.value);
+
         case AST_LITERAL:
             if (node->as.literal.value.kind == TOKEN_KW_TRUE ||
                 node->as.literal.value.kind == TOKEN_KW_FALSE)
@@ -923,13 +965,14 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
                                              st->as.struct_decl.name) ||
                     !buf_append_char(cg, &cg->body, ')'))
                     return 0;
-                return emit_struct_init_list(cg, st, node->as.call.args);
+                return emit_struct_init_list(cg, st, node->as.call.args,
+                                             node->as.call.resolved_args,
+                                             node->as.call.resolved_arg_count);
             }
 
             const ASTNode *fn = node->as.call.resolved_func;
             const ASTNode *callee = node->as.call.callee;
             size_t c_emitted = 0;
-            size_t explicit_emitted = 0;
 
             if (fn != NULL && fn->kind == AST_FUNC &&
                 fn->as.func_decl.owner_struct != NULL &&
@@ -960,32 +1003,36 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
             }
 
             const ASTList *args = node->as.call.args;
-            if (args != NULL) {
-                for (size_t i = 0; i < args->size; i++) {
-                    if (c_emitted > 0 && !codegen_write(cg, ", "))
-                        return 0;
-                    if (!codegen_emit_expression(cg, args->items[i]))
-                        return 0;
-                    c_emitted++;
-                    explicit_emitted++;
-                }
-            }
-
             if (fn != NULL && fn->kind == AST_FUNC &&
                 fn->as.func_decl.params != NULL) {
                 const ASTList *params = fn->as.func_decl.params;
-                for (size_t i = explicit_emitted; i < params->size; i++) {
+                const ASTNode *const *rargs = node->as.call.resolved_args;
+                size_t rcount = node->as.call.resolved_arg_count;
+                for (size_t i = 0; i < params->size; i++) {
                     const ASTNode *param = params->items[i];
-                    if (param == NULL || param->kind != AST_PARAM ||
-                        param->as.param.default_value == NULL) {
+                    const ASTNode *val = NULL;
+                    if (rargs != NULL && i < rcount)
+                        val = rargs[i];
+                    else if (args != NULL && i < args->size)
+                        val = args->items[i];
+                    if (val == NULL && param != NULL && param->kind == AST_PARAM)
+                        val = param->as.param.default_value;
+                    if (val == NULL) {
                         codegen_report_error(cg, node->span,
                                              "parâmetro sem valor padrão na chamada");
                         return 0;
                     }
                     if (c_emitted > 0 && !codegen_write(cg, ", "))
                         return 0;
-                    if (!codegen_emit_expression(cg,
-                                                 param->as.param.default_value))
+                    if (!codegen_emit_expression(cg, val))
+                        return 0;
+                    c_emitted++;
+                }
+            } else if (args != NULL) {
+                for (size_t i = 0; i < args->size; i++) {
+                    if (c_emitted > 0 && !codegen_write(cg, ", "))
+                        return 0;
+                    if (!codegen_emit_expression(cg, args->items[i]))
                         return 0;
                     c_emitted++;
                 }
@@ -1421,7 +1468,9 @@ static int emit_struct(Codegen *cg, const ASTNode *node) {
                            ctype.struct_decl == init->as.call.resolved_struct) {
                     if (!emit_struct_init_list(cg,
                                                init->as.call.resolved_struct,
-                                               init->as.call.args))
+                                               init->as.call.args,
+                                               init->as.call.resolved_args,
+                                               init->as.call.resolved_arg_count))
                         return 0;
                 } else {
                     if (!codegen_emit_expression(cg, init))
@@ -1517,7 +1566,7 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
                 if (!codegen_write(cg, " = "))
                     return 0;
                 if (!emit_struct_init_list(cg, node->as.variable.resolved_struct,
-                                           NULL))
+                                           NULL, NULL, 0))
                     return 0;
             }
 

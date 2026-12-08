@@ -38,6 +38,7 @@ enum {
     AST_ALLOC,
     AST_INDEX,
     AST_ARRAY_LITERAL,
+    AST_NAMED_ARG,
     AST_CUSTOM,
     AST_USER_BASE = 256
 };
@@ -162,6 +163,8 @@ struct ast_node {
             ASTList *args;
             const struct ast_node *resolved_func;   /* AST_FUNC não pertencente */
             const struct ast_node *resolved_struct; /* AST_STRUCT não pertencente */
+            const struct ast_node **resolved_args;  /* slots ordenados por parâmetro/campo; itens não pertencentes */
+            size_t resolved_arg_count;
             int receiver_is_pointer;
             int receiver_needs_cast;
         } call;
@@ -241,6 +244,10 @@ struct ast_node {
         struct {
             ASTList *elements;
         } array_literal;
+        struct {
+            Token name;
+            struct ast_node *value;
+        } named_arg;
         struct {
             const NamedBlock *block;
             void *data;
