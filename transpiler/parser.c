@@ -1044,13 +1044,17 @@ ASTNode *parse_block(Parser *parser) {
     return block;
 }
 
+static ASTNode *parse_block_or_named_block(Parser *parser,
+                                           const char *missing_msg);
+
 ASTNode *parse_if(Parser *parser) {
     if (parser == NULL || !parser_match(parser, TOKEN_KW_IF))
         return NULL;
 
     const Token *if_tok = &parser->token_list->items[parser->pos - 1];
     const Token *next = parser_peek(parser);
-    if (next == NULL || next->kind == TOKEN_EOF || next->kind == TOKEN_LBRACE) {
+    if (next == NULL || next->kind == TOKEN_EOF ||
+        next->kind == TOKEN_LBRACE || next->kind == TOKEN_NAMED_BLOCK) {
         parser_report_error(parser, next,
                             "esperada uma condição depois de 'if'");
         return NULL;
@@ -1060,15 +1064,8 @@ ASTNode *parse_if(Parser *parser) {
     if (condition == NULL)
         return NULL;
 
-    next = parser_peek(parser);
-    if (next == NULL || next->kind != TOKEN_LBRACE) {
-        parser_report_error(parser, next,
-                            "esperado '{' após a condição do 'if'");
-        ast_node_destroy(condition);
-        return NULL;
-    }
-
-    ASTNode *then_branch = parse_block(parser);
+    ASTNode *then_branch = parse_block_or_named_block(
+        parser, "esperado '{' ou bloco nomeado após a condição do 'if'");
     if (then_branch == NULL) {
         ast_node_destroy(condition);
         return NULL;
@@ -1079,11 +1076,14 @@ ASTNode *parse_if(Parser *parser) {
         const Token *after_else = parser_peek(parser);
         if (after_else != NULL && after_else->kind == TOKEN_KW_IF) {
             else_branch = parse_if(parser);
-        } else if (after_else != NULL && after_else->kind == TOKEN_LBRACE) {
-            else_branch = parse_block(parser);
+        } else if (after_else != NULL &&
+                   (after_else->kind == TOKEN_LBRACE ||
+                    after_else->kind == TOKEN_NAMED_BLOCK)) {
+            else_branch = parse_block_or_named_block(
+                parser, "esperado '{', bloco nomeado ou 'if' após 'else'");
         } else {
             parser_report_error(parser, after_else,
-                                "esperado '{' ou 'if' após 'else'");
+                                "esperado '{', bloco nomeado ou 'if' após 'else'");
             ast_node_destroy(condition);
             ast_node_destroy(then_branch);
             return NULL;
@@ -1120,7 +1120,8 @@ ASTNode *parse_while(Parser *parser) {
 
     const Token *while_tok = &parser->token_list->items[parser->pos - 1];
     const Token *next = parser_peek(parser);
-    if (next == NULL || next->kind == TOKEN_EOF || next->kind == TOKEN_LBRACE) {
+    if (next == NULL || next->kind == TOKEN_EOF ||
+        next->kind == TOKEN_LBRACE || next->kind == TOKEN_NAMED_BLOCK) {
         parser_report_error(parser, next,
                             "esperada uma condição depois de 'while'");
         return NULL;
@@ -1130,15 +1131,8 @@ ASTNode *parse_while(Parser *parser) {
     if (condition == NULL)
         return NULL;
 
-    next = parser_peek(parser);
-    if (next == NULL || next->kind != TOKEN_LBRACE) {
-        parser_report_error(parser, next,
-                            "esperado '{' após a condição do 'while'");
-        ast_node_destroy(condition);
-        return NULL;
-    }
-
-    ASTNode *body = parse_block(parser);
+    ASTNode *body = parse_block_or_named_block(
+        parser, "esperado '{' ou bloco nomeado após a condição do 'while'");
     if (body == NULL) {
         ast_node_destroy(condition);
         return NULL;
