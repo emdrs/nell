@@ -1,0 +1,2 @@
+erro[semantica]: struct 'Inexistente' não declarada
+erro[semantica]: 'new' só pode ser usado para instanciar structs

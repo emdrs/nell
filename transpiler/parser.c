@@ -61,6 +61,18 @@ void ast_node_clear(ASTNode *node) {
             node->as.if_stmt.then_branch = NULL;
             node->as.if_stmt.else_branch = NULL;
             break;
+        case AST_SWITCH:
+            ast_node_destroy(node->as.switch_stmt.subject);
+            ast_list_destroy(node->as.switch_stmt.cases);
+            node->as.switch_stmt.subject = NULL;
+            node->as.switch_stmt.cases = NULL;
+            break;
+        case AST_SWITCH_CASE:
+            ast_list_destroy(node->as.switch_case.values);
+            ast_node_destroy(node->as.switch_case.body);
+            node->as.switch_case.values = NULL;
+            node->as.switch_case.body = NULL;
+            break;
         case AST_WHILE:
             ast_node_destroy(node->as.while_stmt.condition);
             ast_node_destroy(node->as.while_stmt.body);
@@ -283,6 +295,8 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         case AST_VARIABLE:   fputs("AST_VARIABLE", stdout);   break;
         case AST_BLOCK:      fputs("AST_BLOCK", stdout);      break;
         case AST_IF:         fputs("AST_IF", stdout);         break;
+        case AST_SWITCH:     fputs("AST_SWITCH", stdout);     break;
+        case AST_SWITCH_CASE: fputs("AST_SWITCH_CASE", stdout); break;
         case AST_WHILE:      fputs("AST_WHILE", stdout);      break;
         case AST_FOR:        fputs("AST_FOR", stdout);        break;
         case AST_LITERAL:    fputs("AST_LITERAL", stdout);    break;
@@ -370,12 +384,15 @@ void ast_node_show(const ASTNode *node, size_t depth) {
                 fputs("[]", stdout);
         }
         fputc(']', stdout);
+    } else if (node->kind == AST_CALL && node->as.call.is_new) {
+        fputs(" [new]", stdout);
     } else if (node->kind == AST_CUSTOM || node->kind >= AST_USER_BASE) {
         if (node->as.custom.block != NULL && node->as.custom.block->name != NULL)
             printf(" [#%s]", node->as.custom.block->name);
     }
     if (node->kind != AST_TYPE && node->kind != AST_BLOCK &&
-        node->kind != AST_IF && node->kind != AST_WHILE &&
+        node->kind != AST_IF && node->kind != AST_SWITCH &&
+        node->kind != AST_SWITCH_CASE && node->kind != AST_WHILE &&
         node->kind != AST_FOR && node->kind != AST_FUNC &&
         node->kind != AST_RETURN && node->kind != AST_BREAK &&
         node->kind != AST_CONTINUE && node->kind != AST_STRUCT &&
@@ -407,6 +424,14 @@ void ast_node_show(const ASTNode *node, size_t depth) {
             ast_node_show(node->as.if_stmt.condition, depth + 1);
             ast_node_show(node->as.if_stmt.then_branch, depth + 1);
             ast_node_show(node->as.if_stmt.else_branch, depth + 1);
+            break;
+        case AST_SWITCH:
+            ast_node_show(node->as.switch_stmt.subject, depth + 1);
+            ast_list_show(node->as.switch_stmt.cases, depth + 1);
+            break;
+        case AST_SWITCH_CASE:
+            ast_list_show(node->as.switch_case.values, depth + 1);
+            ast_node_show(node->as.switch_case.body, depth + 1);
             break;
         case AST_WHILE:
             ast_node_show(node->as.while_stmt.condition, depth + 1);
@@ -1046,6 +1071,138 @@ ASTNode *parse_block(Parser *parser) {
 
 static ASTNode *parse_block_or_named_block(Parser *parser,
                                            const char *missing_msg);
+static ASTNode *parse_expression_prec(Parser *parser, int min_prec);
+static ASTNode *parse_expression_prec_continue(Parser *parser, ASTNode *left,
+                                               int min_prec);
+
+static ASTNode *parse_switch_body(Parser *parser, const Token *if_tok,
+                                  ASTNode *subject) {
+    if (parser_expect(parser, TOKEN_LBRACE,
+                      "esperado '{' após '==' no 'if'") == NULL) {
+        ast_node_destroy(subject);
+        return NULL;
+    }
+
+    ASTList *cases = malloc(sizeof *cases);
+    if (cases == NULL) {
+        ast_node_destroy(subject);
+        return NULL;
+    }
+    ast_list_init(cases);
+
+    parser->level++;
+    for (;;) {
+        while (parser_match(parser, TOKEN_SEMICOLON)) { }
+
+        const Token *tok = parser_peek(parser);
+        if (tok == NULL || tok->kind == TOKEN_EOF || tok->kind == TOKEN_RBRACE)
+            break;
+
+        const Token *case_tok = parser_expect(
+            parser, TOKEN_KW_CASE, "esperado 'case' ou '}' no bloco 'if ... =='");
+        if (case_tok == NULL) {
+            parser->level--;
+            ast_list_destroy(cases);
+            ast_node_destroy(subject);
+            return NULL;
+        }
+
+        ASTList *values = NULL;
+        const Token *next = parser_peek(parser);
+        if (next == NULL ||
+            (next->kind != TOKEN_LBRACE && next->kind != TOKEN_NAMED_BLOCK)) {
+            values = malloc(sizeof *values);
+            if (values == NULL) {
+                parser->level--;
+                ast_list_destroy(cases);
+                ast_node_destroy(subject);
+                return NULL;
+            }
+            ast_list_init(values);
+
+            for (;;) {
+                const Token *vtok = parser_peek(parser);
+                if (vtok == NULL || vtok->kind == TOKEN_EOF ||
+                    vtok->kind == TOKEN_COMMA || vtok->kind == TOKEN_LBRACE ||
+                    vtok->kind == TOKEN_NAMED_BLOCK) {
+                    parser_report_error(parser, vtok != NULL ? vtok : case_tok,
+                                        "esperada uma expressão de valor após 'case'");
+                    parser->level--;
+                    ast_list_destroy(values);
+                    ast_list_destroy(cases);
+                    ast_node_destroy(subject);
+                    return NULL;
+                }
+
+                ASTNode *val = parse_expression(parser);
+                if (val == NULL || !ast_list_push(values, val)) {
+                    ast_node_destroy(val);
+                    parser->level--;
+                    ast_list_destroy(values);
+                    ast_list_destroy(cases);
+                    ast_node_destroy(subject);
+                    return NULL;
+                }
+
+                if (!parser_match(parser, TOKEN_COMMA))
+                    break;
+            }
+        }
+
+        const char *missing_body_msg = values == NULL
+            ? "esperado '{' ou bloco nomeado após 'case'"
+            : "esperado '{' ou bloco nomeado após os valores de 'case'";
+        ASTNode *body = parse_block_or_named_block(parser, missing_body_msg);
+        if (body == NULL) {
+            parser->level--;
+            ast_list_destroy(values);
+            ast_list_destroy(cases);
+            ast_node_destroy(subject);
+            return NULL;
+        }
+
+        ASTNode *case_node = new_ast_node(
+            AST_SWITCH_CASE, span_merge(span_from_token(case_tok), body->span));
+        if (case_node == NULL) {
+            parser->level--;
+            ast_node_destroy(body);
+            ast_list_destroy(values);
+            ast_list_destroy(cases);
+            ast_node_destroy(subject);
+            return NULL;
+        }
+        case_node->as.switch_case.values = values;
+        case_node->as.switch_case.body = body;
+
+        if (!ast_list_push(cases, case_node)) {
+            parser->level--;
+            ast_node_destroy(case_node);
+            ast_list_destroy(cases);
+            ast_node_destroy(subject);
+            return NULL;
+        }
+    }
+    parser->level--;
+
+    const Token *rbrace = parser_expect(parser, TOKEN_RBRACE,
+                                        "esperado '}' para fechar o bloco 'if ... =='");
+    if (rbrace == NULL) {
+        ast_list_destroy(cases);
+        ast_node_destroy(subject);
+        return NULL;
+    }
+
+    ASTNode *sw = new_ast_node(
+        AST_SWITCH, span_merge(span_from_token(if_tok), span_from_token(rbrace)));
+    if (sw == NULL) {
+        ast_list_destroy(cases);
+        ast_node_destroy(subject);
+        return NULL;
+    }
+    sw->as.switch_stmt.subject = subject;
+    sw->as.switch_stmt.cases = cases;
+    return sw;
+}
 
 ASTNode *parse_if(Parser *parser) {
     if (parser == NULL || !parser_match(parser, TOKEN_KW_IF))
@@ -1060,7 +1217,19 @@ ASTNode *parse_if(Parser *parser) {
         return NULL;
     }
 
-    ASTNode *condition = parse_expression(parser);
+    ASTNode *lhs = parse_expression_prec(parser, 21);
+    if (lhs == NULL)
+        return NULL;
+
+    const Token *after_lhs = parser_peek(parser);
+    const Token *after_eq = parser_peek_offset(parser, 1);
+    if (after_lhs != NULL && after_lhs->kind == TOKEN_EQUALS &&
+        after_eq != NULL && after_eq->kind == TOKEN_LBRACE) {
+        parser_advance(parser); /* '==' */
+        return parse_switch_body(parser, if_tok, lhs);
+    }
+
+    ASTNode *condition = parse_expression_prec_continue(parser, lhs, 1);
     if (condition == NULL)
         return NULL;
 
@@ -2210,6 +2379,14 @@ static int get_infix_op(TokenKind kind, int *prec, int *right_assoc) {
             *prec = 10;
             *right_assoc = 1;
             return 1;
+        case TOKEN_OR_OR:
+            *prec = 12;
+            *right_assoc = 0;
+            return 1;
+        case TOKEN_AND_AND:
+            *prec = 15;
+            *right_assoc = 0;
+            return 1;
         case TOKEN_EQUALS:
         case TOKEN_NOT_EQUAL:
             *prec = 20;
@@ -2348,6 +2525,7 @@ static int is_cast_ahead(const Parser *parser) {
         after->kind == TOKEN_KW_FALSE ||
         after->kind == TOKEN_KW_SIZEOF ||
         after->kind == TOKEN_KW_ALLOC ||
+        after->kind == TOKEN_KW_NEW ||
         after->kind == TOKEN_LPAREN ||
         after->kind == TOKEN_NOT ||
         after->kind == TOKEN_AMPERSAND ||
@@ -2370,6 +2548,7 @@ static int is_cast_ahead(const Parser *parser) {
            after->kind == TOKEN_KW_FALSE ||
            after->kind == TOKEN_KW_SIZEOF ||
            after->kind == TOKEN_KW_ALLOC ||
+           after->kind == TOKEN_KW_NEW ||
            after->kind == TOKEN_LPAREN ||
            after->kind == TOKEN_NOT ||
            after->kind == TOKEN_AMPERSAND;
@@ -2609,6 +2788,151 @@ static ASTNode *parse_array_literal(Parser *parser) {
     return arr;
 }
 
+static int parse_call_args_list(Parser *parser, ASTList **out_args,
+                                const Token **out_rparen) {
+    if (parser == NULL || out_args == NULL || out_rparen == NULL)
+        return 0;
+
+    ASTList *args = malloc(sizeof *args);
+    if (args == NULL)
+        return 0;
+    ast_list_init(args);
+
+    parser->group_depth++;
+    const Token *next = parser_peek(parser);
+    if (next != NULL && next->kind != TOKEN_RPAREN) {
+        for (;;) {
+            const Token *arg_tok = parser_peek(parser);
+            const Token *after = parser_peek_offset(parser, 1);
+            ASTNode *arg = NULL;
+            if (arg_tok != NULL && arg_tok->kind == TOKEN_COLON) {
+                parser_report_error(parser, arg_tok,
+                                    "esperado nome do parâmetro antes de ':'");
+                ast_list_destroy(args);
+                parser->group_depth--;
+                return 0;
+            }
+            if (arg_tok != NULL && arg_tok->kind == TOKEN_IDENTIFIER &&
+                after != NULL && after->kind == TOKEN_COLON) {
+                Token label = *parser_advance(parser);
+                parser_advance(parser); /* ':' */
+                const Token *val_tok = parser_peek(parser);
+                if (val_tok == NULL || val_tok->kind == TOKEN_EOF ||
+                    val_tok->kind == TOKEN_RPAREN ||
+                    val_tok->kind == TOKEN_COMMA) {
+                    parser_report_error(
+                        parser, val_tok != NULL ? val_tok : &label,
+                        "esperada uma expressão após ':' no argumento nomeado");
+                    ast_list_destroy(args);
+                    parser->group_depth--;
+                    return 0;
+                }
+                ASTNode *val = parse_expression(parser);
+                if (val == NULL) {
+                    ast_list_destroy(args);
+                    parser->group_depth--;
+                    return 0;
+                }
+                arg = new_ast_node(AST_NAMED_ARG,
+                                   span_merge(span_from_token(&label),
+                                              val->span));
+                if (arg == NULL) {
+                    ast_node_destroy(val);
+                    ast_list_destroy(args);
+                    parser->group_depth--;
+                    return 0;
+                }
+                arg->as.named_arg.name = label;
+                arg->as.named_arg.value = val;
+            } else {
+                arg = parse_expression(parser);
+            }
+            if (arg == NULL || !ast_list_push(args, arg)) {
+                ast_node_destroy(arg);
+                ast_list_destroy(args);
+                parser->group_depth--;
+                return 0;
+            }
+            if (!parser_match(parser, TOKEN_COMMA))
+                break;
+        }
+    }
+
+    const Token *rparen = parser_expect(parser, TOKEN_RPAREN,
+                                        "esperado ')' após os argumentos da chamada");
+    parser->group_depth--;
+    if (rparen == NULL) {
+        ast_list_destroy(args);
+        return 0;
+    }
+
+    *out_args = args;
+    *out_rparen = rparen;
+    return 1;
+}
+
+static ASTNode *parse_new(Parser *parser) {
+    if (parser == NULL || !parser_match(parser, TOKEN_KW_NEW))
+        return NULL;
+
+    const Token *new_tok = &parser->token_list->items[parser->pos - 1];
+    const Token *first_tok = parser_expect(parser, TOKEN_IDENTIFIER,
+                                           "esperado nome da struct após 'new'");
+    if (first_tok == NULL)
+        return NULL;
+
+    ASTNode *callee = new_ast_node(AST_IDENTIFIER, span_from_token(first_tok));
+    if (callee == NULL)
+        return NULL;
+    callee->as.identifier.name = *first_tok;
+
+    const Token *dot_tok = parser_peek(parser);
+    if (dot_tok != NULL && dot_tok->kind == TOKEN_DOT) {
+        parser_advance(parser); /* '.' */
+        const Token *member_tok = parser_expect(parser, TOKEN_IDENTIFIER,
+                                                "esperado nome da struct após '.'");
+        if (member_tok == NULL) {
+            ast_node_destroy(callee);
+            return NULL;
+        }
+        ASTNode *member = new_ast_node(
+            AST_MEMBER, span_merge(callee->span, span_from_token(member_tok)));
+        if (member == NULL) {
+            ast_node_destroy(callee);
+            return NULL;
+        }
+        member->as.member.object = callee;
+        member->as.member.op = *dot_tok;
+        member->as.member.member = *member_tok;
+        callee = member;
+    }
+
+    if (parser_expect(parser, TOKEN_LPAREN,
+                      "esperado '(' após o nome da struct em 'new'") == NULL) {
+        ast_node_destroy(callee);
+        return NULL;
+    }
+
+    ASTList *args = NULL;
+    const Token *rparen = NULL;
+    if (!parse_call_args_list(parser, &args, &rparen)) {
+        ast_node_destroy(callee);
+        return NULL;
+    }
+
+    ASTNode *call = new_ast_node(
+        AST_CALL, span_merge(span_from_token(new_tok), span_from_token(rparen)));
+    if (call == NULL) {
+        ast_list_destroy(args);
+        ast_node_destroy(callee);
+        return NULL;
+    }
+    call->as.call.callee = callee;
+    call->as.call.args = args;
+    call->as.call.is_new = 1;
+    return call;
+}
+
 static ASTNode *parse_prefix(Parser *parser) {
     const Token *token = parser_peek(parser);
     if (token == NULL) {
@@ -2624,6 +2948,9 @@ static ASTNode *parse_prefix(Parser *parser) {
 
     if (token->kind == TOKEN_KW_ALLOC)
         return parse_alloc(parser);
+
+    if (token->kind == TOKEN_KW_NEW)
+        return parse_new(parser);
 
     if (token->kind == TOKEN_LPAREN) {
         if (is_cast_ahead(parser))
@@ -2705,8 +3032,8 @@ static ASTNode *parse_prefix(Parser *parser) {
     return NULL;
 }
 
-static ASTNode *parse_expression_prec(Parser *parser, int min_prec) {
-    ASTNode *left = parse_prefix(parser);
+static ASTNode *parse_expression_prec_continue(Parser *parser, ASTNode *left,
+                                               int min_prec) {
     if (left == NULL)
         return NULL;
 
@@ -2740,83 +3067,9 @@ static ASTNode *parse_expression_prec(Parser *parser, int min_prec) {
 
         if (tok->kind == TOKEN_LPAREN) {
             parser_advance(parser); /* '(' */
-            ASTList *args = malloc(sizeof *args);
-            if (args == NULL) {
-                ast_node_destroy(left);
-                return NULL;
-            }
-            ast_list_init(args);
-
-            parser->group_depth++;
-            const Token *next = parser_peek(parser);
-            if (next != NULL && next->kind != TOKEN_RPAREN) {
-                for (;;) {
-                    const Token *arg_tok = parser_peek(parser);
-                    const Token *after = parser_peek_offset(parser, 1);
-                    ASTNode *arg = NULL;
-                    if (arg_tok != NULL && arg_tok->kind == TOKEN_COLON) {
-                        parser_report_error(parser, arg_tok,
-                                            "esperado nome do parâmetro antes de ':'");
-                        ast_list_destroy(args);
-                        ast_node_destroy(left);
-                        parser->group_depth--;
-                        return NULL;
-                    }
-                    if (arg_tok != NULL && arg_tok->kind == TOKEN_IDENTIFIER &&
-                        after != NULL && after->kind == TOKEN_COLON) {
-                        Token label = *parser_advance(parser);
-                        parser_advance(parser); /* ':' */
-                        const Token *val_tok = parser_peek(parser);
-                        if (val_tok == NULL || val_tok->kind == TOKEN_EOF ||
-                            val_tok->kind == TOKEN_RPAREN ||
-                            val_tok->kind == TOKEN_COMMA) {
-                            parser_report_error(
-                                parser, val_tok != NULL ? val_tok : &label,
-                                "esperada uma expressão após ':' no argumento nomeado");
-                            ast_list_destroy(args);
-                            ast_node_destroy(left);
-                            parser->group_depth--;
-                            return NULL;
-                        }
-                        ASTNode *val = parse_expression(parser);
-                        if (val == NULL) {
-                            ast_list_destroy(args);
-                            ast_node_destroy(left);
-                            parser->group_depth--;
-                            return NULL;
-                        }
-                        arg = new_ast_node(AST_NAMED_ARG,
-                                           span_merge(span_from_token(&label),
-                                                      val->span));
-                        if (arg == NULL) {
-                            ast_node_destroy(val);
-                            ast_list_destroy(args);
-                            ast_node_destroy(left);
-                            parser->group_depth--;
-                            return NULL;
-                        }
-                        arg->as.named_arg.name = label;
-                        arg->as.named_arg.value = val;
-                    } else {
-                        arg = parse_expression(parser);
-                    }
-                    if (arg == NULL || !ast_list_push(args, arg)) {
-                        ast_node_destroy(arg);
-                        ast_list_destroy(args);
-                        ast_node_destroy(left);
-                        parser->group_depth--;
-                        return NULL;
-                    }
-                    if (!parser_match(parser, TOKEN_COMMA))
-                        break;
-                }
-            }
-
-            const Token *rparen = parser_expect(parser, TOKEN_RPAREN,
-                                                "esperado ')' após os argumentos da chamada");
-            parser->group_depth--;
-            if (rparen == NULL) {
-                ast_list_destroy(args);
+            ASTList *args = NULL;
+            const Token *rparen = NULL;
+            if (!parse_call_args_list(parser, &args, &rparen)) {
                 ast_node_destroy(left);
                 return NULL;
             }
@@ -2924,6 +3177,13 @@ static ASTNode *parse_expression_prec(Parser *parser, int min_prec) {
     }
 
     return left;
+}
+
+static ASTNode *parse_expression_prec(Parser *parser, int min_prec) {
+    ASTNode *left = parse_prefix(parser);
+    if (left == NULL)
+        return NULL;
+    return parse_expression_prec_continue(parser, left, min_prec);
 }
 
 ASTNode *parse_expression(Parser *parser) {

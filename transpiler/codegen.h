@@ -23,6 +23,8 @@ struct codegen {
     int needs_stddef;
     int needs_stdint;
     int needs_stdlib;
+    int needs_string;
+    int needs_new;
     int has_error;
     int oom;
 };

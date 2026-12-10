@@ -1,0 +1,9 @@
+func f() -> int {
+    return 1
+}
+
+func main() -> int {
+    var a := new Inexistente()
+    var b := new f()
+    return 0
+}

@@ -25,6 +25,8 @@ static const Keyword keywords[] = {
     { "false",     TOKEN_KW_FALSE },
     { "sizeof",    TOKEN_KW_SIZEOF },
     { "alloc",     TOKEN_KW_ALLOC },
+    { "new",       TOKEN_KW_NEW },
+    { "case",      TOKEN_KW_CASE },
 };
 
 /*================================== LEXER ==================================*/
@@ -162,7 +164,18 @@ Token lexer_next(Lexer *l) {
             else operator_kind = TOKEN_COLON;
             break;
         case '&':
-            operator_kind = TOKEN_AMPERSAND;
+            if (lexer_peek(l, 1) == '&') {
+                operator_kind = TOKEN_AND_AND;
+                operator_length = 2;
+            } else {
+                operator_kind = TOKEN_AMPERSAND;
+            }
+            break;
+        case '|':
+            if (lexer_peek(l, 1) == '|') {
+                operator_kind = TOKEN_OR_OR;
+                operator_length = 2;
+            }
             break;
         case '.':
             if (lexer_peek(l, 1) == '.') {
@@ -337,6 +350,8 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_KW_FALSE:      return "KW_FALSE";
         case TOKEN_KW_SIZEOF:     return "KW_SIZEOF";
         case TOKEN_KW_ALLOC:      return "KW_ALLOC";
+        case TOKEN_KW_NEW:        return "KW_NEW";
+        case TOKEN_KW_CASE:       return "KW_CASE";
         case TOKEN_NAMED_BLOCK:   return "NAMED_BLOCK";
         case TOKEN_PLUS:          return "PLUS";
         case TOKEN_MINUS:         return "MINUS";
@@ -357,6 +372,8 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_EQUALS:        return "EQUAL_EQUAL";
         case TOKEN_NOT:           return "BANG";
         case TOKEN_NOT_EQUAL:     return "BANG_EQUAL";
+        case TOKEN_AND_AND:       return "AND_AND";
+        case TOKEN_OR_OR:         return "OR_OR";
         case TOKEN_LPAREN:        return "LEFT_PAREN";
         case TOKEN_RPAREN:        return "RIGHT_PAREN";
         case TOKEN_LBRACE:        return "LEFT_BRACE";

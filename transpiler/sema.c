@@ -176,7 +176,8 @@ static int is_boolean_int_expr(const ASTNode *expr) {
         return 0;
     return op == TOKEN_EQUALS || op == TOKEN_NOT_EQUAL ||
            op == TOKEN_LESS || op == TOKEN_LESS_EQUAL ||
-           op == TOKEN_GREATER || op == TOKEN_GREATER_EQUAL;
+           op == TOKEN_GREATER || op == TOKEN_GREATER_EQUAL ||
+           op == TOKEN_AND_AND || op == TOKEN_OR_OR;
 }
 
 static int type_is_assignable(SemaType target, SemaType value) {
@@ -1629,9 +1630,11 @@ static SemaType analyze_func_body(Sema *sema, ASTNode *node,
     int prev_in_function = sema->in_function;
     SemaType prev_return_type = sema->current_return_type;
     unsigned int prev_loop_depth = sema->loop_depth;
+    unsigned int prev_switch_depth = sema->switch_depth;
     sema->in_function = 1;
     sema->current_return_type = node->as.func_decl.resolved_return_type;
     sema->loop_depth = 0;
+    sema->switch_depth = 0;
 
     ASTNode *body = node->as.func_decl.body;
     if (body != NULL && body->kind == AST_BLOCK) {
@@ -1648,6 +1651,7 @@ static SemaType analyze_func_body(Sema *sema, ASTNode *node,
     sema->in_function = prev_in_function;
     sema->current_return_type = prev_return_type;
     sema->loop_depth = prev_loop_depth;
+    sema->switch_depth = prev_switch_depth;
     sema_pop_scope(sema);
     sema->source = prev_source;
     sema->global_scope = prev_global;
@@ -1811,7 +1815,10 @@ static SemaType validate_struct_ctor_call(Sema *sema, ASTNode *call_node,
     st_type.name = st->as.struct_decl.name;
     st_type.struct_decl = st;
     set_resolved(callee, st_type);
-    return set_resolved(call_node, st_type);
+    SemaType result_type = st_type;
+    if (call_node->as.call.is_new)
+        result_type.pointer_level = 1;
+    return set_resolved(call_node, result_type);
 }
 
 typedef struct {
@@ -2741,6 +2748,14 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
                 return set_resolved(node, sema_type_make(SEMA_TYPE_INT, 0));
             return resolve_binary_or_report(sema, node, op, left, right, 0);
 
+        case TOKEN_AND_AND:
+        case TOKEN_OR_OR:
+            if (type_is_bool(left) && type_is_bool(right))
+                return set_resolved(node, sema_type_make(SEMA_TYPE_BOOL, 0));
+            if (type_is_scalar(left) && type_is_scalar(right))
+                return set_resolved(node, sema_type_make(SEMA_TYPE_INT, 0));
+            return report_incompatible_binary(sema, node, op, left, right);
+
         case TOKEN_ASSIGN:
             if (is_const_lvalue(sema, left_node)) {
                 sema_report_error(sema, node->span,
@@ -2924,6 +2939,102 @@ static SemaType analyze_variable(Sema *sema, ASTNode *node) {
     set_resolved(node, var_type);
     sema_declare(sema, node->as.variable.name, var_type, node);
     return var_type;
+}
+
+static int eval_switch_case_const(const ASTNode *node, long long *out_val,
+                                  const ASTNode **out_enum_variant,
+                                  unsigned int depth) {
+    if (node == NULL || depth >= 32)
+        return 0;
+
+    switch (node->kind) {
+        case AST_LITERAL: {
+            Token tok = node->as.literal.value;
+            if (tok.kind == TOKEN_KW_TRUE) {
+                if (out_val != NULL) *out_val = 1;
+                if (out_enum_variant != NULL) *out_enum_variant = NULL;
+                return 1;
+            }
+            if (tok.kind == TOKEN_KW_FALSE) {
+                if (out_val != NULL) *out_val = 0;
+                if (out_enum_variant != NULL) *out_enum_variant = NULL;
+                return 1;
+            }
+            if (tok.kind != TOKEN_INT || tok.text == NULL ||
+                tok.length == 0 || tok.length >= 64)
+                return 0;
+            char buf[64];
+            memcpy(buf, tok.text, tok.length);
+            buf[tok.length] = '\0';
+            char *end = NULL;
+            long long val = strtoll(buf, &end, 0);
+            if (end != buf + tok.length)
+                return 0;
+            if (out_val != NULL) *out_val = val;
+            if (out_enum_variant != NULL) *out_enum_variant = NULL;
+            return 1;
+        }
+        case AST_GROUP:
+            return eval_switch_case_const(node->as.group.expression, out_val,
+                                          out_enum_variant, depth + 1);
+        case AST_MEMBER:
+            if (node->as.member.resolved_decl != NULL &&
+                node->as.member.resolved_decl->kind == AST_ENUM_VARIANT) {
+                if (out_enum_variant != NULL)
+                    *out_enum_variant = node->as.member.resolved_decl;
+                return 1;
+            }
+            return 0;
+        case AST_OPERATOR: {
+            TokenKind k = node->as.operator.symbol.kind;
+            if (node->as.operator.left == NULL) {
+                long long r = 0;
+                const ASTNode *rv = NULL;
+                if (!eval_switch_case_const(node->as.operator.right, &r, &rv,
+                                            depth + 1) || rv != NULL)
+                    return 0;
+                if (k == TOKEN_PLUS) {
+                    if (out_val != NULL) *out_val = r;
+                    if (out_enum_variant != NULL) *out_enum_variant = NULL;
+                    return 1;
+                }
+                if (k == TOKEN_MINUS) {
+                    if (out_val != NULL) *out_val = -r;
+                    if (out_enum_variant != NULL) *out_enum_variant = NULL;
+                    return 1;
+                }
+                return 0;
+            }
+            if (node->as.operator.right == NULL)
+                return 0;
+            long long l = 0, r = 0;
+            const ASTNode *lv = NULL, *rv = NULL;
+            if (!eval_switch_case_const(node->as.operator.left, &l, &lv,
+                                        depth + 1) ||
+                !eval_switch_case_const(node->as.operator.right, &r, &rv,
+                                        depth + 1) ||
+                lv != NULL || rv != NULL)
+                return 0;
+            long long res = 0;
+            if (k == TOKEN_PLUS) res = l + r;
+            else if (k == TOKEN_MINUS) res = l - r;
+            else if (k == TOKEN_STAR) res = l * r;
+            else if (k == TOKEN_SLASH) {
+                if (r == 0) return 0;
+                res = l / r;
+            } else if (k == TOKEN_PERCENT) {
+                if (r == 0) return 0;
+                res = l % r;
+            } else {
+                return 0;
+            }
+            if (out_val != NULL) *out_val = res;
+            if (out_enum_variant != NULL) *out_enum_variant = NULL;
+            return 1;
+        }
+        default:
+            return 0;
+    }
 }
 
 static SemaType analyze_node(Sema *sema, ASTNode *node) {
@@ -3218,8 +3329,140 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
         }
 
+        case AST_SWITCH: {
+            ASTNode *subject = node->as.switch_stmt.subject;
+            SemaType subj_type = analyze_node(sema, subject);
+            if (!type_is_error(subj_type) &&
+                !type_is_integer(subj_type) &&
+                !type_is_bool(subj_type) &&
+                !type_is_enum(subj_type)) {
+                char buf[64];
+                sema_type_format(subj_type, buf, sizeof buf);
+                sema_report_error(sema, subject != NULL ? subject->span : node->span,
+                                  "expressão do 'if ... ==' exige tipo inteiro, bool ou enum, recebido '%s'",
+                                  buf);
+            }
+
+            long long *seen_ints = NULL;
+            size_t seen_int_count = 0;
+            size_t seen_int_cap = 0;
+            const ASTNode **seen_vars = NULL;
+            size_t seen_var_count = 0;
+            size_t seen_var_cap = 0;
+            int has_default = 0;
+
+            ASTList *cases = node->as.switch_stmt.cases;
+            for (size_t i = 0; cases != NULL && i < cases->size && !sema->oom; i++) {
+                ASTNode *c = cases->items[i];
+                if (c == NULL || c->kind != AST_SWITCH_CASE)
+                    continue;
+
+                ASTList *vals = c->as.switch_case.values;
+                if (vals == NULL || vals->size == 0) {
+                    if (has_default) {
+                        sema_report_error(sema, c->span,
+                                          "bloco 'if ... ==' não pode ter mais de um 'case' padrão");
+                    } else {
+                        has_default = 1;
+                    }
+                } else {
+                    for (size_t j = 0; j < vals->size && !sema->oom; j++) {
+                        ASTNode *val = vals->items[j];
+                        SemaType vt = analyze_node_with_expected(
+                            sema, val,
+                            !type_is_error(subj_type) ? subj_type : sema_type_error());
+                        if (!type_is_error(subj_type) && !type_is_error(vt)) {
+                            int type_ok = type_is_enum(subj_type)
+                                ? type_equals(subj_type, vt)
+                                : (type_is_integer(vt) || type_is_bool(vt));
+                            if (!type_ok) {
+                                char sbuf[64], vbuf[64];
+                                sema_type_format(subj_type, sbuf, sizeof sbuf);
+                                sema_type_format(vt, vbuf, sizeof vbuf);
+                                sema_report_error(
+                                    sema, val->span,
+                                    "valor de 'case' incompatível: esperado '%s', recebido '%s'",
+                                    sbuf, vbuf);
+                                continue;
+                            }
+                        } else if (type_is_error(vt)) {
+                            continue;
+                        }
+
+                        long long cval = 0;
+                        const ASTNode *ev = NULL;
+                        if (!eval_switch_case_const(val, &cval, &ev, 0)) {
+                            sema_report_error(
+                                sema, val->span,
+                                "valor de 'case' deve ser constante literal, expressão constante ou variante de enum");
+                            continue;
+                        }
+
+                        if (ev != NULL) {
+                            int dup = 0;
+                            for (size_t k = 0; k < seen_var_count; k++) {
+                                if (seen_vars[k] == ev) {
+                                    dup = 1;
+                                    break;
+                                }
+                            }
+                            if (dup) {
+                                sema_report_error(sema, val->span,
+                                                  "valor duplicado em 'case'");
+                            } else {
+                                if (seen_var_count == seen_var_cap) {
+                                    size_t ncap = seen_var_cap == 0 ? 8 : seen_var_cap * 2;
+                                    const ASTNode **nv = realloc(seen_vars, ncap * sizeof *nv);
+                                    if (nv == NULL) {
+                                        sema->oom = 1;
+                                        break;
+                                    }
+                                    seen_vars = nv;
+                                    seen_var_cap = ncap;
+                                }
+                                seen_vars[seen_var_count++] = ev;
+                            }
+                        } else {
+                            int dup = 0;
+                            for (size_t k = 0; k < seen_int_count; k++) {
+                                if (seen_ints[k] == cval) {
+                                    dup = 1;
+                                    break;
+                                }
+                            }
+                            if (dup) {
+                                sema_report_error(sema, val->span,
+                                                  "valor duplicado em 'case'");
+                            } else {
+                                if (seen_int_count == seen_int_cap) {
+                                    size_t ncap = seen_int_cap == 0 ? 8 : seen_int_cap * 2;
+                                    long long *ni = realloc(seen_ints, ncap * sizeof *ni);
+                                    if (ni == NULL) {
+                                        sema->oom = 1;
+                                        break;
+                                    }
+                                    seen_ints = ni;
+                                    seen_int_cap = ncap;
+                                }
+                                seen_ints[seen_int_count++] = cval;
+                            }
+                        }
+                    }
+                }
+
+                sema->switch_depth++;
+                analyze_node(sema, c->as.switch_case.body);
+                sema->switch_depth--;
+                set_resolved(c, sema_type_make(SEMA_TYPE_VOID, 0));
+            }
+
+            free(seen_ints);
+            free((void *)seen_vars);
+            return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 0));
+        }
+
         case AST_BREAK:
-            if (sema->loop_depth == 0) {
+            if (sema->loop_depth == 0 && sema->switch_depth == 0) {
                 sema_report_error(sema, node->span,
                                   "'break' só pode ser usado dentro de um laço 'for' ou 'while'");
                 return set_resolved(node, sema_type_error());
@@ -3330,6 +3573,12 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                                                              msym->declaration,
                                                              mname, args);
                         }
+                        if (node->as.call.is_new) {
+                            sema_report_error(sema, span_from_token(mname),
+                                              "'new' só pode ser usado para instanciar structs");
+                            set_resolved(callee, sema_type_error());
+                            return set_resolved(node, sema_type_error());
+                        }
                         if (msym->kind != SEMA_SYMBOL_FUNC ||
                             msym->declaration == NULL ||
                             msym->declaration->kind != AST_FUNC) {
@@ -3362,6 +3611,13 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                         }
                         return res;
                     }
+                }
+
+                if (node->as.call.is_new) {
+                    sema_report_error(sema, callee->span,
+                                      "'new' só pode ser usado para instanciar structs");
+                    set_resolved(callee, sema_type_error());
+                    return set_resolved(node, sema_type_error());
                 }
 
                 SemaType obj_type = analyze_node(sema, obj);
@@ -3505,7 +3761,9 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             const SemaScope *sym_scope = find_symbol_scope(sema, name, &sym);
             if (sym == NULL) {
                 sema_report_error(sema, callee->span,
-                                  "função '%.*s' não declarada",
+                                  node->as.call.is_new
+                                      ? "struct '%.*s' não declarada"
+                                      : "função '%.*s' não declarada",
                                   (int)name->length,
                                   name->text != NULL ? name->text : "");
                 set_resolved(callee, sema_type_error());
@@ -3515,6 +3773,12 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 sym->declaration->kind == AST_STRUCT) {
                 return validate_struct_ctor_call(sema, node, callee,
                                                  sym->declaration, name, args);
+            }
+            if (node->as.call.is_new) {
+                sema_report_error(sema, callee->span,
+                                  "'new' só pode ser usado para instanciar structs");
+                set_resolved(callee, sema_type_error());
+                return set_resolved(node, sema_type_error());
             }
 
             if (sym->kind != SEMA_SYMBOL_FUNC || sym->declaration == NULL ||

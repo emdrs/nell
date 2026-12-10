@@ -1,0 +1,2 @@
+erro[semantica]: tipos incompatíveis 'Ponto' e 'int' para o operador '&&'
+erro[semantica]: tipos incompatíveis 'int' e 'Ponto' para o operador '||'

@@ -1,0 +1,46 @@
+import "stdlib"
+
+struct Base {
+    id: int = 10;
+
+    func get_id() -> int {
+        return self.id
+    }
+}
+
+struct Ponto : Base {
+    x: int = 1;
+    y: int = 2;
+
+    func soma() -> int {
+        return self.id + self.x + self.y
+    }
+}
+
+func criar_ponto(x: int, y: int) -> Ponto * {
+    return new Ponto(id: 20, x: x, y: y)
+}
+
+func main() -> int {
+    let p1 := new Ponto()
+    if p1 == 0 { return 1 }
+    if p1->soma() != 13 { return 2 }
+
+    let p2 := new Ponto(y: 30)
+    if p2 == 0 { return 3 }
+    if p2->id != 10 || p2->x != 1 || p2->y != 30 { return 4 }
+
+    var p3: Ponto * = criar_ponto(3, 4)
+    if p3 == 0 || p3->get_id() != 20 || p3->soma() != 27 { return 5 }
+
+    var b: Base * = (Base *) new Ponto(50, 5, 6)
+    if b == 0 || b->get_id() != 50 { return 6 }
+
+    if new Ponto(1, 2, 3)->soma() != 6 { return 7 }
+
+    free(p1)
+    free(p2)
+    free(p3)
+    free(b)
+    return 0
+}

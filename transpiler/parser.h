@@ -13,6 +13,8 @@ enum {
     AST_VARIABLE = 0,
     AST_BLOCK,
     AST_IF,
+    AST_SWITCH,
+    AST_SWITCH_CASE,
     AST_WHILE,
     AST_FOR,
     AST_LITERAL,
@@ -110,8 +112,16 @@ struct ast_node {
         struct {
             struct ast_node *condition;
             struct ast_node *then_branch; /* AST_BLOCK */
-            struct ast_node *else_branch; /* NULL, AST_BLOCK, ou AST_IF */
+            struct ast_node *else_branch; /* NULL, AST_BLOCK, AST_IF, ou AST_SWITCH */
         } if_stmt;
+        struct {
+            struct ast_node *subject;
+            ASTList *cases; /* lista de AST_SWITCH_CASE */
+        } switch_stmt;
+        struct {
+            ASTList *values;       /* NULL para 'case { }' (default) */
+            struct ast_node *body; /* AST_BLOCK */
+        } switch_case;
         struct {
             struct ast_node *condition;
             struct ast_node *body; /* AST_BLOCK */
@@ -167,6 +177,7 @@ struct ast_node {
             size_t resolved_arg_count;
             int receiver_is_pointer;
             int receiver_needs_cast;
+            int is_new;
         } call;
         struct {
             Token name;

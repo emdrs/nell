@@ -1,0 +1,4 @@
+erro[semantica]: expressão do 'if ... ==' exige tipo inteiro, bool ou enum, recebido 'float'
+erro[semantica]: valor duplicado em 'case'
+erro[semantica]: valor de 'case' deve ser constante literal, expressão constante ou variante de enum
+erro[semantica]: bloco 'if ... ==' não pode ter mais de um 'case' padrão

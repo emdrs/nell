@@ -1,0 +1,11 @@
+struct Ponto {
+    x: int;
+    y: int;
+}
+
+func main() -> int {
+    var p := Ponto(1, 2)
+    var r := p && 1
+    var s := 1 || p
+    return 0
+}

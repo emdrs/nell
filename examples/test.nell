@@ -2,16 +2,26 @@
     import "stdio"
     println("Opa");
 
-    api.set_output("opa")
+    api.set_output("opa.out")
 }
+
+#C { include <stdio.h> }
 
 struct Vector2 {
     x: float = 0
     y: float = 0
+
+    func print() #C {
+        printf("Vector2(x: %f, y: %f)\n", self->x, self->y);
+    }
 }
 
 struct Vector3: Vector2 {
     z: float = 0
+}
+
+func *(vec: Vector2, num: float) -> Vector2 {
+    return Vector2(vec.x * num, vec.y * num)
 }
 
 var vec := Vector2()
@@ -19,11 +29,9 @@ var vec2 := Vector3()
 
 var v := (float) 10
 
-#C {
-#include <stdio.h>
-
-int main () {
-    printf("Hello, Named Blocks!\nv: %f", v);
+func main() -> int {
+    vec *= 10.5
+    vec.print()
+    
     return 0;
-}
 }

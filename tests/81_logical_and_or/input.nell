@@ -1,0 +1,45 @@
+func side_effect(flag: int *) -> int {
+    *flag = 1
+    return 1
+}
+
+func main() -> int {
+    let a: int = 5
+    let b: int = 10
+    let ok: bool = a > 0 && b == 10
+    if !ok { return 1 }
+
+    let either: bool = a < 0 || b == 10
+    if !either { return 2 }
+
+    // Precedência: && tem prioridade sobre ||
+    // true || (false && false) == true
+    if !(1 || 0 && 0) { return 3 }
+
+    // Curto-circuito: && com esquerdo falso e || com esquerdo verdadeiro
+    var hit: int = 0
+    if 0 && side_effect(&hit) { return 4 }
+    if hit != 0 { return 5 }
+
+    if 1 || side_effect(&hit) {
+        if hit != 0 { return 6 }
+    }
+
+    // Ponteiros em && e ||
+    var val: int = 42
+    let p: int * = &val
+    if p != 0 && *p == 42 {
+        val++
+    } else {
+        return 7
+    }
+    if val != 43 { return 8 }
+
+    var n: int = 0
+    while n < 5 && val > 40 {
+        n++
+    }
+    if n != 5 { return 9 }
+
+    return 0
+}

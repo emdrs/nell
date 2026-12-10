@@ -1,0 +1,28 @@
+enum Dir {
+    UP;
+    DOWN;
+}
+
+func main() -> int {
+    let f: float = 1.5
+    if f == {
+        case 1 { }
+    }
+
+    var x: int = 2
+    if x == {
+        case 1 { }
+        case 1 { }
+        case x { }
+        case { }
+        case { }
+    }
+
+    let d: Dir = .UP
+    if d == {
+        case .UP { }
+        case Dir.UP { }
+    }
+
+    return 0
+}

@@ -120,6 +120,8 @@ void codegen_init(Codegen *cg, const DiagnosticSource *source,
     cg->needs_stddef = 0;
     cg->needs_stdint = 0;
     cg->needs_stdlib = 0;
+    cg->needs_string = 0;
+    cg->needs_new = 0;
     cg->has_error = 0;
     cg->oom = 0;
 }
@@ -140,6 +142,8 @@ void codegen_clear(Codegen *cg) {
     cg->needs_stddef = 0;
     cg->needs_stdint = 0;
     cg->needs_stdlib = 0;
+    cg->needs_string = 0;
+    cg->needs_new = 0;
     cg->has_error = 0;
     cg->oom = 0;
 }
@@ -757,6 +761,7 @@ static int emit_array_init_list(Codegen *cg, const ASTNode *arr_lit,
         if (i > 0 && !codegen_write(cg, ", "))
             return 0;
         if (elem != NULL && elem->kind == AST_CALL &&
+            !elem->as.call.is_new &&
             elem->as.call.resolved_struct != NULL &&
             elem_type.kind == SEMA_TYPE_NAMED &&
             elem_type.pointer_level == 0 &&
@@ -959,6 +964,31 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
         case AST_CALL: {
             if (node->as.call.resolved_struct != NULL) {
                 const ASTNode *st = node->as.call.resolved_struct;
+                if (node->as.call.is_new) {
+                    cg->needs_stdlib = 1;
+                    cg->needs_stddef = 1;
+                    cg->needs_string = 1;
+                    cg->needs_new = 1;
+                    if (!buf_append_char(cg, &cg->body, '(') ||
+                        !emit_prefixed_token_buf(cg, &cg->body,
+                                                 st->as.struct_decl.c_prefix,
+                                                 st->as.struct_decl.name) ||
+                        !codegen_write(cg, " *)_nell_new(&(") ||
+                        !emit_prefixed_token_buf(cg, &cg->body,
+                                                 st->as.struct_decl.c_prefix,
+                                                 st->as.struct_decl.name) ||
+                        !buf_append_char(cg, &cg->body, ')') ||
+                        !emit_struct_init_list(cg, st, node->as.call.args,
+                                               node->as.call.resolved_args,
+                                               node->as.call.resolved_arg_count) ||
+                        !codegen_write(cg, ", sizeof(") ||
+                        !emit_prefixed_token_buf(cg, &cg->body,
+                                                 st->as.struct_decl.c_prefix,
+                                                 st->as.struct_decl.name) ||
+                        !codegen_write(cg, "))"))
+                        return 0;
+                    return 1;
+                }
                 if (!buf_append_char(cg, &cg->body, '(') ||
                     !emit_prefixed_token_buf(cg, &cg->body,
                                              st->as.struct_decl.c_prefix,
@@ -1231,6 +1261,8 @@ static int emit_block_inline(Codegen *cg, const ASTNode *block,
     return 1;
 }
 
+static int emit_switch(Codegen *cg, const ASTNode *node, int leading_indent);
+
 static int emit_if(Codegen *cg, const ASTNode *node, int leading_indent) {
     if (cg == NULL || node == NULL || node->kind != AST_IF)
         return 0;
@@ -1255,10 +1287,98 @@ static int emit_if(Codegen *cg, const ASTNode *node, int leading_indent) {
         const ASTNode *else_branch = node->as.if_stmt.else_branch;
         if (else_branch->kind == AST_IF)
             return emit_if(cg, else_branch, 0);
+        if (else_branch->kind == AST_SWITCH)
+            return emit_switch(cg, else_branch, 0);
         return emit_block_inline(cg, else_branch, 1);
     }
 
     return 1;
+}
+
+static int emit_switch(Codegen *cg, const ASTNode *node, int leading_indent) {
+    if (cg == NULL || node == NULL || node->kind != AST_SWITCH)
+        return 0;
+
+    if (leading_indent && !codegen_write_indent(cg))
+        return 0;
+    int bool_subj = node->as.switch_stmt.subject != NULL &&
+                    node->as.switch_stmt.subject->resolved_type.kind == SEMA_TYPE_BOOL &&
+                    node->as.switch_stmt.subject->resolved_type.pointer_level == 0 &&
+                    node->as.switch_stmt.subject->resolved_type.array_size == 0;
+    if (!codegen_write(cg, "switch (") ||
+        (bool_subj && !codegen_write(cg, "(int)")) ||
+        !codegen_emit_expression(cg, node->as.switch_stmt.subject) ||
+        !codegen_write(cg, ") {\n"))
+        return 0;
+
+    cg->indent++;
+    const ASTList *cases = node->as.switch_stmt.cases;
+    for (size_t i = 0; cases != NULL && i < cases->size && !cg->oom && !cg->has_error; i++) {
+        const ASTNode *c = cases->items[i];
+        if (c == NULL || c->kind != AST_SWITCH_CASE)
+            continue;
+
+        const ASTList *vals = c->as.switch_case.values;
+        if (vals == NULL || vals->size == 0) {
+            if (!codegen_write_indent(cg) || !codegen_write(cg, "default:"))
+                return 0;
+        } else {
+            for (size_t j = 0; j < vals->size; j++) {
+                if (j > 0 && !codegen_write(cg, "\n"))
+                    return 0;
+                if (!codegen_write_indent(cg) ||
+                    !codegen_write(cg, "case ") ||
+                    !codegen_emit_expression(cg, vals->items[j]) ||
+                    !codegen_write(cg, ":"))
+                    return 0;
+            }
+        }
+
+        const ASTNode *body = c->as.switch_case.body;
+        const ASTList *stmts = (body != NULL && body->kind == AST_BLOCK)
+            ? body->as.block.statements
+            : NULL;
+        size_t stmt_count = stmts != NULL ? stmts->size : 0;
+
+        if (stmt_count == 0) {
+            if (!codegen_write(cg, "\n"))
+                return 0;
+            cg->indent++;
+            if (!codegen_write_indent(cg) || !codegen_write(cg, "break;\n")) {
+                cg->indent--;
+                return 0;
+            }
+            cg->indent--;
+        } else {
+            if (!codegen_write(cg, " {\n"))
+                return 0;
+            cg->indent++;
+            for (size_t k = 0; k < stmt_count && !cg->oom && !cg->has_error; k++) {
+                if (!codegen_emit_statement(cg, stmts->items[k])) {
+                    cg->indent--;
+                    return 0;
+                }
+            }
+            const ASTNode *last = stmts->items[stmt_count - 1];
+            int ends_jump = last != NULL &&
+                            (last->kind == AST_RETURN ||
+                             last->kind == AST_BREAK ||
+                             last->kind == AST_CONTINUE);
+            if (!ends_jump &&
+                (!codegen_write_indent(cg) || !codegen_write(cg, "break;\n"))) {
+                cg->indent--;
+                return 0;
+            }
+            cg->indent--;
+            if (!codegen_write_indent(cg) || !codegen_write(cg, "}\n"))
+                return 0;
+        }
+    }
+    cg->indent--;
+
+    if (cg->has_error || cg->oom)
+        return 0;
+    return codegen_write_indent(cg) && codegen_write(cg, "}\n");
 }
 
 static int emit_while(Codegen *cg, const ASTNode *node) {
@@ -1461,6 +1581,7 @@ static int emit_struct(Codegen *cg, const ASTNode *node) {
                     if (!emit_array_init_list(cg, init, elem_type))
                         return 0;
                 } else if (init->kind == AST_CALL &&
+                           !init->as.call.is_new &&
                            init->as.call.resolved_struct != NULL &&
                            ctype.pointer_level == 0 &&
                            ctype.array_size == 0 &&
@@ -1580,6 +1701,9 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
 
         case AST_IF:
             return emit_if(cg, node, 1);
+
+        case AST_SWITCH:
+            return emit_switch(cg, node, 1);
 
         case AST_WHILE:
             return emit_while(cg, node);
@@ -1769,6 +1893,8 @@ int codegen_generate_modules(Codegen *cg, const CodegenModuleUnit *units,
     cg->needs_stddef = 0;
     cg->needs_stdint = 0;
     cg->needs_stdlib = 0;
+    cg->needs_string = 0;
+    cg->needs_new = 0;
     cg->has_error = 0;
     cg->oom = 0;
 
@@ -1844,7 +1970,8 @@ int codegen_generate_modules(Codegen *cg, const CodegenModuleUnit *units,
         return 0;
 
     int has_std_includes = cg->needs_stdbool || cg->needs_stddef ||
-                           cg->needs_stdint || cg->needs_stdlib;
+                           cg->needs_stdint || cg->needs_stdlib ||
+                           cg->needs_string;
     if (cg->needs_stdbool &&
         !buf_append(cg, &cg->output, "#include <stdbool.h>\n"))
         return 0;
@@ -1857,9 +1984,26 @@ int codegen_generate_modules(Codegen *cg, const CodegenModuleUnit *units,
     if (cg->needs_stdlib &&
         !buf_append(cg, &cg->output, "#include <stdlib.h>\n"))
         return 0;
-    if (has_std_includes && (cg->header.size > 0 || cg->body.size > 0) &&
+    if (cg->needs_string &&
+        !buf_append(cg, &cg->output, "#include <string.h>\n"))
+        return 0;
+    if (has_std_includes && (cg->header.size > 0 || cg->body.size > 0 || cg->needs_new) &&
         !buf_append_char(cg, &cg->output, '\n'))
         return 0;
+
+    if (cg->needs_new) {
+        if (!buf_append(cg, &cg->output,
+                        "static inline void *_nell_new(const void *src, size_t size) {\n"
+                        "    void *ptr = malloc(size);\n"
+                        "    if (ptr != NULL) memcpy(ptr, src, size);\n"
+                        "    return ptr;\n"
+                        "}\n"))
+            return 0;
+        if (cg->header.size > 0 || cg->body.size > 0) {
+            if (!buf_append_char(cg, &cg->output, '\n'))
+                return 0;
+        }
+    }
 
     if (cg->header.size > 0 &&
         !buf_append_n(cg, &cg->output, cg->header.data, cg->header.size))

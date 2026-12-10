@@ -51,6 +51,7 @@ struct sema {
     int in_function;
     SemaType current_return_type;
     unsigned int loop_depth;
+    unsigned int switch_depth;
     unsigned int implicit_for_depth;
     int in_default_param;
     int has_error;
