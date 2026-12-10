@@ -2,7 +2,7 @@
     import "stdio"
 
     println("Opa")
-    //api->set_emit_c_only(1)
+    api->set_c_output("opa.c")
     api->set_output("opa.out")
 }
 

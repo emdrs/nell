@@ -175,6 +175,7 @@ int main(int argc, char **argv) {
     const char *program_name = (argc > 0 && argv[0] != NULL) ? argv[0] : "nell";
     const char *input_arg = NULL;
     const char *output_arg = NULL;
+    int has_c_out_arg = 0;
     int exit_code = 1;
 
     char working_directory[4096];
@@ -239,6 +240,7 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "Erro: caminho inválido para '--c-out'.\n");
                 goto cleanup_early;
             }
+            has_c_out_arg = 1;
             nell_config_set_keep_c(&api, 1);
             continue;
         }
@@ -306,8 +308,11 @@ int main(int argc, char **argv) {
             fprintf(stderr, "Erro: nome de arquivo de saída inválido.\n");
             goto cleanup_early;
         }
-        if (has_extension(output_arg, ".c"))
+        if (has_extension(output_arg, ".c")) {
+            if (!has_c_out_arg)
+                nell_config_set_c_output(&api, output_arg);
             nell_config_set_emit_c_only(&api, 1);
+        }
     }
 
     char source_path[8192];
@@ -380,12 +385,31 @@ int main(int argc, char **argv) {
 
     diagnostics_print(&diagnostics);
 
-    const char *final_output = nell_config_get_output(&api);
-    if (final_output == NULL) {
-        final_output = nell_config_get_emit_c_only(&api)
-            ? DEFAULT_C_OUTPUT_FILE
-            : DEFAULT_BIN_OUTPUT_FILE;
+    const char *cfg_c_out = nell_config_get_c_output(&api);
+
+    if (nell_config_get_emit_c_only(&api)) {
+        const char *c_only_target = cfg_c_out != NULL
+            ? cfg_c_out
+            : DEFAULT_C_OUTPUT_FILE;
+
+        char c_only_path[8192];
+        if (!resolve_path(working_directory, c_only_target, c_only_path,
+                          sizeof c_only_path)) {
+            fprintf(stderr, "Erro: caminho do arquivo C excede o limite suportado.\n");
+            goto cleanup_all;
+        }
+        if (!codegen_write_file(&codegen, c_only_path)) {
+            fprintf(stderr, "Erro ao escrever '%s': %s\n",
+                    c_only_path, strerror(errno));
+            goto cleanup_all;
+        }
+        exit_code = 0;
+        goto cleanup_all;
     }
+
+    const char *final_output = nell_config_get_output(&api);
+    if (final_output == NULL)
+        final_output = DEFAULT_BIN_OUTPUT_FILE;
 
     char output_path[8192];
     if (!resolve_path(working_directory, final_output, output_path, sizeof output_path)) {
@@ -393,19 +417,8 @@ int main(int argc, char **argv) {
         goto cleanup_all;
     }
 
-    if (nell_config_get_emit_c_only(&api)) {
-        if (!codegen_write_file(&codegen, output_path)) {
-            fprintf(stderr, "Erro ao escrever '%s': %s\n",
-                    output_path, strerror(errno));
-            goto cleanup_all;
-        }
-        exit_code = 0;
-        goto cleanup_all;
-    }
-
     char c_path[8256];
     int is_temp_c = 0;
-    const char *cfg_c_out = nell_config_get_c_output(&api);
     if (cfg_c_out != NULL) {
         if (!resolve_path(working_directory, cfg_c_out, c_path, sizeof c_path)) {
             fprintf(stderr, "Erro: caminho do arquivo C excede o limite suportado.\n");

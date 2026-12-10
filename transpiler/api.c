@@ -195,6 +195,8 @@ void nell_config_set_emit_c_only(NellAPI *api, int emit_c_only) {
     if (api == NULL)
         return;
     api->config.emit_c_only = emit_c_only ? 1 : 0;
+    if (api->config.emit_c_only && api->config.c_output_path == NULL)
+        nell_config_set_c_output(api, "out.c");
 }
 
 int nell_config_get_emit_c_only(const NellAPI *api) {
