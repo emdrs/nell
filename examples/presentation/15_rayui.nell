@@ -1,0 +1,16 @@
+import "rayui"
+
+func draw_hud(ok: int) #RayUI {
+    VStack(8) {
+        Text("Status:")
+        if ok {
+            Text("Pronto")
+        } else {
+            Text("Pausado")
+        }
+    }
+}
+
+func main() -> int {
+    return 0
+}

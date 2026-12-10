@@ -1,0 +1,21 @@
+#run {
+    import "stdio"
+
+    println("[#run] configurando compilacao e bloco #marcar")
+
+    func emit_ok(self: NamedBlock *, cg: Codegen *, node: ASTNode *) -> int {
+        if codegen_write_indent(cg) == 0 { return 0 }
+        return codegen_write(cg, "ok = 1;\n")
+    }
+
+    api.add_flag("-O2")
+    api.add_named_block("marcar", 0, 0, 0, emit_ok)
+}
+
+func main() -> int {
+    var ok := 0
+    #marcar { }
+
+    if ok != 1 { return 1 }
+    return 0
+}

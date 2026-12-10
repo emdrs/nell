@@ -1,0 +1,31 @@
+struct Ponto {
+    x: int
+    y: int = 20
+
+    func soma() -> int {
+        return self.x + self.y
+    }
+
+    func mover(dx: int) {
+        self.x += dx
+    }
+
+    func mover(dx: int, dy: int) {
+        self.x += dx
+        self.y += dy
+    }
+}
+
+func main() -> int {
+    var p1 := Ponto(5)
+    var p2: Ponto
+    var p3 := new Ponto(5)
+
+    p1.mover(2)
+    p3->mover(1, 3)
+
+    if p1.soma() != 27 || p2.y != 20 || p3->soma() != 29 {
+        return 1
+    }
+    return 0
+}

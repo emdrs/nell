@@ -1,0 +1,31 @@
+enum Dir {
+    UP
+    DOWN
+    NONE = -1
+}
+
+struct Color {
+    r: int = 0
+    g: int = 0
+    b: int = 0
+
+    let RED := Color(230, 41, 55)
+}
+
+func inverter(d: Dir) -> Dir {
+    if d == {
+        case .UP { return .DOWN }
+        case .DOWN { return .UP }
+        case { return .NONE }
+    }
+}
+
+func main() -> int {
+    var d: Dir = .UP
+    var c: Color = .RED
+
+    if inverter(d) != .DOWN || c.r != 230 {
+        return 1
+    }
+    return 0
+}

@@ -30,10 +30,28 @@ var vec2 := Vector3()
 
 var v := (float) 10
 
+enum Abc {
+    A,
+    B,
+    C
+}
+
 func main() -> int {
     println("Epa")
     vec *= 5
     vec.print()
+    var vec2 := new Vector2()
+
+    var letra: Abc = .A
+
+    if letra == {
+        case .A {
+            println("A")
+        }
+        case .B {
+            println("B")
+        }
+    }
     
     return 0;
 }

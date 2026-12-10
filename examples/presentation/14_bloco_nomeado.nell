@@ -1,0 +1,9 @@
+import "helpers/bloco_const.nell"
+
+func main() -> int {
+    var valor := 0
+    #const_val { 42 }
+
+    if valor != 42 { return 1 }
+    return 0
+}

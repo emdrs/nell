@@ -1,0 +1,11 @@
+struct Ponto {
+    x: int
+
+    func get_x() -> int {
+        return self.x
+    }
+}
+
+func criar(v: int) -> Ponto {
+    return Ponto(v)
+}

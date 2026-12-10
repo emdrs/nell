@@ -1,0 +1,21 @@
+func main() -> int {
+    var a: int = 10
+    var b: int
+    var c := a
+    let d: int = 5
+    let p: int * = &a
+
+    var ok: bool = true
+    var r: u8 = 250
+    var mask: u32 = 0xFF0000FF
+    var tam: usize = 8
+
+    b = (int) 3.9 + c % d
+    *p = b + 1
+    a++
+
+    if !ok || r == 0 || mask == 0 || tam == 0 {
+        return 1
+    }
+    return 0
+}

@@ -1,0 +1,33 @@
+#run {
+    func my_lex(self: NamedBlock *, sub: Lexer *, out: TokenList **) -> int {
+        var list: TokenList * = token_list_create()
+        if list == 0 { return 0 }
+        if lexer_tokenize(sub, list) == 0 {
+            token_list_free(list)
+            return 0
+        }
+        *out = list
+        return 1
+    }
+
+    func my_parse(self: NamedBlock *, tokens: TokenList *, parser: Parser *, out: ASTNode **) -> int {
+        var tok: Token * = token_list_get(tokens, 0)
+        if tok == 0 { return 0 }
+        var node: ASTNode * = ast_node_create(256)
+        if node == 0 { return 0 }
+        ast_node_set_custom_data(node, (void *) tok)
+        *out = node
+        return 1
+    }
+
+    func my_emit(self: NamedBlock *, cg: Codegen *, node: ASTNode *) -> int {
+        var tok: Token * = (Token *) ast_node_get_custom_data(node)
+        if tok == 0 { return 0 }
+        if codegen_write_indent(cg) == 0 { return 0 }
+        if codegen_write(cg, "valor = ") == 0 { return 0 }
+        if codegen_write_n(cg, tok->text, tok->length) == 0 { return 0 }
+        return codegen_write(cg, ";\n")
+    }
+
+    api.add_named_block("const_val", my_lex, my_parse, 0, my_emit)
+}
