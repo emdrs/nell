@@ -1,3 +1,5 @@
+import "C"
+
 #run {
     func emit_ret_magic(self: NamedBlock *, cg: Codegen *, node: ASTNode *) -> int {
         if codegen_write_indent(cg) == 0 { return 0 }

@@ -1,0 +1,92 @@
+#run {
+    func c_block_lex(self: NamedBlock *, sub_lexer: Lexer *, out: TokenList **) -> int {
+        if out == 0 || sub_lexer == 0 {
+            return 0
+        }
+
+        *out = 0
+        var list: TokenList * = token_list_create()
+        if list == 0 {
+            return 0
+        }
+
+        var tok := Token()
+        tok.kind = 256
+        tok.text = (char *) sub_lexer->source + sub_lexer->pos
+        tok.length = sub_lexer->length - sub_lexer->pos
+        tok.offset = sub_lexer->pos
+        tok.line = sub_lexer->line
+        tok.column = sub_lexer->column
+        tok.block = self
+        tok.token_list = 0
+
+        if token_list_push(list, tok) == 0 {
+            token_list_free(list)
+            return 0
+        }
+
+        *out = list
+        return 1
+    }
+
+    func c_block_parse(self: NamedBlock *, tokens: TokenList *, parser: Parser *, out: ASTNode **) -> int {
+        if out == 0 {
+            return 0
+        }
+
+        *out = 0
+        var node: ASTNode * = ast_node_create(256)
+        if node == 0 {
+            return 0
+        }
+
+        var tok: Token * = token_list_get(tokens, 0)
+        if tok != 0 {
+            if tok->length > 0 {
+                node->span.offset = tok->offset
+                node->span.length = tok->length
+                node->span.line = tok->line
+                node->span.column = tok->column
+            }
+            ast_node_set_custom_data(node, (void *) tok)
+        }
+
+        *out = node
+        return 1
+    }
+
+    func c_block_sema(self: NamedBlock *, sema: Sema *, node: ASTNode *) -> int {
+        if node != 0 {
+            node->resolved_type.kind = 2
+        }
+        return 1
+    }
+
+    func c_block_emit(self: NamedBlock *, cg: Codegen *, node: ASTNode *) -> int {
+        if node == 0 {
+            return 1
+        }
+
+        var tok: Token * = (Token *) ast_node_get_custom_data(node)
+        if tok == 0 || tok->text == 0 || tok->length == 0 {
+            return 1
+        }
+
+        if cg->indent > 0 && codegen_write_indent(cg) == 0 {
+            return 0
+        }
+        if codegen_write_n(cg, tok->text, tok->length) == 0 {
+            return 0
+        }
+
+        var text: char * = (char *) tok->text
+        if text[tok->length - 1] != 10 && codegen_write(cg, "\n") == 0 {
+            return 0
+        }
+        return 1
+    }
+
+    if nell_find_block(api, "C", 1) == 0 {
+        api.add_named_block("C", c_block_lex, c_block_parse, c_block_sema, c_block_emit)
+    }
+}

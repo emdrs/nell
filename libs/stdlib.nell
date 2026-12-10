@@ -1,3 +1,5 @@
+import "C"
+
 #C { #include <stdlib.h> }
 
 func malloc(size: usize) -> void * {

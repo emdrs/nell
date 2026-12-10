@@ -1,4 +1,3 @@
-#include "blocks/c_block.h"
 #include "blocks/run_block.h"
 #include "codegen.h"
 #include "module.h"
@@ -189,12 +188,6 @@ int main(int argc, char **argv) {
 
     NellAPI api;
     nell_init(&api);
-    if (!nell_register_c_block(&api)) {
-        fprintf(stderr, "Erro: não foi possível registrar o bloco nomeado '#C'.\n");
-        diagnostics_clear(&diagnostics);
-        nell_clear(&api);
-        return 1;
-    }
     if (!nell_register_run_block(&api, working_directory, program_name)) {
         fprintf(stderr, "Erro: não foi possível registrar o bloco nomeado '#run'.\n");
         diagnostics_clear(&diagnostics);

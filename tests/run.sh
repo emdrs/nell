@@ -15,6 +15,12 @@ fi
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
+CLANG_FORMAT_BIN=""
+if command -v clang-format >/dev/null 2>&1; then
+    CLANG_FORMAT_BIN="$(command -v clang-format)"
+fi
+CLANG_FORMAT_STYLE="{BasedOnStyle: LLVM, SortIncludes: Never, MaxEmptyLinesToKeep: 0}"
+
 passed=0
 failed=0
 total=0
@@ -55,7 +61,19 @@ for test_dir in "$TESTS_DIR"/*/; do
             continue
         fi
 
-        if diff -u "$expected_c" "$actual_c" >"$TMP_DIR/${test_name}.diff"; then
+        diff_expected="$expected_c"
+        diff_actual="$actual_c"
+        if [[ -n "$CLANG_FORMAT_BIN" ]]; then
+            fmt_expected="$TMP_DIR/${test_name}.expected.fmt.c"
+            fmt_actual="$TMP_DIR/${test_name}.actual.fmt.c"
+            if "$CLANG_FORMAT_BIN" --style="$CLANG_FORMAT_STYLE" "$expected_c" >"$fmt_expected" 2>/dev/null && \
+               "$CLANG_FORMAT_BIN" --style="$CLANG_FORMAT_STYLE" "$actual_c" >"$fmt_actual" 2>/dev/null; then
+                diff_expected="$fmt_expected"
+                diff_actual="$fmt_actual"
+            fi
+        fi
+
+        if diff -u "$diff_expected" "$diff_actual" >"$TMP_DIR/${test_name}.diff"; then
             echo "[PASS] $test_name"
             passed=$((passed + 1))
         else

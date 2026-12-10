@@ -1,3 +1,5 @@
+import "C"
+
 #C { #include <math.h> }
 
 func abs_int(x: int) -> int {

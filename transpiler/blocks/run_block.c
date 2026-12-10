@@ -1,7 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "run_block.h"
-#include "c_block.h"
 #include "../codegen.h"
 #include "../module.h"
 #include "../sema.h"
@@ -30,8 +29,10 @@ typedef struct {
     char **dl_paths;
     size_t dl_count;
     size_t dl_capacity;
-    unsigned int run_counter;
 } RunBlockState;
+
+static unsigned int g_run_counter = 0;
+static unsigned int g_run_depth = 0;
 
 static char *run_dup_cstr(const char *s) {
     if (s == NULL)
@@ -195,6 +196,7 @@ static const char *const RUN_PRELUDE_CHUNKS[] = {
     "struct ASTNode {\n"
     "    kind: int\n"
     "    span: SourceSpan\n"
+    "    resolved_type: SemaType\n"
     "}\n"
     "struct ASTList {\n"
     "    items: ASTNode **\n"
@@ -235,6 +237,8 @@ static const char *const RUN_PRELUDE_CHUNKS[] = {
     "func nell_config_get_c_output(api: NellAPI *) -> char * { return 0 }\n"
     "func nell_config_set_output(api: NellAPI *, path: char *) -> int { return 0 }\n"
     "func nell_config_get_output(api: NellAPI *) -> char * { return 0 }\n"
+    "func _nell_run_get_c_output(api: NellAPI *) -> char * { return 0 }\n"
+    "func _nell_run_get_output(api: NellAPI *) -> char * { return 0 }\n"
     "func nell_add_named_block(api: NellAPI *, name: char *, lex: NellCallbackFn, parse: NellCallbackFn, sema: NellCallbackFn, emit: NellCallbackFn) -> int { return 0 }\n"
     "func nell_add_named_block_full(api: NellAPI *, name: char *, lex: NellCallbackFn, parse: NellCallbackFn, sema: NellCallbackFn, emit: NellCallbackFn, clear_node: NellCallbackFn, show_node: NellCallbackFn) -> int { return 0 }\n"
     "func nell_find_block(api: NellAPI *, name: char *, length: int) -> NamedBlock * { return 0 }\n"
@@ -285,13 +289,13 @@ static const char *const RUN_PRELUDE_CHUNKS[] = {
     "        return nell_config_set_c_output(self, path)\n"
     "    }\n"
     "    func get_c_output() -> char * {\n"
-    "        #C { return (char *)nell_config_get_c_output(self); }\n"
+    "        return _nell_run_get_c_output(self)\n"
     "    }\n"
     "    func set_output(path: char *) -> int {\n"
     "        return nell_config_set_output(self, path)\n"
     "    }\n"
     "    func get_output() -> char * {\n"
-    "        #C { return (char *)nell_config_get_output(self); }\n"
+    "        return _nell_run_get_output(self)\n"
     "    }\n"
     "    func add_named_block(name: char *, lex: NellCallbackFn, parse: NellCallbackFn, sema: NellCallbackFn, emit: NellCallbackFn) -> int {\n"
     "        return nell_add_named_block(self, name, lex, parse, sema, emit)\n"
@@ -434,52 +438,92 @@ static int run_block_lex(const NamedBlock *self, Lexer *sub_lexer,
     if (state == NULL || state->host_api == NULL)
         return 0;
 
-    NellAPI run_api;
-    nell_init(&run_api);
-    if (!nell_register_c_block(&run_api)) {
-        nell_clear(&run_api);
+    if (g_run_depth >= 16) {
+        SourceSpan depth_span = {
+            .offset = sub_lexer->pos,
+            .length = 0,
+            .line = sub_lexer->line,
+            .column = sub_lexer->column
+        };
+        report_run_error(sub_lexer, depth_span,
+                         "profundidade máxima de blocos '#run' aninhados excedida");
         return 0;
     }
+    g_run_depth++;
+
+    int ok = 0;
+    NellAPI run_api;
+    nell_init(&run_api);
+
+    TokenList run_tokens;
+    token_list_init(&run_tokens);
+    ASTList run_ast;
+    ast_list_init(&run_ast);
+    ModuleLoader loader;
+    int loader_inited = 0;
+    char *prelude_text = NULL;
+    TokenList prelude_tokens;
+    token_list_init(&prelude_tokens);
+    ASTList prelude_ast;
+    ast_list_init(&prelude_ast);
+    ASTList combined_ast;
+    ast_list_init(&combined_ast);
+    SemaModuleUnit *sema_units = NULL;
+    CodegenModuleUnit *cg_units = NULL;
+    Sema sema;
+    int sema_inited = 0;
+    Codegen codegen;
+    int cg_inited = 0;
+
+    if (!nell_register_run_block(&run_api, state->working_directory, state->argv0))
+        goto cleanup;
+
+    for (size_t i = 0; i < state->host_api->block_count; i++) {
+        const NamedBlock *b = state->host_api->blocks[i];
+        if (b == NULL || b->name == NULL || strcmp(b->name, "run") == 0)
+            continue;
+        if (nell_find_block(&run_api, b->name, strlen(b->name)) != NULL)
+            continue;
+        NamedBlock borrowed = *b;
+        borrowed.free_user_data = NULL;
+        if (!nell_register_block(&run_api, &borrowed))
+            goto cleanup;
+    }
+
+    const char *importer_path = sub_lexer->diagnostic_source != NULL
+        ? sub_lexer->diagnostic_source->path
+        : NULL;
+    module_loader_init(&loader, state->working_directory, state->argv0,
+                       sub_lexer->diagnostics, &run_api);
+    loader_inited = 1;
+    module_loader_preload_imports(&loader, importer_path,
+                                  sub_lexer->source + sub_lexer->pos,
+                                  sub_lexer->length - sub_lexer->pos);
+    if (loader.has_error || loader.oom)
+        goto cleanup;
 
     Lexer body_lexer = *sub_lexer;
     body_lexer.api = &run_api;
 
-    TokenList run_tokens;
-    token_list_init(&run_tokens);
-    if (!lexer_tokenize(&body_lexer, &run_tokens)) {
-        token_list_free(&run_tokens);
-        nell_clear(&run_api);
-        return 0;
-    }
+    if (!lexer_tokenize(&body_lexer, &run_tokens))
+        goto cleanup;
 
     Parser body_parser;
     parser_init(&body_parser, &run_tokens, sub_lexer->diagnostic_source,
                 sub_lexer->diagnostics, &run_api);
 
-    ASTList run_ast;
-    ast_list_init(&run_ast);
-    if (!parser_parse(&body_parser, &run_ast)) {
-        ast_list_clear(&run_ast);
-        token_list_free(&run_tokens);
-        nell_clear(&run_api);
-        return 0;
-    }
+    if (!parser_parse(&body_parser, &run_ast))
+        goto cleanup;
 
     if (run_ast.size == 0) {
-        ast_list_clear(&run_ast);
-        token_list_free(&run_tokens);
-        nell_clear(&run_api);
-        return 1;
+        ok = 1;
+        goto cleanup;
     }
 
     size_t prelude_len = 0;
-    char *prelude_text = build_prelude_text(&prelude_len);
-    if (prelude_text == NULL) {
-        ast_list_clear(&run_ast);
-        token_list_free(&run_tokens);
-        nell_clear(&run_api);
-        return 0;
-    }
+    prelude_text = build_prelude_text(&prelude_len);
+    if (prelude_text == NULL)
+        goto cleanup;
 
     DiagnosticSource prelude_source = {
         .path = "<run-prelude>",
@@ -491,11 +535,7 @@ static int run_block_lex(const NamedBlock *self, Lexer *sub_lexer,
 
     Lexer prelude_lexer;
     lexer_init(&prelude_lexer, &prelude_source, &prelude_diags, &run_api);
-    TokenList prelude_tokens;
-    token_list_init(&prelude_tokens);
     Parser prelude_parser;
-    ASTList prelude_ast;
-    ast_list_init(&prelude_ast);
 
     int prelude_ok = lexer_tokenize(&prelude_lexer, &prelude_tokens);
     if (prelude_ok) {
@@ -506,13 +546,7 @@ static int run_block_lex(const NamedBlock *self, Lexer *sub_lexer,
     if (!prelude_ok || diagnostics_has_errors(&prelude_diags)) {
         diagnostics_print(&prelude_diags);
         diagnostics_clear(&prelude_diags);
-        ast_list_clear(&prelude_ast);
-        token_list_free(&prelude_tokens);
-        free(prelude_text);
-        ast_list_clear(&run_ast);
-        token_list_free(&run_tokens);
-        nell_clear(&run_api);
-        return 0;
+        goto cleanup;
     }
     diagnostics_clear(&prelude_diags);
 
@@ -527,21 +561,11 @@ static int run_block_lex(const NamedBlock *self, Lexer *sub_lexer,
     }
 
     ASTList *body_stmts = malloc(sizeof *body_stmts);
-    if (body_stmts == NULL) {
-        ast_list_clear(&prelude_ast);
-        token_list_free(&prelude_tokens);
-        free(prelude_text);
-        ast_list_clear(&run_ast);
-        token_list_free(&run_tokens);
-        nell_clear(&run_api);
-        return 0;
-    }
+    if (body_stmts == NULL)
+        goto cleanup;
     ast_list_init(body_stmts);
 
-    ASTList combined_ast;
-    ast_list_init(&combined_ast);
-
-    int ok = 1;
+    ok = 1;
     for (size_t i = 0; i < prelude_ast.size && ok; i++) {
         if (!ast_list_push(&combined_ast, prelude_ast.items[i]))
             ok = 0;
@@ -555,7 +579,8 @@ static int run_block_lex(const NamedBlock *self, Lexer *sub_lexer,
             continue;
         if (item->kind == AST_IMPORT || item->kind == AST_STRUCT ||
             item->kind == AST_ENUM || item->kind == AST_EXTENSION ||
-            item->kind == AST_FUNC || item->kind == AST_CUSTOM) {
+            item->kind == AST_FUNC || item->kind == AST_CUSTOM ||
+            item->kind >= AST_USER_BASE) {
             if (!ast_list_push(&combined_ast, item))
                 ok = 0;
             else
@@ -586,20 +611,14 @@ static int run_block_lex(const NamedBlock *self, Lexer *sub_lexer,
     ast_list_clear(&prelude_ast);
     ast_list_clear(&run_ast);
 
-    ModuleLoader loader;
-    module_loader_init(&loader, state->working_directory, state->argv0,
-                       sub_lexer->diagnostics, &run_api);
-    const char *importer_path = sub_lexer->diagnostic_source != NULL
-        ? sub_lexer->diagnostic_source->path
-        : NULL;
     if (ok && !module_loader_load_imports_for_ast(&loader, importer_path,
                                                   sub_lexer->diagnostic_source,
                                                   &combined_ast))
         ok = 0;
 
     size_t unit_count = loader.emit_count + 1;
-    SemaModuleUnit *sema_units = ok ? calloc(unit_count, sizeof *sema_units) : NULL;
-    CodegenModuleUnit *cg_units = ok ? calloc(unit_count, sizeof *cg_units) : NULL;
+    sema_units = ok ? calloc(unit_count, sizeof *sema_units) : NULL;
+    cg_units = ok ? calloc(unit_count, sizeof *cg_units) : NULL;
     if (ok && (sema_units == NULL || cg_units == NULL))
         ok = 0;
 
@@ -623,8 +642,6 @@ static int run_block_lex(const NamedBlock *self, Lexer *sub_lexer,
         cg_units[loader.emit_count].ast = &combined_ast;
     }
 
-    Sema sema;
-    int sema_inited = 0;
     if (ok) {
         sema_inited = sema_init(&sema, sub_lexer->diagnostic_source,
                                 sub_lexer->diagnostics, &run_api);
@@ -632,8 +649,6 @@ static int run_block_lex(const NamedBlock *self, Lexer *sub_lexer,
             ok = 0;
     }
 
-    Codegen codegen;
-    int cg_inited = 0;
     if (ok) {
         codegen_init(&codegen, sub_lexer->diagnostic_source,
                      sub_lexer->diagnostics, &run_api);
@@ -642,7 +657,7 @@ static int run_block_lex(const NamedBlock *self, Lexer *sub_lexer,
             ok = 0;
     }
 
-    unsigned int run_id = state->run_counter++;
+    unsigned int run_id = g_run_counter++;
     char c_path[256];
     char lib_path[256];
     snprintf(c_path, sizeof c_path, "/tmp/nell_run_%ld_%u.c",
@@ -661,7 +676,13 @@ static int run_block_lex(const NamedBlock *self, Lexer *sub_lexer,
                   "#include \"lexer.h\"\n"
                   "#include \"parser.h\"\n"
                   "#include \"sema.h\"\n"
-                  "#include \"codegen.h\"\n\n",
+                  "#include \"codegen.h\"\n\n"
+                  "static inline char *_nell_run_get_output(NellAPI *api) {\n"
+                  "    return (char *)nell_config_get_output(api);\n"
+                  "}\n"
+                  "static inline char *_nell_run_get_c_output(NellAPI *api) {\n"
+                  "    return (char *)nell_config_get_c_output(api);\n"
+                  "}\n\n",
                   f);
             const char *gen = codegen_output(&codegen);
             if (gen != NULL)
@@ -711,18 +732,23 @@ static int run_block_lex(const NamedBlock *self, Lexer *sub_lexer,
         }
     }
 
+cleanup:
     if (cg_inited)
         codegen_clear(&codegen);
     if (sema_inited)
         sema_clear(&sema);
     free(sema_units);
     free(cg_units);
-    module_loader_clear(&loader);
+    if (loader_inited)
+        module_loader_clear(&loader);
     ast_list_clear(&combined_ast);
+    ast_list_clear(&prelude_ast);
+    ast_list_clear(&run_ast);
     token_list_free(&prelude_tokens);
     free(prelude_text);
     token_list_free(&run_tokens);
     nell_clear(&run_api);
+    g_run_depth--;
 
     return ok;
 }

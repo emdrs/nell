@@ -51,4 +51,11 @@ int module_loader_load_imports_for_ast(ModuleLoader *loader,
                                        const DiagnosticSource *source,
                                        ASTList *ast);
 
+/* Pré-carrega imports de nível superior antes do lexing principal, permitindo
+   que blocos nomeados registrados em módulos importados fiquem visíveis. */
+void module_loader_preload_imports(ModuleLoader *loader,
+                                   const char *importer_path,
+                                   const char *code,
+                                   size_t code_len);
+
 #endif /* MODULE_H */

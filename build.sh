@@ -25,7 +25,6 @@ esac
     "$ROOT_DIR/transpiler/sema.c" \
     "$ROOT_DIR/transpiler/codegen.c" \
     "$ROOT_DIR/transpiler/module.c" \
-    "$ROOT_DIR/transpiler/blocks/c_block.c" \
     "$ROOT_DIR/transpiler/blocks/run_block.c" \
     "$ROOT_DIR/transpiler/diagnostics.c" \
     $LDFLAGS \

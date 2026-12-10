@@ -420,10 +420,10 @@ static int is_mod_ident_part(char c) {
     return is_mod_ident_start(c) || (c >= '0' && c <= '9');
 }
 
-static void preload_leading_imports(ModuleLoader *loader,
-                                    const char *importer_path,
-                                    const char *code,
-                                    size_t code_len) {
+void module_loader_preload_imports(ModuleLoader *loader,
+                                   const char *importer_path,
+                                   const char *code,
+                                   size_t code_len) {
     if (loader == NULL || code == NULL)
         return;
 
@@ -623,8 +623,8 @@ static int load_module_recursive(ModuleLoader *loader,
     if (out_mod != NULL)
         *out_mod = mod;
 
-    preload_leading_imports(loader, mod->canonical_path,
-                            mod->source_code, code_len);
+    module_loader_preload_imports(loader, mod->canonical_path,
+                                  mod->source_code, code_len);
     if (loader->has_error || loader->oom)
         return 0;
 

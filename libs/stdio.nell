@@ -1,3 +1,5 @@
+import "C"
+
 #C { #include <stdio.h> }
 
 func print(text: char *) #C { printf("%s", text); }

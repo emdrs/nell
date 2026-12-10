@@ -1,3 +1,5 @@
+import "C"
+
 #run {
     #C {
         #include <stdio.h>
