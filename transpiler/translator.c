@@ -107,6 +107,8 @@ static int compile_c_file(const NellAPI *api, const char *c_path,
         return 0;
     }
 
+    fflush(stdout);
+    fflush(stderr);
     pid_t pid = fork();
     if (pid < 0) {
         fprintf(stderr, "Erro ao iniciar compilador C '%s': %s\n",

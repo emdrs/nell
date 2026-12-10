@@ -1,5 +1,5 @@
 #run {
-    api.set_output("float_text.out")
+    api.set_output("screensaver.out")
 }
 
 import "raylib"
@@ -8,11 +8,11 @@ let SCREEN_WIDTH := 400
 let SCREEN_HEIGHT := 300
 
 let SOUNDS_FILES := [
-    "examples/float_text/hit2.wav",
-    "examples/float_text/hit3.wav",
-    "examples/float_text/hit4.wav",
-    "examples/float_text/hit6.wav",
-    "examples/float_text/hit7.wav"
+    "examples/screensaver/hit2.wav",
+    "examples/screensaver/hit3.wav",
+    "examples/screensaver/hit4.wav",
+    "examples/screensaver/hit6.wav",
+    "examples/screensaver/hit7.wav"
 ]
 
 var sounds: Sound[5]
@@ -20,7 +20,7 @@ var sounds: Sound[5]
 func play_hit() {
     var i: int
     #C {
-        i = GetRandomValue(0, 5);
+        i = GetRandomValue(0, 4);
     }
     play_sound(sounds[i]);
 }

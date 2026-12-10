@@ -2636,6 +2636,87 @@ static SemaType resolve_binary_or_report(Sema *sema, ASTNode *node,
     return report_incompatible_binary(sema, node, op, left, right);
 }
 
+static int compound_base_operator(TokenKind kind, Token *out) {
+    if (out == NULL)
+        return 0;
+
+    memset(out, 0, sizeof *out);
+    switch (kind) {
+        case TOKEN_PLUS_ASSIGN:
+            out->kind = TOKEN_PLUS;
+            out->text = "+";
+            out->length = 1;
+            return 1;
+        case TOKEN_MINUS_ASSIGN:
+            out->kind = TOKEN_MINUS;
+            out->text = "-";
+            out->length = 1;
+            return 1;
+        case TOKEN_STAR_ASSIGN:
+            out->kind = TOKEN_STAR;
+            out->text = "*";
+            out->length = 1;
+            return 1;
+        case TOKEN_SLASH_ASSIGN:
+            out->kind = TOKEN_SLASH;
+            out->text = "/";
+            out->length = 1;
+            return 1;
+        case TOKEN_PERCENT_ASSIGN:
+            out->kind = TOKEN_PERCENT;
+            out->text = "%";
+            out->length = 1;
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static SemaType resolve_compound_or_report(Sema *sema, ASTNode *node,
+                                           const Token *op, SemaType left,
+                                           SemaType right) {
+    int found = 0;
+    SemaType ov = resolve_operator_overload(
+        sema, node, op, node->as.operator.left, left, node->as.operator.right,
+        right, 1, &found);
+    if (found)
+        return ov;
+
+    Token base_op;
+    if (compound_base_operator(op->kind, &base_op)) {
+        int base_found = 0;
+        SemaType base_ov = resolve_operator_overload(
+            sema, node, &base_op, node->as.operator.left, left,
+            node->as.operator.right, right, 0, &base_found);
+        if (base_found) {
+            if (type_is_error(base_ov))
+                return base_ov;
+            if (type_is_array(left)) {
+                node->as.operator.resolved_func = NULL;
+                node->as.operator.take_left_addr = 0;
+                sema_report_error(sema, node->span,
+                                  "não é possível atribuir diretamente a um array");
+                return set_resolved(node, sema_type_error());
+            }
+            if (!type_is_assignable(left, base_ov)) {
+                char lbuf[64], rbuf[64];
+                node->as.operator.resolved_func = NULL;
+                node->as.operator.take_left_addr = 0;
+                sema_type_format(left, lbuf, sizeof lbuf);
+                sema_type_format(base_ov, rbuf, sizeof rbuf);
+                sema_report_error(sema, node->span,
+                                  "não é possível atribuir '%s' a '%s'",
+                                  rbuf, lbuf);
+                return set_resolved(node, sema_type_error());
+            }
+            node->as.operator.assign_from_binary = 1;
+            return set_resolved(node, left);
+        }
+    }
+
+    return report_incompatible_binary(sema, node, op, left, right);
+}
+
 static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
     const Token *op = &node->as.operator.symbol;
     ASTNode *left_node = node->as.operator.left;
@@ -2795,7 +2876,7 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
                 }
                 return set_resolved(node, left);
             }
-            return resolve_binary_or_report(sema, node, op, left, right, 1);
+            return resolve_compound_or_report(sema, node, op, left, right);
 
         case TOKEN_STAR_ASSIGN:
         case TOKEN_SLASH_ASSIGN:
@@ -2806,7 +2887,7 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
             }
             if (type_is_numeric(left) && type_is_numeric(right))
                 return set_resolved(node, left);
-            return resolve_binary_or_report(sema, node, op, left, right, 1);
+            return resolve_compound_or_report(sema, node, op, left, right);
 
         case TOKEN_PERCENT_ASSIGN:
             if (is_const_lvalue(sema, left_node)) {
@@ -2816,7 +2897,7 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
             }
             if (type_is_integer(left) && type_is_integer(right))
                 return set_resolved(node, left);
-            return resolve_binary_or_report(sema, node, op, left, right, 1);
+            return resolve_compound_or_report(sema, node, op, left, right);
 
         default:
             sema_report_error(sema, node->span,

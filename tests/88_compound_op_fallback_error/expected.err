@@ -1,0 +1,4 @@
+erro[semantica]: não é possível atribuir 'float' a 'Vector2'
+erro[semantica]: tipos incompatíveis 'Vector2' e 'char*' para o operador '/='
+erro[semantica]: não é possível modificar uma constante
+erro[semantica]: chamada ambígua para operador '-'

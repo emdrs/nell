@@ -1,17 +1,9 @@
 #C { #include <stdio.h> }
 
-func print(text: char *) {
-    #C { printf("%s", text); }
-}
+func print(text: char *) #C { printf("%s", text); }
 
-func println(text: char *) {
-    #C { printf("%s\n", text); }
-}
+func println(text: char *) #C { printf("%s\n", text); }
 
-func print_int(value: int) {
-    #C { printf("%d\n", value); }
-}
+func print_int(value: int) #C { printf("%d\n", value); }
 
-func print_float(value: double) {
-    #C { printf("%g\n", value); }
-}
+func print_float(value: double) #C { printf("%g\n", value); }

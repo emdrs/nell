@@ -73,6 +73,9 @@ void diagnostics_print(const DiagnosticList *list) {
     if (list == NULL)
         return;
 
+    if (list->size > 0)
+        fflush(stdout);
+
     for (size_t i = 0; i < list->size; i++) {
         const Diagnostic *diagnostic = &list->items[i];
         const char *path = diagnostic->source != NULL &&

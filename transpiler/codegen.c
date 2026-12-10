@@ -1125,6 +1125,16 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
             Token op = node->as.operator.symbol;
 
             if (node->as.operator.resolved_func != NULL) {
+                if (node->as.operator.assign_from_binary) {
+                    if (left == NULL || right == NULL) {
+                        codegen_report_error(cg, node->span,
+                                             "operador malformado na geração de código");
+                        return 0;
+                    }
+                    if (!codegen_emit_expression(cg, left) ||
+                        !codegen_write(cg, " = "))
+                        return 0;
+                }
                 if (!emit_func_c_name_buf(cg, &cg->body,
                                           node->as.operator.resolved_func) ||
                     !buf_append_char(cg, &cg->body, '('))

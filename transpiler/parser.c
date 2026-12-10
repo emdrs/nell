@@ -44,6 +44,8 @@ void ast_node_clear(ASTNode *node) {
             node->as.operator.left = NULL;
             node->as.operator.right = NULL;
             node->as.operator.resolved_func = NULL;
+            node->as.operator.take_left_addr = 0;
+            node->as.operator.assign_from_binary = 0;
             break;
         case AST_GROUP:
             ast_node_destroy(node->as.group.expression);

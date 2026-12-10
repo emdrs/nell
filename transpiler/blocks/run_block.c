@@ -396,6 +396,8 @@ static int compile_run_shared_lib(const char *transpiler_dir,
     argv[pos++] = lib_path;
     argv[pos++] = NULL;
 
+    fflush(stdout);
+    fflush(stderr);
     pid_t pid = fork();
     if (pid < 0)
         return 0;
@@ -701,6 +703,7 @@ static int run_block_lex(const NamedBlock *self, Lexer *sub_lexer,
                 ok = 0;
             } else {
                 sym_cast.fn(state->host_api);
+                fflush(stdout);
             }
         }
     }

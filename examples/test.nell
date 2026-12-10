@@ -1,11 +1,12 @@
 #run {
     import "stdio"
-    println("Opa");
 
-    api.set_output("opa.out")
+    println("Opa")
+    //api->set_emit_c_only(1)
+    api->set_output("opa.out")
 }
 
-#C { include <stdio.h> }
+import "stdio"
 
 struct Vector2 {
     x: float = 0
@@ -24,13 +25,14 @@ func *(vec: Vector2, num: float) -> Vector2 {
     return Vector2(vec.x * num, vec.y * num)
 }
 
-var vec := Vector2()
+var vec := Vector2(2, 3)
 var vec2 := Vector3()
 
 var v := (float) 10
 
 func main() -> int {
-    vec *= 10.5
+    println("Epa")
+    vec *= 5
     vec.print()
     
     return 0;

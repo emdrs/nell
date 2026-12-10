@@ -106,6 +106,7 @@ struct ast_node {
             struct ast_node *right;
             const struct ast_node *resolved_func; /* AST_FUNC não pertencente (sobrecarga de operador) */
             int take_left_addr;                   /* 1 quando operador composto passa &left para T* */
+            int assign_from_binary;               /* 1 quando op= usa fallback 'left = op(left, right)' */
         } operator;
         struct { struct ast_node *expression; }                                 group;
         struct { ASTList *statements; }                                         block;
