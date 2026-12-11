@@ -1,0 +1,17 @@
+import "lib.nell"
+
+func igual(y: int) -> int {
+    return y
+}
+
+func cb_alvo(x: float) -> int {
+    return 0
+}
+
+func usar_cb(fn: NellCallbackFn) {
+}
+
+func main() -> int {
+    usar_cb(cb_alvo)
+    return 0
+}

@@ -438,10 +438,16 @@ static const SemaSymbol *scope_find(const SemaScope *scope, const Token *name) {
 
 static const SemaSymbol *scope_find_exported(const SemaScope *scope,
                                              const Token *name) {
-    const SemaSymbol *sym = scope_find(scope, name);
-    if (sym != NULL && sym->is_imported)
+    if (scope == NULL || name == NULL || name->text == NULL)
         return NULL;
-    return sym;
+
+    size_t bucket = hash_token(name);
+    for (const SemaSymbol *sym = scope->buckets[bucket]; sym != NULL;
+         sym = sym->next) {
+        if (!sym->is_imported && token_text_equals(&sym->name, name))
+            return sym;
+    }
+    return NULL;
 }
 
 const SemaSymbol *sema_lookup_local(const Sema *sema, const Token *name) {
@@ -674,17 +680,15 @@ static int bind_imported_symbol(Sema *sema, SemaScope *target_scope,
         if (src->kind == SEMA_SYMBOL_FUNC &&
             existing->kind == SEMA_SYMBOL_FUNC &&
             existing->declaration != NULL && src->declaration != NULL &&
-            existing->declaration->as.func_decl.is_operator &&
-            src->declaration->as.func_decl.is_operator) {
-            if (!func_signatures_equal(existing->declaration, src->declaration))
+            existing->declaration->kind == AST_FUNC &&
+            src->declaration->kind == AST_FUNC &&
+            existing->declaration->as.func_decl.is_operator ==
+                src->declaration->as.func_decl.is_operator) {
+            if (!func_signatures_equal(existing->declaration, src->declaration) &&
+                !(existing->declaration->as.func_decl.is_extern &&
+                  src->declaration->as.func_decl.is_extern))
                 continue;
         }
-        if (src->kind == SEMA_SYMBOL_FUNC &&
-            existing->kind == SEMA_SYMBOL_FUNC && existing->is_imported &&
-            existing->declaration != NULL && src->declaration != NULL &&
-            existing->declaration->as.func_decl.owner_scope ==
-                src->declaration->as.func_decl.owner_scope)
-            continue;
         sema_report_error(sema, err_span,
                           "conflito de nome '%.*s' ao importar módulo",
                           (int)src->name.length, src->name.text);

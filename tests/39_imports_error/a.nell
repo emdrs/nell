@@ -7,3 +7,7 @@ var VALOR: int = 1
 func criar(v: int) -> Ponto {
     return Ponto(v)
 }
+
+func criar() -> Ponto {
+    return Ponto(0)
+}

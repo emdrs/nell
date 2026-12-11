@@ -1,0 +1,12 @@
+struct Pos {
+    x: int
+    y: int
+}
+
+func desenhar(x: int, y: int, escala: int = 1) -> int {
+    return (x + y) * escala
+}
+
+func somar(a: int) -> int {
+    return a + 1
+}

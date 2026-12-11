@@ -1,0 +1,5 @@
+import "lib.nell"
+
+func desenhar(p: Pos) -> int {
+    return desenhar(p.x, p.y)
+}

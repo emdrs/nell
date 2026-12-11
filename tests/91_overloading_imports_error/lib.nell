@@ -1,0 +1,7 @@
+func igual(x: int) -> int {
+    return x
+}
+
+func cb_alvo(x: int) -> int {
+    return x
+}

@@ -1,0 +1,27 @@
+import "lib.nell"
+import "lib2.nell"
+import "mid.nell" as mid
+
+func desenhar(p: Pos, escala: int) -> int {
+    return desenhar(p.x, p.y, escala)
+}
+
+func main() -> int {
+    var p := Pos(2, 3)
+    if desenhar(1, 2) != 3 {
+        return 1
+    }
+    if desenhar(p, 3) != 15 {
+        return 2
+    }
+    if mid.desenhar(p) != 5 {
+        return 3
+    }
+    if somar(5) != 6 {
+        return 4
+    }
+    if somar(5, 6) != 11 {
+        return 5
+    }
+    return 0
+}
