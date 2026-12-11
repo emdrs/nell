@@ -1,14 +1,30 @@
+#if defined(__linux__)
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
+#endif
+
 #include "blocks/run_block.h"
 #include "codegen.h"
 #include "module.h"
 #include "sema.h"
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#include <stdint.h>
+#endif
 
 #define DEFAULT_BIN_OUTPUT_FILE "a.out"
 #define DEFAULT_C_OUTPUT_FILE   "out.c"
@@ -170,6 +186,64 @@ static int resolve_path(const char *working_directory, const char *path,
     return written >= 0 && (size_t)written < out_size;
 }
 
+static void resolve_executable_path(const char *argv0, char *out,
+                                    size_t out_size) {
+    if (out == NULL || out_size == 0)
+        return;
+
+    out[0] = '\0';
+
+#ifdef __APPLE__
+    char raw_buf[PATH_MAX];
+    char *raw = raw_buf;
+    uint32_t raw_size = (uint32_t)sizeof raw_buf;
+    int got_raw = (_NSGetExecutablePath(raw, &raw_size) == 0);
+    if (!got_raw && raw_size > sizeof raw_buf) {
+        char *dyn = malloc(raw_size);
+        if (dyn != NULL) {
+            if (_NSGetExecutablePath(dyn, &raw_size) == 0) {
+                raw = dyn;
+                got_raw = 1;
+            } else {
+                free(dyn);
+            }
+        }
+    }
+    if (got_raw) {
+        char resolved[PATH_MAX];
+        const char *best = realpath(raw, resolved) != NULL ? resolved : raw;
+        snprintf(out, out_size, "%s", best);
+        if (raw != raw_buf)
+            free(raw);
+        if (out[0] != '\0')
+            return;
+    } else if (raw != raw_buf) {
+        free(raw);
+    }
+#elif defined(__linux__)
+    char raw[PATH_MAX];
+    ssize_t len = readlink("/proc/self/exe", raw, sizeof raw - 1);
+    if (len > 0) {
+        raw[len] = '\0';
+        char resolved[PATH_MAX];
+        const char *best = realpath(raw, resolved) != NULL ? resolved : raw;
+        snprintf(out, out_size, "%s", best);
+        if (out[0] != '\0')
+            return;
+    }
+#endif
+
+    if (argv0 != NULL && strchr(argv0, '/') != NULL) {
+        char resolved[PATH_MAX];
+        const char *best = realpath(argv0, resolved) != NULL ? resolved : argv0;
+        snprintf(out, out_size, "%s", best);
+        if (out[0] != '\0')
+            return;
+    }
+
+    snprintf(out, out_size, "%s", argv0 != NULL ? argv0 : "nell");
+}
+
 int main(int argc, char **argv) {
     const char *program_name = (argc > 0 && argv[0] != NULL) ? argv[0] : "nell";
     const char *input_arg = NULL;
@@ -183,12 +257,15 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    char executable_path[4096];
+    resolve_executable_path(program_name, executable_path, sizeof executable_path);
+
     DiagnosticList diagnostics;
     diagnostics_init(&diagnostics);
 
     NellAPI api;
     nell_init(&api);
-    if (!nell_register_run_block(&api, working_directory, program_name)) {
+    if (!nell_register_run_block(&api, working_directory, executable_path)) {
         fprintf(stderr, "Erro: não foi possível registrar o bloco nomeado '#run'.\n");
         diagnostics_clear(&diagnostics);
         nell_clear(&api);
@@ -316,7 +393,7 @@ int main(int argc, char **argv) {
     }
 
     ModuleLoader loader;
-    module_loader_init(&loader, working_directory, program_name,
+    module_loader_init(&loader, working_directory, executable_path,
                        &diagnostics, &api);
     if (!module_loader_load_root(&loader, source_path) ||
         loader.emit_count == 0) {
