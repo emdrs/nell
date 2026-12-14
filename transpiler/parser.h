@@ -147,7 +147,6 @@ struct ast_node {
             Token name;
             struct ast_node *declared_type; /* AST_TYPE */
             struct ast_node *default_value; /* NULL se obrigatório */
-            int allow_dot_on_ptr;
         } param;
         struct {
             Token name;
@@ -164,6 +163,7 @@ struct ast_node {
             int duplicate;
             int is_extern;
             int is_operator;
+            int is_mutating;
             unsigned int overload_id;
         } func_decl;
         struct {
@@ -216,7 +216,7 @@ struct ast_node {
         } enum_decl;
         struct {
             struct ast_node *object;
-            Token op;     /* TOKEN_DOT ou TOKEN_ARROW */
+            Token op;     /* TOKEN_DOT */
             Token member; /* TOKEN_IDENTIFIER */
             const struct ast_node *resolved_decl;
             int emit_as_arrow;

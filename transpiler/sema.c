@@ -493,7 +493,7 @@ static int declare_symbol(Sema *sema, SemaSymbolKind kind, Token name,
     symbol->type = type;
     symbol->declaration = declaration;
     symbol->namespace_scope = NULL;
-    symbol->is_self = 0;
+    symbol->is_const_pointee = 0;
     symbol->is_imported = 0;
     symbol->is_const = 0;
     symbol->next = sema->current_scope->buckets[bucket];
@@ -584,8 +584,9 @@ int sema_declare_func(Sema *sema, Token name, SemaType return_type,
     symbol->type = return_type;
     symbol->declaration = declaration;
     symbol->namespace_scope = NULL;
-    symbol->is_self = 0;
+    symbol->is_const_pointee = 0;
     symbol->is_imported = 0;
+    symbol->is_const = 0;
     symbol->next = sema->current_scope->buckets[bucket];
     sema->current_scope->buckets[bucket] = symbol;
 
@@ -707,19 +708,24 @@ static int bind_imported_symbol(Sema *sema, SemaScope *target_scope,
     symbol->declaration = src->declaration;
     symbol->is_imported = 1;
     symbol->is_const = src->is_const;
+    symbol->is_const_pointee = src->is_const_pointee;
     symbol->next = target_scope->buckets[bucket];
     target_scope->buckets[bucket] = symbol;
     return 1;
 }
 
 static int declare_self_symbol(Sema *sema, Token name, SemaType type,
-                               ASTNode *declaration) {
+                               ASTNode *declaration, int is_mutating) {
     if (!sema_declare(sema, name, type, declaration))
         return 0;
 
-    size_t bucket = hash_token(&name);
-    if (sema->current_scope->buckets[bucket] != NULL)
-        sema->current_scope->buckets[bucket]->is_self = 1;
+    if (!is_mutating) {
+        size_t bucket = hash_token(&name);
+        if (sema->current_scope->buckets[bucket] != NULL) {
+            sema->current_scope->buckets[bucket]->is_const = 1;
+            sema->current_scope->buckets[bucket]->is_const_pointee = 1;
+        }
+    }
     return 1;
 }
 
@@ -1127,16 +1133,45 @@ static const ASTNode *get_struct_field_at(const ASTNode *struct_node,
     return get_struct_field_at_depth(struct_node, index, 0);
 }
 
-static int is_self_expr(const Sema *sema, const ASTNode *expr) {
+static int is_const_pointee_expr(const Sema *sema, const ASTNode *expr) {
     if (sema == NULL || expr == NULL)
         return 0;
     if (expr->kind == AST_GROUP)
-        return is_self_expr(sema, expr->as.group.expression);
-    if (expr->kind != AST_IDENTIFIER)
-        return 0;
+        return is_const_pointee_expr(sema, expr->as.group.expression);
+    if (expr->kind == AST_IDENTIFIER) {
+        const SemaSymbol *sym = sema_lookup(sema, &expr->as.identifier.name);
+        return sym != NULL && sym->is_const_pointee;
+    }
+    if (expr->kind == AST_OPERATOR &&
+        (expr->as.operator.symbol.kind == TOKEN_PLUS ||
+         expr->as.operator.symbol.kind == TOKEN_MINUS) &&
+        expr->as.operator.left != NULL && expr->as.operator.right != NULL) {
+        if (type_is_pointer(expr->as.operator.left->resolved_type))
+            return is_const_pointee_expr(sema, expr->as.operator.left);
+        if (type_is_pointer(expr->as.operator.right->resolved_type))
+            return is_const_pointee_expr(sema, expr->as.operator.right);
+    }
+    return 0;
+}
 
-    const SemaSymbol *sym = sema_lookup(sema, &expr->as.identifier.name);
-    return sym != NULL && sym->is_self;
+static int is_assignable_lvalue(const ASTNode *expr) {
+    if (expr == NULL)
+        return 0;
+    if (expr->kind == AST_GROUP)
+        return is_assignable_lvalue(expr->as.group.expression);
+    if (expr->kind == AST_OPERATOR &&
+        expr->as.operator.symbol.kind == TOKEN_STAR &&
+        expr->as.operator.left == NULL &&
+        expr->as.operator.right != NULL)
+        return 1;
+    if (expr->kind == AST_MEMBER) {
+        if (expr->as.member.object == NULL)
+            return 0;
+        if (expr->as.member.emit_as_arrow)
+            return 1;
+        return is_assignable_lvalue(expr->as.member.object);
+    }
+    return expr->kind == AST_IDENTIFIER || expr->kind == AST_INDEX;
 }
 
 static int is_addressable_receiver(const ASTNode *expr) {
@@ -1152,7 +1187,7 @@ static int is_addressable_receiver(const ASTNode *expr) {
         expr->as.operator.right != NULL)
         return 1;
     if (expr->kind == AST_MEMBER) {
-        if (expr->as.member.op.kind == TOKEN_ARROW)
+        if (expr->as.member.emit_as_arrow)
             return 1;
         return is_addressable_receiver(expr->as.member.object);
     }
@@ -1171,17 +1206,24 @@ static int is_const_lvalue(const Sema *sema, const ASTNode *expr) {
     if (expr->kind == AST_IDENTIFIER) {
         const ASTNode *decl = expr->as.identifier.resolved_decl;
         if (decl != NULL && decl->kind == AST_VARIABLE)
-            return decl->as.variable.is_const;
+            return decl->as.variable.is_const ? 1 : 0;
         const SemaSymbol *sym = sema_lookup(sema, &expr->as.identifier.name);
-        return sym != NULL && sym->is_const;
+        if (sym != NULL && sym->is_const)
+            return sym->is_const_pointee ? 2 : 1;
+        return 0;
+    }
+    if (expr->kind == AST_OPERATOR &&
+        expr->as.operator.symbol.kind == TOKEN_STAR &&
+        expr->as.operator.left == NULL &&
+        expr->as.operator.right != NULL) {
+        return is_const_pointee_expr(sema, expr->as.operator.right) ? 2 : 0;
     }
     if (expr->kind == AST_MEMBER) {
         const ASTNode *decl = expr->as.member.resolved_decl;
         if (decl != NULL && decl->kind == AST_VARIABLE)
-            return decl->as.variable.is_const;
-        if (expr->as.member.op.kind == TOKEN_ARROW ||
-            expr->as.member.emit_as_arrow)
-            return 0;
+            return decl->as.variable.is_const ? 1 : 0;
+        if (expr->as.member.emit_as_arrow)
+            return is_const_pointee_expr(sema, expr->as.member.object) ? 2 : 0;
         if (expr->as.member.op.kind == TOKEN_DOT)
             return is_const_lvalue(sema, expr->as.member.object);
     }
@@ -1189,9 +1231,27 @@ static int is_const_lvalue(const Sema *sema, const ASTNode *expr) {
         const ASTNode *obj = expr->as.index_expr.object;
         if (obj != NULL && type_is_array(obj->resolved_type))
             return is_const_lvalue(sema, obj);
+        if (obj != NULL && type_is_pointer(obj->resolved_type) &&
+            is_const_pointee_expr(sema, obj))
+            return 2;
         return 0;
     }
     return 0;
+}
+
+static void report_const_mod_error(Sema *sema, SourceSpan span, int const_kind,
+                                   int is_addr) {
+    if (is_addr) {
+        sema_report_error(sema, span,
+                          const_kind == 2
+                              ? "não é possível obter endereço mutável de 'self' em método não 'mutating'"
+                              : "não é possível obter endereço de uma constante");
+    } else {
+        sema_report_error(sema, span,
+                          const_kind == 2
+                              ? "não é possível modificar 'self' em método não 'mutating'"
+                              : "não é possível modificar uma constante");
+    }
 }
 
 static ASTNode *find_enum_variant(const ASTNode *enum_decl,
@@ -1338,7 +1398,12 @@ static SemaType analyze_array_literal(Sema *sema, ASTNode *node,
                 continue;
             }
             if (!type_is_error(elem_expected) &&
-                !type_is_assignable_expr(elem_expected, et, elem)) {
+                is_const_pointee_expr(sema, elem)) {
+                sema_report_error(sema, elem->span,
+                                  "não é possível usar 'self' como ponteiro mutável em método não 'mutating'");
+                has_err = 1;
+            } else if (!type_is_error(elem_expected) &&
+                       !type_is_assignable_expr(elem_expected, et, elem)) {
                 char ebuf[64], tbuf[64];
                 sema_type_format(elem_expected, ebuf, sizeof ebuf);
                 sema_type_format(et, tbuf, sizeof tbuf);
@@ -1392,13 +1457,23 @@ static SemaType analyze_array_literal(Sema *sema, ASTNode *node,
         }
 
         if (common.kind == SEMA_TYPE_UNRESOLVED) {
+            if (is_const_pointee_expr(sema, elem)) {
+                sema_report_error(sema, elem->span,
+                                  "não é possível usar 'self' como ponteiro mutável em método não 'mutating'");
+                has_err = 1;
+                continue;
+            }
             common = et;
             if (elem_hint.kind == SEMA_TYPE_UNRESOLVED)
                 elem_hint = et;
             continue;
         }
 
-        if (type_equals(common, et)) {
+        if (is_const_pointee_expr(sema, elem)) {
+            sema_report_error(sema, elem->span,
+                              "não é possível usar 'self' como ponteiro mutável em método não 'mutating'");
+            has_err = 1;
+        } else if (type_equals(common, et)) {
             continue;
         } else if (type_is_numeric(common) && type_is_numeric(et)) {
             common = promote_numeric(common, et);
@@ -1597,7 +1672,8 @@ static SemaType analyze_func_body(Sema *sema, ASTNode *node,
         SemaType self_type = sema_type_make(SEMA_TYPE_NAMED, 1);
         self_type.name = owner_struct->as.struct_decl.name;
         self_type.struct_decl = owner_struct;
-        declare_self_symbol(sema, self_tok, self_type, owner_struct);
+        declare_self_symbol(sema, self_tok, self_type, owner_struct,
+                            node->as.func_decl.is_mutating);
     }
 
     if (params != NULL) {
@@ -1621,13 +1697,8 @@ static SemaType analyze_func_body(Sema *sema, ASTNode *node,
                                       : "");
                 continue;
             }
-            if (param->as.param.allow_dot_on_ptr) {
-                declare_self_symbol(sema, param->as.param.name,
-                                    param->resolved_type, param);
-            } else {
-                sema_declare(sema, param->as.param.name,
-                             param->resolved_type, param);
-            }
+            sema_declare(sema, param->as.param.name,
+                         param->resolved_type, param);
         }
     }
 
@@ -1791,6 +1862,11 @@ static SemaType validate_struct_ctor_call(Sema *sema, ASTNode *call_node,
             unwrap_array_literal(arg_val) == NULL) {
             sema_report_error(sema, arg_val->span,
                               "campo array só pode ser inicializado com literal '[...]'");
+            arg_error = 1;
+        } else if (!type_is_error(ftype) &&
+                   is_const_pointee_expr(sema, arg_val)) {
+            sema_report_error(sema, arg_val->span,
+                              "não é possível passar 'self' como ponteiro mutável em método não 'mutating'");
             arg_error = 1;
         } else if (!type_is_error(ftype) && !type_is_error(atype) &&
                    !type_is_assignable_expr(ftype, atype, arg_val)) {
@@ -2105,8 +2181,13 @@ static SemaType validate_call_args(Sema *sema, ASTNode *call_node,
         if (is_contextual_member(arg_val) || is_array_literal_node(arg_val))
             analyze_node_with_expected(sema, arg_val, ptype);
         SemaType atype = arg_val->resolved_type;
-        if (!type_is_error(ptype) && !type_is_error(atype) &&
-            !type_is_assignable_expr(ptype, atype, arg_val)) {
+        if (!type_is_error(ptype) &&
+            is_const_pointee_expr(sema, arg_val)) {
+            sema_report_error(sema, arg_val->span,
+                              "não é possível passar 'self' como ponteiro mutável em método não 'mutating'");
+            arg_error = 1;
+        } else if (!type_is_error(ptype) && !type_is_error(atype) &&
+                   !type_is_assignable_expr(ptype, atype, arg_val)) {
             char pbuf[64], abuf[64];
             sema_type_format(ptype, pbuf, sizeof pbuf);
             sema_type_format(atype, abuf, sizeof abuf);
@@ -2244,6 +2325,10 @@ static SemaType resolve_overload_call(Sema *sema, ASTNode *call_node,
                 break;
             }
             SemaType atype = arg_val->resolved_type;
+            if (is_const_pointee_expr(sema, arg_val)) {
+                ok = 0;
+                break;
+            }
             if (!type_is_assignable_expr(ptype, atype, arg_val)) {
                 ok = 0;
                 break;
@@ -2424,12 +2509,15 @@ static SemaType resolve_operator_overload(Sema *sema, ASTNode *op_node,
 
         size_t conv0 = 0;
         int addr0 = 0;
-        if (type_is_assignable_expr(p0, t0, arg0)) {
+        if (type_is_pointer(p0) && is_const_pointee_expr(sema, arg0)) {
+            continue;
+        } else if (type_is_assignable_expr(p0, t0, arg0)) {
             conv0 = type_equals(p0, t0) ? 0 : 1;
         } else if (allow_left_addr && t0.kind == SEMA_TYPE_NAMED &&
                    t0.pointer_level == 0 && p0.kind == SEMA_TYPE_NAMED &&
                    p0.pointer_level == 1 && p0.struct_decl == t0.struct_decl &&
-                   is_addressable_receiver(arg0)) {
+                   is_addressable_receiver(arg0) &&
+                   is_const_lvalue(sema, arg0) == 0) {
             conv0 = 0;
             addr0 = 1;
         } else {
@@ -2439,7 +2527,9 @@ static SemaType resolve_operator_overload(Sema *sema, ASTNode *op_node,
         size_t conv1 = 0;
         if (arity == 2) {
             SemaType p1 = params->items[1]->resolved_type;
-            if (type_is_error(p1) || !type_is_assignable_expr(p1, t1, arg1))
+            if (type_is_error(p1) ||
+                (type_is_pointer(p1) && is_const_pointee_expr(sema, arg1)) ||
+                !type_is_assignable_expr(p1, t1, arg1))
                 continue;
             conv1 = type_equals(p1, t1) ? 0 : 1;
         }
@@ -2538,10 +2628,17 @@ static SemaType analyze_prefix_operator(Sema *sema, ASTNode *node) {
             return set_resolved(node, right);
 
         case TOKEN_AMPERSAND:
-            if (is_const_lvalue(sema, node->as.operator.right)) {
-                sema_report_error(sema, node->span,
-                                  "não é possível obter endereço de uma constante");
+            if (!is_assignable_lvalue(node->as.operator.right)) {
+                sema_report_error(sema, span_from_token(op),
+                                  "'&' exige um operando endereçável");
                 return set_resolved(node, sema_type_error());
+            }
+            {
+                int const_kind = is_const_lvalue(sema, node->as.operator.right);
+                if (const_kind != 0) {
+                    report_const_mod_error(sema, node->span, const_kind, 1);
+                    return set_resolved(node, sema_type_error());
+                }
             }
             if (type_is_array(right)) {
                 sema_report_error(sema, node->span,
@@ -2558,10 +2655,18 @@ static SemaType analyze_prefix_operator(Sema *sema, ASTNode *node) {
 
         case TOKEN_INCREMENT:
         case TOKEN_DECREMENT:
-            if (is_const_lvalue(sema, node->as.operator.right)) {
-                sema_report_error(sema, node->span,
-                                  "não é possível modificar uma constante");
+            if (!is_assignable_lvalue(node->as.operator.right)) {
+                sema_report_error(sema, span_from_token(op),
+                                  "operador '%.*s' exige um operando atribuível",
+                                  (int)op->length, op->text);
                 return set_resolved(node, sema_type_error());
+            }
+            {
+                int const_kind = is_const_lvalue(sema, node->as.operator.right);
+                if (const_kind != 0) {
+                    report_const_mod_error(sema, node->span, const_kind, 0);
+                    return set_resolved(node, sema_type_error());
+                }
             }
             if (type_is_void_pointer(right)) {
                 sema_report_error(sema, node->span,
@@ -2591,10 +2696,18 @@ static SemaType analyze_postfix_operator(Sema *sema, ASTNode *node) {
         return set_resolved(node, sema_type_error());
 
     if (op->kind == TOKEN_INCREMENT || op->kind == TOKEN_DECREMENT) {
-        if (is_const_lvalue(sema, node->as.operator.left)) {
-            sema_report_error(sema, node->span,
-                              "não é possível modificar uma constante");
+        if (!is_assignable_lvalue(node->as.operator.left)) {
+            sema_report_error(sema, span_from_token(op),
+                              "operador '%.*s' exige um operando atribuível",
+                              (int)op->length, op->text);
             return set_resolved(node, sema_type_error());
+        }
+        {
+            int const_kind = is_const_lvalue(sema, node->as.operator.left);
+            if (const_kind != 0) {
+                report_const_mod_error(sema, node->span, const_kind, 0);
+                return set_resolved(node, sema_type_error());
+            }
         }
         if (type_is_void_pointer(left)) {
             sema_report_error(sema, node->span,
@@ -2842,14 +2955,26 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
             return report_incompatible_binary(sema, node, op, left, right);
 
         case TOKEN_ASSIGN:
-            if (is_const_lvalue(sema, left_node)) {
-                sema_report_error(sema, node->span,
-                                  "não é possível modificar uma constante");
+            if (!is_assignable_lvalue(left_node)) {
+                sema_report_error(sema, span_from_token(op),
+                                  "lado esquerdo da atribuição deve ser atribuível");
                 return set_resolved(node, sema_type_error());
+            }
+            {
+                int const_kind = is_const_lvalue(sema, left_node);
+                if (const_kind != 0) {
+                    report_const_mod_error(sema, node->span, const_kind, 0);
+                    return set_resolved(node, sema_type_error());
+                }
             }
             if (type_is_array(left)) {
                 sema_report_error(sema, node->span,
                                   "não é possível atribuir diretamente a um array");
+                return set_resolved(node, sema_type_error());
+            }
+            if (is_const_pointee_expr(sema, node->as.operator.right)) {
+                sema_report_error(sema, node->as.operator.right->span,
+                                  "não é possível atribuir 'self' a ponteiro mutável em método não 'mutating'");
                 return set_resolved(node, sema_type_error());
             }
             if (!type_is_assignable_expr(left, right, node->as.operator.right)) {
@@ -2865,10 +2990,17 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
 
         case TOKEN_PLUS_ASSIGN:
         case TOKEN_MINUS_ASSIGN:
-            if (is_const_lvalue(sema, left_node)) {
-                sema_report_error(sema, node->span,
-                                  "não é possível modificar uma constante");
+            if (!is_assignable_lvalue(left_node)) {
+                sema_report_error(sema, span_from_token(op),
+                                  "lado esquerdo da atribuição deve ser atribuível");
                 return set_resolved(node, sema_type_error());
+            }
+            {
+                int const_kind = is_const_lvalue(sema, left_node);
+                if (const_kind != 0) {
+                    report_const_mod_error(sema, node->span, const_kind, 0);
+                    return set_resolved(node, sema_type_error());
+                }
             }
             if (type_is_numeric(left) && type_is_numeric(right))
                 return set_resolved(node, left);
@@ -2884,20 +3016,34 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
 
         case TOKEN_STAR_ASSIGN:
         case TOKEN_SLASH_ASSIGN:
-            if (is_const_lvalue(sema, left_node)) {
-                sema_report_error(sema, node->span,
-                                  "não é possível modificar uma constante");
+            if (!is_assignable_lvalue(left_node)) {
+                sema_report_error(sema, span_from_token(op),
+                                  "lado esquerdo da atribuição deve ser atribuível");
                 return set_resolved(node, sema_type_error());
+            }
+            {
+                int const_kind = is_const_lvalue(sema, left_node);
+                if (const_kind != 0) {
+                    report_const_mod_error(sema, node->span, const_kind, 0);
+                    return set_resolved(node, sema_type_error());
+                }
             }
             if (type_is_numeric(left) && type_is_numeric(right))
                 return set_resolved(node, left);
             return resolve_compound_or_report(sema, node, op, left, right);
 
         case TOKEN_PERCENT_ASSIGN:
-            if (is_const_lvalue(sema, left_node)) {
-                sema_report_error(sema, node->span,
-                                  "não é possível modificar uma constante");
+            if (!is_assignable_lvalue(left_node)) {
+                sema_report_error(sema, span_from_token(op),
+                                  "lado esquerdo da atribuição deve ser atribuível");
                 return set_resolved(node, sema_type_error());
+            }
+            {
+                int const_kind = is_const_lvalue(sema, left_node);
+                if (const_kind != 0) {
+                    report_const_mod_error(sema, node->span, const_kind, 0);
+                    return set_resolved(node, sema_type_error());
+                }
             }
             if (type_is_integer(left) && type_is_integer(right))
                 return set_resolved(node, left);
@@ -2978,6 +3124,10 @@ static SemaType analyze_variable(Sema *sema, ASTNode *node) {
                     unwrap_array_literal(node->as.variable.initializer) == NULL) {
                     sema_report_error(sema, node->as.variable.initializer->span,
                                       "array só pode ser inicializado com literal '[...]'");
+                } else if (!type_is_error(var_type) &&
+                           is_const_pointee_expr(sema, node->as.variable.initializer)) {
+                    sema_report_error(sema, node->as.variable.initializer->span,
+                                      "não é possível atribuir 'self' a ponteiro mutável em método não 'mutating'");
                 } else if (!type_is_error(var_type) && !type_is_error(init_type) &&
                            !type_is_assignable_expr(var_type, init_type,
                                                     node->as.variable.initializer)) {
@@ -3015,6 +3165,10 @@ static SemaType analyze_variable(Sema *sema, ASTNode *node) {
                    unwrap_array_literal(node->as.variable.initializer) == NULL) {
             sema_report_error(sema, node->as.variable.initializer->span,
                               "não é possível copiar array diretamente; use um ponteiro ou literal '[...]'");
+            var_type = sema_type_error();
+        } else if (is_const_pointee_expr(sema, node->as.variable.initializer)) {
+            sema_report_error(sema, node->as.variable.initializer->span,
+                              "não é possível atribuir 'self' a ponteiro mutável em método não 'mutating'");
             var_type = sema_type_error();
         } else {
             var_type = init_type;
@@ -3398,6 +3552,9 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                     if (expected_is_void) {
                         sema_report_error(sema, value->span,
                                           "função com retorno 'void' não pode retornar um valor");
+                    } else if (is_const_pointee_expr(sema, value)) {
+                        sema_report_error(sema, value->span,
+                                          "não é possível retornar 'self' como ponteiro mutável em método não 'mutating'");
                     } else if (!type_is_error(val_type) &&
                                !type_is_assignable_expr(expected, val_type,
                                                         value)) {
@@ -3631,12 +3788,6 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                     const SemaSymbol *ns_sym =
                         sema_lookup(sema, &obj->as.identifier.name);
                     if (ns_sym != NULL && ns_sym->kind == SEMA_SYMBOL_NAMESPACE) {
-                        if (callee->as.member.op.kind != TOKEN_DOT) {
-                            sema_report_error(sema, callee->span,
-                                              "operador '->' não pode ser usado em namespace");
-                            set_resolved(callee, sema_type_error());
-                            return set_resolved(node, sema_type_error());
-                        }
                         const Token *nsname = &obj->as.identifier.name;
                         const Token *mname = &callee->as.member.member;
                         const SemaSymbol *msym =
@@ -3713,6 +3864,7 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
 
                 Token op = callee->as.member.op;
                 int receiver_is_pointer = 0;
+                int receiver_const_kind = 0;
                 if (op.kind == TOKEN_DOT) {
                     if (obj_type.kind == SEMA_TYPE_NAMED &&
                         obj_type.pointer_level == 0 &&
@@ -3723,40 +3875,22 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                             set_resolved(callee, sema_type_error());
                             return set_resolved(node, sema_type_error());
                         }
-                        if (is_const_lvalue(sema, obj)) {
-                            sema_report_error(sema, callee->span,
-                                              "não é possível chamar método em uma constante");
-                            set_resolved(callee, sema_type_error());
-                            return set_resolved(node, sema_type_error());
-                        }
+                        receiver_const_kind = is_const_lvalue(sema, obj);
                         receiver_is_pointer = 0;
                     } else if (obj_type.kind == SEMA_TYPE_NAMED &&
                                obj_type.pointer_level == 1 &&
-                               obj_type.array_size == 0 &&
-                               is_self_expr(sema, obj)) {
+                               obj_type.array_size == 0) {
                         receiver_is_pointer = 1;
+                        receiver_const_kind = is_const_pointee_expr(sema, obj) ? 2 : 0;
                     } else {
                         char buf[64];
                         sema_type_format(obj_type, buf, sizeof buf);
                         sema_report_error(sema, callee->span,
-                                          "operador '.' exige struct, recebido '%s'",
+                                          "operador '.' exige struct ou ponteiro para struct, recebido '%s'",
                                           buf);
                         set_resolved(callee, sema_type_error());
                         return set_resolved(node, sema_type_error());
                     }
-                } else if (op.kind == TOKEN_ARROW) {
-                    if (obj_type.kind != SEMA_TYPE_NAMED ||
-                        obj_type.pointer_level != 1 ||
-                        obj_type.array_size != 0) {
-                        char buf[64];
-                        sema_type_format(obj_type, buf, sizeof buf);
-                        sema_report_error(sema, callee->span,
-                                          "operador '->' exige ponteiro para struct, recebido '%s'",
-                                          buf);
-                        set_resolved(callee, sema_type_error());
-                        return set_resolved(node, sema_type_error());
-                    }
-                    receiver_is_pointer = 1;
                 } else {
                     set_resolved(callee, sema_type_error());
                     return set_resolved(node, sema_type_error());
@@ -3825,6 +3959,18 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                                                      "método", &chosen);
                 free(cands);
                 if (chosen != NULL) {
+                    if (chosen->as.func_decl.is_mutating &&
+                        receiver_const_kind != 0) {
+                        sema_report_error(
+                            sema, callee->span,
+                            receiver_const_kind == 2
+                                ? "não é possível chamar método 'mutating' '%.*s' em método não 'mutating'"
+                                : "não é possível chamar método 'mutating' '%.*s' em uma constante",
+                            (int)mname->length,
+                            mname->text != NULL ? mname->text : "");
+                        set_resolved(callee, sema_type_error());
+                        return set_resolved(node, sema_type_error());
+                    }
                     if (!chosen->as.func_decl.defined || sema->in_default_param)
                         chosen->as.func_decl.needs_prototype = 1;
                     node->as.call.receiver_is_pointer = receiver_is_pointer;
@@ -3935,11 +4081,6 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 const SemaSymbol *sym =
                     sema_lookup(sema, &obj->as.identifier.name);
                 if (sym != NULL && sym->kind == SEMA_SYMBOL_NAMESPACE) {
-                    if (node->as.member.op.kind != TOKEN_DOT) {
-                        sema_report_error(sema, node->span,
-                                          "operador '->' não pode ser usado em namespace");
-                        return set_resolved(node, sema_type_error());
-                    }
                     const Token *nsname = &obj->as.identifier.name;
                     const Token *mname = &node->as.member.member;
                     const SemaSymbol *msym =
@@ -3980,22 +4121,12 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 if (sym != NULL && sym->kind == SEMA_SYMBOL_ENUM &&
                     sym->declaration != NULL &&
                     sym->declaration->kind == AST_ENUM) {
-                    if (node->as.member.op.kind != TOKEN_DOT) {
-                        sema_report_error(sema, node->span,
-                                          "operador '->' não pode ser usado em enum");
-                        return set_resolved(node, sema_type_error());
-                    }
                     return resolve_enum_variant_node(
                         sema, node, sym->declaration, &node->as.member.member);
                 }
                 if (sym != NULL && sym->kind == SEMA_SYMBOL_STRUCT &&
                     sym->declaration != NULL &&
                     sym->declaration->kind == AST_STRUCT) {
-                    if (node->as.member.op.kind != TOKEN_DOT) {
-                        sema_report_error(sema, node->span,
-                                          "operador '->' não pode ser usado em tipo struct");
-                        return set_resolved(node, sema_type_error());
-                    }
                     return resolve_struct_const_node(
                         sema, node, sym->declaration, &node->as.member.member);
                 }
@@ -4013,11 +4144,6 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                     if (esym != NULL && esym->kind == SEMA_SYMBOL_ENUM &&
                         esym->declaration != NULL &&
                         esym->declaration->kind == AST_ENUM) {
-                        if (node->as.member.op.kind != TOKEN_DOT) {
-                            sema_report_error(sema, node->span,
-                                              "operador '->' não pode ser usado em enum");
-                            return set_resolved(node, sema_type_error());
-                        }
                         return resolve_enum_variant_node(
                             sema, node, esym->declaration,
                             &node->as.member.member);
@@ -4025,11 +4151,6 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                     if (esym != NULL && esym->kind == SEMA_SYMBOL_STRUCT &&
                         esym->declaration != NULL &&
                         esym->declaration->kind == AST_STRUCT) {
-                        if (node->as.member.op.kind != TOKEN_DOT) {
-                            sema_report_error(sema, node->span,
-                                              "operador '->' não pode ser usado em tipo struct");
-                            return set_resolved(node, sema_type_error());
-                        }
                         return resolve_struct_const_node(
                             sema, node, esym->declaration,
                             &node->as.member.member);
@@ -4045,27 +4166,17 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             if (op.kind == TOKEN_DOT) {
                 if (obj_type.kind == SEMA_TYPE_NAMED &&
                     obj_type.pointer_level == 1 &&
-                    obj_type.array_size == 0 &&
-                    is_self_expr(sema, node->as.member.object)) {
+                    obj_type.array_size == 0) {
                     node->as.member.emit_as_arrow = 1;
-                } else if (obj_type.kind != SEMA_TYPE_NAMED ||
-                           obj_type.pointer_level != 0 ||
-                           obj_type.array_size != 0) {
+                } else if (obj_type.kind == SEMA_TYPE_NAMED &&
+                           obj_type.pointer_level == 0 &&
+                           obj_type.array_size == 0) {
+                    node->as.member.emit_as_arrow = 0;
+                } else {
                     char buf[64];
                     sema_type_format(obj_type, buf, sizeof buf);
                     sema_report_error(sema, node->span,
-                                      "operador '.' exige struct, recebido '%s'",
-                                      buf);
-                    return set_resolved(node, sema_type_error());
-                }
-            } else if (op.kind == TOKEN_ARROW) {
-                if (obj_type.kind != SEMA_TYPE_NAMED ||
-                    obj_type.pointer_level != 1 ||
-                    obj_type.array_size != 0) {
-                    char buf[64];
-                    sema_type_format(obj_type, buf, sizeof buf);
-                    sema_report_error(sema, node->span,
-                                      "operador '->' exige ponteiro para struct, recebido '%s'",
+                                      "operador '.' exige struct ou ponteiro para struct, recebido '%s'",
                                       buf);
                     return set_resolved(node, sema_type_error());
                 }
@@ -5239,6 +5350,13 @@ static int validate_operator_decl(Sema *sema, ASTNode *node) {
 static void predeclare_function(Sema *sema, ASTNode *node, const char *c_prefix) {
     if (sema == NULL || node == NULL || node->kind != AST_FUNC || sema->oom)
         return;
+
+    if (node->as.func_decl.is_mutating) {
+        sema_report_error(sema, node->span,
+                          "modificador 'mutating' só pode ser usado em métodos de struct");
+        node->as.func_decl.duplicate = 1;
+        return;
+    }
 
     node->as.func_decl.c_prefix = c_prefix;
     node->as.func_decl.owner_source = sema->source;

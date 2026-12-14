@@ -20,7 +20,7 @@ struct Derivada {
     Ponto base;
     int z;
 };
-int Derivada_soma(Derivada *self, int extra) {
+int Derivada_soma(const Derivada *self, int extra) {
     return self->base.x + self->base.y + self->z + extra;
 }
 int soma(int a, int b, int c) {

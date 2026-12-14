@@ -4,6 +4,5 @@ conflito de nome 'criar' ao importar módulo
 conflito de nome 'VALOR' ao importar módulo
 declaração de import só é permitida no escopo global
 'inexistente' não encontrado no namespace 'ns'
-operador '->' não pode ser usado em namespace
 namespace 'ns' não pode ser usado como valor
 não é possível inicializar variável do tipo 'a.Ponto' com 'b.Ponto'

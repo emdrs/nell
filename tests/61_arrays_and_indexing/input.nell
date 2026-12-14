@@ -10,7 +10,7 @@ struct Vec2 {
     x: int = 0
     y: int = 0
 
-    func add(dx: int, dy: int) {
+    mutating func add(dx: int, dy: int) {
         self.x += dx
         self.y += dy
     }

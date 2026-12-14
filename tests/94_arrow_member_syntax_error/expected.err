@@ -1,0 +1,2 @@
+operador '->' não é suportado; use '.' para acessar membros
+esperado 'func' depois de 'mutating'

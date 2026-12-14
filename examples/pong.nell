@@ -17,11 +17,11 @@ let BALL_RADIUS := 10.0
 let BALL_SPEED := 360.0
 
 func clamp_paddle(p: Rectangle *) {
-    let max_y := (float)SCREEN_HEIGHT - p->height
-    if p->y < 0.0 {
-        p->y = 0.0
-    } else if p->y > max_y {
-        p->y = max_y
+    let max_y := (float)SCREEN_HEIGHT - p.height
+    if p.y < 0.0 {
+        p.y = 0.0
+    } else if p.y > max_y {
+        p.y = max_y
     }
 }
 

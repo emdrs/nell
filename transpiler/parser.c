@@ -783,11 +783,8 @@ static int is_assignable_node(const ASTNode *node) {
         node->as.operator.left == NULL &&
         node->as.operator.right != NULL)
         return 1;
-    if (node->kind == AST_MEMBER) {
-        if (node->as.member.op.kind == TOKEN_ARROW)
-            return 1;
-        return is_assignable_node(node->as.member.object);
-    }
+    if (node->kind == AST_MEMBER)
+        return node->as.member.object != NULL;
     return node->kind == AST_IDENTIFIER || node->kind == AST_INDEX;
 }
 
@@ -1514,10 +1511,23 @@ static int is_overloadable_operator_token(TokenKind kind) {
 }
 
 ASTNode *parse_func(Parser *parser) {
-    if (parser == NULL || !parser_match(parser, TOKEN_KW_FUNC))
+    if (parser == NULL)
         return NULL;
 
-    const Token *func_tok = &parser->token_list->items[parser->pos - 1];
+    int is_mutating = 0;
+    const Token *start_tok = NULL;
+    if (parser_match(parser, TOKEN_KW_MUTATING)) {
+        is_mutating = 1;
+        start_tok = &parser->token_list->items[parser->pos - 1];
+        if (parser_expect(parser, TOKEN_KW_FUNC,
+                          "esperado 'func' depois de 'mutating'") == NULL)
+            return NULL;
+    } else if (parser_match(parser, TOKEN_KW_FUNC)) {
+        start_tok = &parser->token_list->items[parser->pos - 1];
+    } else {
+        return NULL;
+    }
+
     const Token *name_tok = parser_peek(parser);
     int is_operator = 0;
     if (name_tok != NULL && name_tok->kind == TOKEN_IDENTIFIER) {
@@ -1640,7 +1650,7 @@ ASTNode *parse_func(Parser *parser) {
     }
 
     ASTNode *func_node = new_ast_node(AST_FUNC,
-                                      span_merge(span_from_token(func_tok),
+                                      span_merge(span_from_token(start_tok),
                                                  body->span));
     if (func_node == NULL) {
         ast_node_destroy(return_type);
@@ -1654,6 +1664,7 @@ ASTNode *parse_func(Parser *parser) {
     func_node->as.func_decl.return_type = return_type;
     func_node->as.func_decl.body = body;
     func_node->as.func_decl.is_operator = is_operator;
+    func_node->as.func_decl.is_mutating = is_mutating;
     return func_node;
 }
 
@@ -1807,7 +1818,7 @@ static int parse_struct_members(Parser *parser,
         }
 
         size_t start_pos = parser->pos;
-        if (tok->kind == TOKEN_KW_FUNC) {
+        if (tok->kind == TOKEN_KW_FUNC || tok->kind == TOKEN_KW_MUTATING) {
             ASTNode *method = parse_func(parser);
             if (method != NULL && !match_statement_end(parser)) {
                 ast_node_destroy(method);
@@ -2269,7 +2280,7 @@ int parse_statement(Parser *parser, ASTNode **out) {
         return 1;
     }
 
-    if (token->kind == TOKEN_KW_FUNC) {
+    if (token->kind == TOKEN_KW_FUNC || token->kind == TOKEN_KW_MUTATING) {
         ASTNode *func_node = parse_func(parser);
         if (func_node == NULL)
             return 0;
@@ -3090,7 +3101,14 @@ static ASTNode *parse_expression_prec_continue(Parser *parser, ASTNode *left,
             continue;
         }
 
-        if (tok->kind == TOKEN_DOT || tok->kind == TOKEN_ARROW) {
+        if (tok->kind == TOKEN_ARROW) {
+            parser_report_error(parser, tok,
+                                "operador '->' não é suportado; use '.' para acessar membros");
+            ast_node_destroy(left);
+            return NULL;
+        }
+
+        if (tok->kind == TOKEN_DOT) {
             const Token *op_tok = parser_advance(parser);
             const Token *member_tok = parser_expect(parser, TOKEN_IDENTIFIER,
                                                     "esperado nome do campo");

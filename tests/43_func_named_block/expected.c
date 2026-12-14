@@ -8,7 +8,7 @@ typedef struct Box Box;
 struct Box {
     int v;
 };
-int Box_soma(Box *self, int x) {
+int Box_soma(const Box *self, int x) {
     return self->v + x;
 }
 int magic(void) {

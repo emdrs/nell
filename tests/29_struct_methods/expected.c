@@ -3,18 +3,18 @@ struct Ponto {
     float x;
     float y;
 };
-double Ponto_dobro_mag(Ponto *self);
-double Ponto_magnitude_sq(Ponto *self) {
+double Ponto_dobro_mag(const Ponto *self);
+double Ponto_magnitude_sq(const Ponto *self) {
     return self->x * self->x + self->y * self->y;
 }
 void Ponto_mover(Ponto *self, float dx, float dy) {
     self->x += dx;
     self->y += dy;
 }
-double Ponto_chamar_outro(Ponto *self) {
+double Ponto_chamar_outro(const Ponto *self) {
     return Ponto_dobro_mag(self);
 }
-double Ponto_dobro_mag(Ponto *self) {
+double Ponto_dobro_mag(const Ponto *self) {
     return Ponto_magnitude_sq(self) * 2.0;
 }
 Ponto *Ponto_endereco(Ponto *self) {

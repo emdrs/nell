@@ -8,4 +8,4 @@ não é possível inicializar variável do tipo 'Vector2' com 'int'
 struct 'Vector3' não possui a constante 'UP'
 não é possível modificar uma constante
 não é possível obter endereço de uma constante
-não é possível chamar método em uma constante
+não é possível chamar método 'mutating' 'inc' em uma constante

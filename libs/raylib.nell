@@ -382,18 +382,18 @@ func /(v: Vector2, s: float) -> Vector2 {
 }
 
 func +=(a: Vector2*, b: Vector2) {
-    a->x += b.x
-    a->y += b.y
+    a.x += b.x
+    a.y += b.y
 }
 
 func -=(a: Vector2*, b: Vector2) {
-    a->x -= b.x
-    a->y -= b.y
+    a.x -= b.x
+    a.y -= b.y
 }
 
 func *=(a: Vector2*, s: float) {
-    a->x *= s
-    a->y *= s
+    a.x *= s
+    a.y *= s
 }
 
 func ==(a: Vector2, b: Vector2) -> int {
@@ -449,21 +449,21 @@ func /(v: Vector3, s: float) -> Vector3 {
 }
 
 func +=(a: Vector3*, b: Vector3) {
-    a->x += b.x
-    a->y += b.y
-    a->z += b.z
+    a.x += b.x
+    a.y += b.y
+    a.z += b.z
 }
 
 func -=(a: Vector3*, b: Vector3) {
-    a->x -= b.x
-    a->y -= b.y
-    a->z -= b.z
+    a.x -= b.x
+    a.y -= b.y
+    a.z -= b.z
 }
 
 func *=(a: Vector3*, s: float) {
-    a->x *= s
-    a->y *= s
-    a->z *= s
+    a.x *= s
+    a.y *= s
+    a.z *= s
 }
 
 func ==(a: Vector3, b: Vector3) -> int {

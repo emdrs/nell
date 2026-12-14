@@ -8,8 +8,10 @@ struct P {
 
 var p := P(1)
 var ptr := &p
+var pptr := &ptr
+var n := 1
 var bad1 := p.nao_existe
-var bad2 := ptr.x
-var bad3 := p->x
+var bad2 := pptr.x
+var bad3 := n.x
 var bad4 := P(1, 2)
 var bad5 := P("texto")

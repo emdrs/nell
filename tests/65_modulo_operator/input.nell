@@ -13,8 +13,8 @@ func %(a: Vec, b: int) -> Vec {
 }
 
 func %=(a: Vec*, b: int) {
-    a->x %= b
-    a->y %= b
+    a.x %= b
+    a.y %= b
 }
 
 func main() -> int {

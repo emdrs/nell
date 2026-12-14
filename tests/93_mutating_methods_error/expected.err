@@ -1,0 +1,8 @@
+modificador 'mutating' só pode ser usado em métodos de struct
+não é possível modificar 'self' em método não 'mutating'
+não é possível obter endereço mutável de 'self' em método não 'mutating'
+não é possível chamar método 'mutating' 'write_ok' em método não 'mutating'
+não é possível atribuir 'self' a ponteiro mutável em método não 'mutating'
+não é possível retornar 'self' como ponteiro mutável em método não 'mutating'
+não é possível passar 'self' como ponteiro mutável em método não 'mutating'
+não é possível chamar método 'mutating' 'write_ok' em uma constante

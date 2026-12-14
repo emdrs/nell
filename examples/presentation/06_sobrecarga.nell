@@ -20,8 +20,8 @@ func *(a: Vec2, n: float) -> Vec2 {
 }
 
 func +=(a: Vec2 *, b: Vec2) {
-    a->x += b.x
-    a->y += b.y
+    a.x += b.x
+    a.y += b.y
 }
 
 func main() -> int {

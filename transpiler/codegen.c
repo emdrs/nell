@@ -652,7 +652,8 @@ static int emit_func_signature_buf(Codegen *cg, CodegenBuffer *buf,
 
     size_t c_params = 0;
     if (owner != NULL && owner->kind == AST_STRUCT) {
-        if (!emit_prefixed_token_buf(cg, buf, owner->as.struct_decl.c_prefix,
+        if ((!node->as.func_decl.is_mutating && !buf_append(cg, buf, "const ")) ||
+            !emit_prefixed_token_buf(cg, buf, owner->as.struct_decl.c_prefix,
                                      owner->as.struct_decl.name) ||
             !buf_append(cg, buf, " *self"))
             return 0;
@@ -1013,6 +1014,8 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
                     return 0;
                 if (node->as.call.receiver_needs_cast) {
                     if (!buf_append_char(cg, &cg->body, '(') ||
+                        (!fn->as.func_decl.is_mutating &&
+                         !codegen_write(cg, "const ")) ||
                         !emit_prefixed_token_buf(cg, &cg->body,
                                                  owner->as.struct_decl.c_prefix,
                                                  owner->as.struct_decl.name) ||

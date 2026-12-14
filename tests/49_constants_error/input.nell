@@ -2,7 +2,7 @@ import "defs.nell" as d
 
 struct Ponto {
     x: int = 1
-    func inc() {
+    mutating func inc() {
         self.x++
     }
 }

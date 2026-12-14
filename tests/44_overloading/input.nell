@@ -35,18 +35,18 @@ struct Ponto {
     x: int
     y: int
 
-    func mover(dx: int) {
+    mutating func mover(dx: int) {
         self.x = self.x + dx
     }
 
-    func mover(dx: int, dy: int) {
+    mutating func mover(dx: int, dy: int) {
         self.x = self.x + dx
         self.y = self.y + dy
     }
 }
 
 extension Ponto {
-    func mover(fator: float) {
+    mutating func mover(fator: float) {
         if fator > 1.0 {
             self.x = self.x * 2
             self.y = self.y * 2

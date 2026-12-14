@@ -20,7 +20,7 @@ typedef struct sema_symbol {
     SemaType type;
     ASTNode *declaration;
     struct sema_scope *namespace_scope;
-    int is_self;
+    int is_const_pointee;
     int is_imported;
     int is_const;
     struct sema_symbol *next;

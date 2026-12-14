@@ -11,7 +11,7 @@ struct Vector2 {
     let UP := Vector2(0.0, 1.0)
     let DIM: int = 2
 
-    func inc() {
+    mutating func inc() {
         self.x++
     }
 }

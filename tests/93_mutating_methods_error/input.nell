@@ -1,0 +1,81 @@
+struct Sub {
+    y: int
+}
+
+struct S {
+    x: int = 1
+    sub: Sub
+    arr: int[2]
+
+    let CONST_S := S(10, Sub(20), [1, 2])
+
+    func read_bad_assign() {
+        self.x = 2
+    }
+
+    func read_bad_inc() {
+        self.x++
+    }
+
+    func read_bad_sub() {
+        self.sub.y = 3
+    }
+
+    func read_bad_arr() {
+        self.arr[0] = 4
+    }
+
+    func read_bad_deref() {
+        *self = S(0, Sub(0), [0, 0])
+    }
+
+    func read_bad_addr() {
+        var p := &self.x
+        (void) p
+    }
+
+    func read_bad_call() {
+        self.write_ok()
+    }
+
+    func read_bad_escape_var() {
+        var p: S* = self
+        (void) p
+    }
+
+    func read_bad_escape_ret() -> S* {
+        return self
+    }
+
+    func read_bad_escape_arg() {
+        takes_mut(self)
+    }
+
+    mutating func write_ok() {
+        self.x += 1
+    }
+}
+
+struct Child: S {
+}
+
+func takes_mut(p: S*) {
+    p.x = 99
+}
+
+mutating func global_bad() {
+}
+
+func main() -> int {
+    let cs := S(1, Sub(2), [3, 4])
+    cs.write_ok()
+    S.CONST_S.write_ok()
+
+    let carr: S[1] = [S(1, Sub(2), [3, 4])]
+    carr[0].write_ok()
+
+    let ch := Child(1, Sub(2), [3, 4])
+    ch.write_ok()
+
+    return 0
+}

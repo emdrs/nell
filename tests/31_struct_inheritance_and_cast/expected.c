@@ -2,7 +2,7 @@ typedef struct Base Base;
 struct Base {
     int x;
 };
-int Base_get_x(Base *self) {
+int Base_get_x(const Base *self) {
     return self->x;
 }
 void Base_set_x(Base *self, int v) {
@@ -13,7 +13,7 @@ struct Derived {
     Base base;
     int y;
 };
-int Derived_soma(Derived *self) {
+int Derived_soma(const Derived *self) {
     return self->base.x + self->y;
 }
 typedef struct Grand Grand;
@@ -21,8 +21,8 @@ struct Grand {
     Derived base;
     int z;
 };
-int Grand_total(Grand *self) {
-    return Derived_soma((Derived *)self) + self->z;
+int Grand_total(const Grand *self) {
+    return Derived_soma((const Derived *)self) + self->z;
 }
 Derived unsafe_example(Base b) {
     return *(Derived *)&b;
@@ -35,7 +35,7 @@ int main(void) {
     if (d.y != 15) {
         return 2;
     }
-    if (Base_get_x((Base *)&d) != 5) {
+    if (Base_get_x((const Base *)&d) != 5) {
         return 3;
     }
     Base_set_x((Base *)&d, 7);
@@ -69,7 +69,7 @@ int main(void) {
     if (Grand_total(&g) != 9) {
         return 11;
     }
-    if (Base_get_x((Base *)&g) != 2) {
+    if (Base_get_x((const Base *)&g) != 2) {
         return 12;
     }
     int n = (int)3.9;

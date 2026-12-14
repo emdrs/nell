@@ -1,0 +1,86 @@
+import "stdlib"
+
+struct Vec {
+    x: int = 0
+    y: int = 0
+
+    let UP := Vec(0, 1)
+
+    func soma() -> int {
+        return self.x + self.y
+    }
+
+    func dobro_soma() -> int {
+        return self.soma() * 2
+    }
+
+    mutating func mover(dx: int, dy: int) {
+        self.x += dx
+        self.y += dy
+    }
+
+    mutating func mover_e_dobrar(dx: int, dy: int) {
+        self.mover(dx, dy)
+        self.x = self.x + self.soma()
+    }
+}
+
+extension Vec {
+    func prod() -> int {
+        return self.x * self.y
+    }
+
+    mutating func escalar(f: int) {
+        self.x *= f
+        self.y *= f
+    }
+}
+
+struct Vec3: Vec {
+    z: int = 0
+
+    func total() -> int {
+        return self.soma() + self.z
+    }
+}
+
+func main() -> int {
+    let c := Vec(3, 4)
+    if c.soma() != 7 { return 1 }
+    if c.dobro_soma() != 14 { return 2 }
+    if c.prod() != 12 { return 3 }
+    if Vec.UP.soma() != 1 { return 4 }
+
+    let arr: Vec[2] = [Vec(1, 2), Vec(3, 4)]
+    if arr[0].soma() != 3 || arr[1].prod() != 12 { return 5 }
+
+    let d := Vec3(2, 3, 5)
+    if d.soma() != 5 || d.total() != 10 { return 6 }
+
+    var v := Vec(1, 2)
+    v.mover(2, 3)
+    if v.x != 3 || v.y != 5 { return 7 }
+
+    v.escalar(2)
+    if v.x != 6 || v.y != 10 { return 8 }
+
+    let cp: Vec* = &v
+    cp.mover(1, -2)
+    if cp.soma() != 15 { return 9 }
+
+    v.mover_e_dobrar(1, 1)
+    if v.x != 25 || v.y != 9 { return 10 }
+
+    let blk := alloc(Vec, 2)
+    if blk == 0 { return 11 }
+    blk.x = 10
+    (blk + 1).x = 20
+    (blk + 1).y = 30
+    if blk.x + (blk + 1).soma() != 60 {
+        free(blk)
+        return 12
+    }
+    free(blk)
+
+    return 0
+}

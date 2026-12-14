@@ -28,7 +28,7 @@ typedef struct Base Base;
 struct Base {
     int id;
 };
-int Base_get_id(Base *self) {
+int Base_get_id(const Base *self) {
     return self->id;
 }
 typedef struct Ponto Ponto;
@@ -37,7 +37,7 @@ struct Ponto {
     int x;
     int y;
 };
-int Ponto_soma(Ponto *self) {
+int Ponto_soma(const Ponto *self) {
     return self->base.id + self->x + self->y;
 }
 Ponto *criar_ponto(int x, int y) {
@@ -59,7 +59,7 @@ int main(void) {
         return 4;
     }
     Ponto *p3 = criar_ponto(3, 4);
-    if (p3 == 0 || Base_get_id((Base *)p3) != 20 || Ponto_soma(p3) != 27) {
+    if (p3 == 0 || Base_get_id((const Base *)p3) != 20 || Ponto_soma(p3) != 27) {
         return 5;
     }
     Base *b = (Base *)(Ponto *)_nell_new(&(Ponto){ .base = { .id = 50 }, .x = 5, .y = 6 }, sizeof(Ponto));

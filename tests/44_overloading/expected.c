@@ -64,10 +64,10 @@ typedef struct Base Base;
 struct Base {
     int v;
 };
-int Base_eval__ov1(Base *self, int x) {
+int Base_eval__ov1(const Base *self, int x) {
     return self->v + x;
 }
-int Base_eval__ov2(Base *self, int x, int y) {
+int Base_eval__ov2(const Base *self, int x, int y) {
     return self->v + x + y;
 }
 typedef struct Derivada Derivada;
@@ -75,7 +75,7 @@ struct Derivada {
     Base base;
     int extra;
 };
-int Derivada_eval(Derivada *self, int x) {
+int Derivada_eval(const Derivada *self, int x) {
     return self->base.v + self->extra + x;
 }
 int main(void) {
@@ -108,7 +108,7 @@ int main(void) {
     if (Derivada_eval(&d, 3) != 18) {
         return 7;
     }
-    if (Base_eval__ov2((Base *)&d, 3, 4) != 17) {
+    if (Base_eval__ov2((const Base *)&d, 3, 4) != 17) {
         return 7;
     }
     if (lib__dobro__ov1(4) != 8) {

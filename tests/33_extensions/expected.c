@@ -4,20 +4,20 @@ struct Ponto {
     int y;
     int z;
 };
-int Ponto_get_x(Ponto *self) {
+int Ponto_get_x(const Ponto *self) {
     return self->x;
 }
-int Ponto_soma(Ponto *self) {
+int Ponto_soma(const Ponto *self) {
     return self->x + self->y;
 }
-int Ponto_total(Ponto *self, int extra) {
+int Ponto_total(const Ponto *self, int extra) {
     return Ponto_soma(self) + self->z + extra;
 }
 typedef struct Base Base;
 struct Base {
     int id;
 };
-int Base_get_id(Base *self) {
+int Base_get_id(const Base *self) {
     return self->id;
 }
 typedef struct Sub Sub;
@@ -48,7 +48,7 @@ int main(void) {
         return 5;
     }
     Sub s = (Sub){ .base = { .id = 42 }, .tag = 99 };
-    if (Base_get_id((Base *)&s) != 42) {
+    if (Base_get_id((const Base *)&s) != 42) {
         return 6;
     }
     if (s.tag != 99) {

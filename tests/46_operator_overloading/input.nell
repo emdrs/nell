@@ -64,8 +64,8 @@ func !(val: Vector2) -> int {
 }
 
 func +=(left: Vector2*, right: Vector2) {
-    left->x = left->x + right.x
-    left->y = left->y + right.y
+    left.x = left.x + right.x
+    left.y = left.y + right.y
 }
 
 func main() -> int {

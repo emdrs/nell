@@ -9,7 +9,7 @@ struct Ponto {
     x: int = 1
     y: int = 2
 
-    func mover(dx: int = 0, dy: int = 0) {
+    mutating func mover(dx: int = 0, dy: int = 0) {
         self.x += dx
         self.y += dy
     }

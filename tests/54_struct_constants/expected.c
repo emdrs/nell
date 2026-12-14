@@ -49,13 +49,13 @@ typedef struct Dispatcher Dispatcher;
 struct Dispatcher {
     int tag;
 };
-int Dispatcher_handle__ov1(Dispatcher *self, Vector2 v) {
+int Dispatcher_handle__ov1(const Dispatcher *self, Vector2 v) {
     if (nell_op_eq_Vector2_Vector2(v, Vector2_DOWN)) {
         return 10 + self->tag;
     }
     return 11;
 }
-int Dispatcher_handle__ov2(Dispatcher *self, Color c) {
+int Dispatcher_handle__ov2(const Dispatcher *self, Color c) {
     if (c.b == 241) {
         return 20 + self->tag;
     }

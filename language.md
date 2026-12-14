@@ -144,9 +144,14 @@ struct Pessoa {
 
     let DONO := Pessoa("Borges", 25)
 
-    // Em c injeta um parametro no início que é um ponteiro de Pessoa
+    // Em c injeta um parametro no início que é um ponteiro de Pessoa (const por padrão)
     func falar(mensagem: str) {
         print(self.nome, ": ", mensagem)
+    }
+
+    // Métodos que alteram self exigem o modificador mutating
+    mutating func fazer_aniversario() {
+        self.idade += 1
     }
 }
 
@@ -185,7 +190,7 @@ pessoa1 := Pessoa("Emanuel")
 pessoa2 := new Pessoa("Manel")
 
 pessoa1.falar("Oi")
-pessoa2->falar("Opa")
+pessoa2.falar("Opa")
 
 # Conversões (casting)
 

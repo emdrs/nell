@@ -12,6 +12,7 @@ static const Keyword keywords[] = {
     { "else",      TOKEN_KW_ELSE },
     { "while",     TOKEN_KW_WHILE },
     { "for",       TOKEN_KW_FOR },
+    { "mutating",  TOKEN_KW_MUTATING },
     { "func",      TOKEN_KW_FUNC },
     { "return",    TOKEN_KW_RETURN },
     { "break",     TOKEN_KW_BREAK },
@@ -337,6 +338,7 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_KW_ELSE:       return "KW_ELSE";
         case TOKEN_KW_WHILE:      return "KW_WHILE";
         case TOKEN_KW_FOR:        return "KW_FOR";
+        case TOKEN_KW_MUTATING:   return "KW_MUTATING";
         case TOKEN_KW_FUNC:       return "KW_FUNC";
         case TOKEN_KW_RETURN:     return "KW_RETURN";
         case TOKEN_KW_BREAK:      return "KW_BREAK";

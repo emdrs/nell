@@ -49,16 +49,16 @@ func main() -> int {
 
     var pt := alloc(Ponto)
     if pt == 0 { return 13 }
-    pt->x = 7
-    pt->y = 8
-    if pt->x + pt->y != 15 { return 14 }
+    pt.x = 7
+    pt.y = 8
+    if pt.x + pt.y != 15 { return 14 }
     free(pt)
 
     var mv := alloc(v.Vec, 2)
     if mv == 0 { return 15 }
-    mv->x = 5
-    (mv + 1)->y = 9
-    if mv->x + (mv + 1)->y != 14 { return 16 }
+    mv.x = 5
+    (mv + 1).y = 9
+    if mv.x + (mv + 1).y != 14 { return 16 }
     free(mv)
 
     var raw: int* = malloc(sizeof(int) * 2)

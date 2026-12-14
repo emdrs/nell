@@ -26,7 +26,7 @@ func main() -> int {
     let p := Ponto(7, 8)
     var mut_p := Ponto(3, 4)
     let cp: Ponto* = &mut_p
-    cp->x = 9
+    cp.x = 9
 
     if GLOBAL_ID != 42 { return 1 }
     if a + b != 30 { return 2 }

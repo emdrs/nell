@@ -17,7 +17,7 @@ struct Sub: a.Ponto {
 }
 
 func somar_a(p: a.Ponto *) -> int {
-    return p->total()
+    return p.total()
 }
 
 func main() -> int {
@@ -33,7 +33,7 @@ func main() -> int {
 
     var sub: Sub = Sub(6, 7, 8)
     var cast_ptr: a.Ponto * = (a.Ponto *) &sub
-    if cast_ptr->total() != 13 { return 5 }
+    if cast_ptr.total() != 13 { return 5 }
 
     if a.VALOR != 100 { return 6 }
     a.VALOR = 105

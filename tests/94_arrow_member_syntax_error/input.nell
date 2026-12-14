@@ -1,0 +1,12 @@
+struct P {
+    x: int
+}
+
+func main() -> int {
+    var p := P(1)
+    var ptr := &p
+    return ptr->x
+}
+
+mutating bad() {
+}

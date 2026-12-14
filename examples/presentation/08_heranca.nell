@@ -20,7 +20,7 @@ func main() -> int {
     var back: Derived * = (Derived *) base
     var b_copy := (Base) d
 
-    if d.get_x() != 5 || back->soma() != 20 || b_copy.x != 5 {
+    if d.get_x() != 5 || back.soma() != 20 || b_copy.x != 5 {
         return 1
     }
     return 0

@@ -5,7 +5,7 @@ struct Base {
         return self.x
     }
 
-    func set_x(v: int) {
+    mutating func set_x(v: int) {
         self.x = v
     }
 }
@@ -40,12 +40,12 @@ func main() -> int {
     if d.soma() != 22 { return 4 }
 
     var base: Base* = (Base *) &d
-    if base->x != 7 { return 5 }
-    base->set_x(9)
+    if base.x != 7 { return 5 }
+    base.set_x(9)
     if d.x != 9 { return 6 }
 
     var back: Derived* = (Derived *) base
-    if back->soma() != 24 { return 7 }
+    if back.soma() != 24 { return 7 }
 
     var b_copy := (Base) d
     if b_copy.x != 9 { return 8 }

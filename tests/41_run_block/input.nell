@@ -35,7 +35,7 @@
         }
         if codegen_write_indent(cg) == 0 { return 0 }
         if codegen_write(cg, "val_from_block = ") == 0 { return 0 }
-        if codegen_write_n(cg, tok->text, tok->length) == 0 { return 0 }
+        if codegen_write_n(cg, tok.text, tok.length) == 0 { return 0 }
         return codegen_write(cg, ";\n")
     }
 

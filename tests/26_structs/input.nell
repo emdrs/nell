@@ -18,7 +18,7 @@ struct Node {
 }
 
 func mover_x(p: Ponto*, dx: int) {
-    p->x += dx
+    p.x += dx
 }
 
 func criar_ponto(x: int, y: int) -> Ponto {
@@ -32,8 +32,8 @@ func main() -> int {
     var p3: Ponto = criar_ponto(1, 2)
     var r := Rect(p1, 30)
     var ptr := &p1
-    ptr->x = 7
-    ptr->y += 1
+    ptr.x = 7
+    ptr.y += 1
     mover_x(ptr, 3)
 
     var n2 := Node(99)
@@ -49,6 +49,6 @@ func main() -> int {
     if r.origem.x != 5 { return 8 }
     if r.largura != 30 { return 9 }
     if n1.valor != 42 { return 10 }
-    if n1.next->valor != 99 { return 11 }
+    if n1.next.valor != 99 { return 11 }
     return 0
 }

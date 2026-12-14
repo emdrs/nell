@@ -36,7 +36,7 @@ func +(left: Counter, right: Counter) -> Counter {
 }
 
 func +=(left: Counter*, right: Counter) {
-    left->value = left->value + right.value + 100
+    left.value = left.value + right.value + 100
 }
 
 func main() -> int {

@@ -56,7 +56,7 @@ func main() -> int {
 
     var p2: Ponto = Ponto(10, 20, 30)
     var ptr: Ponto * = &p2
-    if ptr->total(5) != 65 {
+    if ptr.total(5) != 65 {
         return 5
     }
 

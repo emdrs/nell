@@ -8,9 +8,9 @@ struct S {
 
 var s := S(1, 2)
 var ptr := &s
+var pptr := &ptr
 var bad1 := s.m
 s.nao_existe()
 s.y()
-ptr.m(1)
-s->m(1)
+pptr.m(1)
 s.m()

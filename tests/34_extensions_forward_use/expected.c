@@ -3,7 +3,7 @@ struct B {
     int a;
     int b;
 };
-int B_get_total(B *self) {
+int B_get_total(const B *self) {
     return self->a + self->b;
 }
 typedef struct A A;
@@ -11,11 +11,11 @@ struct A {
     int x;
     int y;
 };
-int A_dobro(A *self);
-int A_usa_ext(A *self) {
+int A_dobro(const A *self);
+int A_usa_ext(const A *self) {
     return A_dobro(self) + self->y;
 }
-int A_dobro(A *self) {
+int A_dobro(const A *self) {
     return self->x * 2;
 }
 int antes(A a) {

@@ -35,15 +35,27 @@ double math__floor(double x) {
 double math__ceil(double x) {
     return ceil(x);
 }
+double math__sin(double x) {
+    return sin(x);
+}
+double math__cos(double x) {
+    return cos(x);
+}
+double math__tan(double x) {
+    return tan(x);
+}
+double math__atan2(double y, double x) {
+    return atan2(y, x);
+}
 typedef struct a__Ponto a__Ponto;
 struct a__Ponto {
     int x;
     int z;
 };
-int a__Ponto_get_x(a__Ponto *self) {
+int a__Ponto_get_x(const a__Ponto *self) {
     return self->x;
 }
-int a__Ponto_total(a__Ponto *self) {
+int a__Ponto_total(const a__Ponto *self) {
     return a__Ponto_get_x(self) + self->z;
 }
 int a__VALOR = 100;
@@ -55,7 +67,7 @@ struct b__Ponto {
     int x;
     int y;
 };
-int b__Ponto_soma(b__Ponto *self) {
+int b__Ponto_soma(const b__Ponto *self) {
     return self->x + self->y;
 }
 int b__VALOR = 200;

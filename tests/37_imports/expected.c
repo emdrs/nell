@@ -2,7 +2,7 @@ typedef struct lib__Caixa lib__Caixa;
 struct lib__Caixa {
     int valor;
 };
-int lib__Caixa_dobro(lib__Caixa *self) {
+int lib__Caixa_dobro(const lib__Caixa *self) {
     return self->valor * 2;
 }
 int lib__FATOR = 3;
