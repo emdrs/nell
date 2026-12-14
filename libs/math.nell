@@ -28,3 +28,19 @@ func floor(x: double) -> double {
 func ceil(x: double) -> double {
     #C { return ceil(x); }
 }
+
+func sin(x: double) -> double {
+    #C { return sin(x); }
+}
+
+func cos(x: double) -> double {
+    #C { return cos(x); }
+}
+
+func tan(x: double) -> double {
+    #C { return tan(x); }
+}
+
+func atan2(y: double, x: double) -> double {
+    #C { return atan2(y, x); }
+}

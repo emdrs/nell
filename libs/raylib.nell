@@ -3,6 +3,7 @@ import "C"
 #run {
     #C {
         #include <stdio.h>
+        #include <stdlib.h>
         #include <string.h>
         extern FILE *popen(const char *, const char *);
         extern int pclose(FILE *);
@@ -10,6 +11,13 @@ import "C"
 
     func _configure_raylib(host: NellAPI *) {
         #C {
+            if (nell_config_get_emit_c_only(host)) {
+                return;
+            }
+            const char *target = getenv("NELL_TARGET");
+            if (target != NULL && strcmp(target, "ios") == 0) {
+                return;
+            }
             FILE *fp = popen("pkg-config --cflags --libs raylib", "r");
             int configured = 0;
             if (fp != NULL) {
@@ -38,16 +46,149 @@ import "C"
 
 #C {
 #include <raylib.h>
+#include <raymath.h>
+#include <rlgl.h>
+#include <stdlib.h>
+#include <string.h>
 #define _RL_COLOR(c) ((Color){ (c).r, (c).g, (c).b, (c).a })
 #define _RL_VEC2(v)  ((Vector2){ (v).x, (v).y })
 #define _RL_VEC3(v)  ((Vector3){ (v).x, (v).y, (v).z })
+#define _RL_VEC4(v)  ((Vector4){ (v).x, (v).y, (v).z, (v).w })
 #define _RL_REC(r)   ((Rectangle){ (r).x, (r).y, (r).width, (r).height })
 #define _RL_CAM2D(c) ((Camera2D){ _RL_VEC2((c).offset), _RL_VEC2((c).target), (c).rotation, (c).zoom })
+#define _RL_CAM3D(c) ((Camera3D){ _RL_VEC3((c).position), _RL_VEC3((c).target), _RL_VEC3((c).up), (c).fovy, (int)(c).projection })
+#define _RL_RAY(r)   ((Ray){ _RL_VEC3((r).position), _RL_VEC3((r).direction) })
+#define _RL_BBOX(b)  ((BoundingBox){ _RL_VEC3((b).min), _RL_VEC3((b).max) })
 #define _RL_TEX2D(t) ((Texture2D){ (t).id, (t).width, (t).height, (t).mipmaps, (t).format })
+#define _RL_SHADER(s) ((Shader){ (s).id, (s).locs })
 #define _RL_WAVE(w)  ((Wave){ (w).frame_count, (w).sample_rate, (w).sample_size, (w).channels, (w).data })
 #define _RL_AUDIO_STREAM(s) ((AudioStream){ (rAudioBuffer *)(s).buffer, (rAudioProcessor *)(s).processor, (s).sample_rate, (s).sample_size, (s).channels })
 #define _RL_SOUND(s) ((Sound){ _RL_AUDIO_STREAM((s).stream), (s).frame_count })
 #define _RL_MUSIC(m) ((Music){ _RL_AUDIO_STREAM((m).stream), (m).frame_count, (m).looping, (m).ctx_type, (m).ctx_data })
+
+#if defined(RAYLIB_VERSION_MAJOR) && RAYLIB_VERSION_MAJOR >= 6
+#define _RL_MODEL_BONE_COUNT(m) ((int)(m)->skeleton.boneCount)
+#define _RL_MODEL_BONES(m)      ((m)->skeleton.bones)
+#define _RL_MODEL_BIND_POSE(m)  ((m)->skeleton.bindPose)
+#define _RL_ANIM_FRAME_COUNT(a) ((a)->keyframeCount)
+#define _RL_ANIM_POSES(a)       ((a)->keyframePoses)
+#else
+#define _RL_MODEL_BONE_COUNT(m) ((m)->boneCount)
+#define _RL_MODEL_BONES(m)      ((m)->bones)
+#define _RL_MODEL_BIND_POSE(m)  ((m)->bindPose)
+#define _RL_ANIM_FRAME_COUNT(a) ((a)->frameCount)
+#define _RL_ANIM_POSES(a)       ((a)->framePoses)
+#endif
+
+#define _RL_MAX_SKIN_BONES 96
+
+typedef struct _RlSkeletonPose {
+    int bone_count;
+    BoneInfo *bones;
+    Transform *bind_pose;
+    Matrix *inv_bind_world;
+    Transform *pose;
+    Matrix *world_mats;
+    Matrix *skin_mats;
+    Matrix *upload_mats;
+} _RlSkeletonPose;
+
+static inline void *_rl_alloc_model(Model m) {
+    Model *ptr = (Model *)malloc(sizeof(Model));
+    if (ptr != NULL) *ptr = m;
+    return (void *)ptr;
+}
+
+static inline Matrix _rl_trs_to_matrix(Transform t) {
+    Matrix s = MatrixScale(t.scale.x, t.scale.y, t.scale.z);
+    Matrix r = QuaternionToMatrix(t.rotation);
+    Matrix tr = MatrixTranslate(t.translation.x, t.translation.y, t.translation.z);
+    return MatrixMultiply(MatrixMultiply(s, r), tr);
+}
+
+static inline Quaternion _rl_quat_slerp_shortest(Quaternion q0, Quaternion q1, float alpha) {
+    float dot = q0.x * q1.x + q0.y * q1.y + q0.z * q1.z + q0.w * q1.w;
+    if (dot < 0.0f) {
+        q1.x = -q1.x;
+        q1.y = -q1.y;
+        q1.z = -q1.z;
+        q1.w = -q1.w;
+    }
+    return QuaternionSlerp(q0, q1, alpha);
+}
+
+static inline Transform _rl_lerp_transform(Transform a, Transform b, float alpha) {
+    Transform out;
+    out.translation.x = a.translation.x + (b.translation.x - a.translation.x) * alpha;
+    out.translation.y = a.translation.y + (b.translation.y - a.translation.y) * alpha;
+    out.translation.z = a.translation.z + (b.translation.z - a.translation.z) * alpha;
+    out.rotation = _rl_quat_slerp_shortest(a.rotation, b.rotation, alpha);
+    out.scale.x = a.scale.x + (b.scale.x - a.scale.x) * alpha;
+    out.scale.y = a.scale.y + (b.scale.y - a.scale.y) * alpha;
+    out.scale.z = a.scale.z + (b.scale.z - a.scale.z) * alpha;
+    return out;
+}
+
+static inline void _rl_resolve_frame_pair(int frame_count, float frame, int loop, int *out_f0, int *out_f1, float *out_alpha) {
+    if (frame_count <= 1) {
+        *out_f0 = 0;
+        *out_f1 = 0;
+        *out_alpha = 0.0f;
+        return;
+    }
+    if (loop) {
+        float span = (float)(frame_count - 1);
+        float f = frame;
+        while (f < 0.0f) f += span;
+        while (f >= span) f -= span;
+        int f0 = (int)f;
+        if (f0 >= frame_count - 1) f0 = frame_count - 2;
+        int f1 = f0 + 1;
+        *out_f0 = f0;
+        *out_f1 = f1;
+        *out_alpha = f - (float)f0;
+    } else {
+        float max_f = (float)(frame_count - 1);
+        float f = frame;
+        if (f < 0.0f) f = 0.0f;
+        if (f > max_f) f = max_f;
+        int f0 = (int)f;
+        int f1 = (f0 + 1 < frame_count) ? (f0 + 1) : f0;
+        *out_f0 = f0;
+        *out_f1 = f1;
+        *out_alpha = (f0 == f1) ? 0.0f : (f - (float)f0);
+    }
+}
+
+static inline void _rl_sample_anim_into(Transform *dst, int bone_count, const Transform *bind_pose, ModelAnimation *anim, float frame, int loop) {
+    if (anim == NULL || _RL_ANIM_FRAME_COUNT(anim) <= 0 || _RL_ANIM_POSES(anim) == NULL) {
+        for (int i = 0; i < bone_count; i++) dst[i] = bind_pose[i];
+        return;
+    }
+    int f0 = 0, f1 = 0;
+    float alpha = 0.0f;
+    _rl_resolve_frame_pair(_RL_ANIM_FRAME_COUNT(anim), frame, loop, &f0, &f1, &alpha);
+    Transform *p0 = _RL_ANIM_POSES(anim)[f0];
+    Transform *p1 = _RL_ANIM_POSES(anim)[f1];
+    int n = (int)anim->boneCount;
+    if (n > bone_count) n = bone_count;
+    for (int i = 0; i < n; i++) {
+        dst[i] = (alpha <= 0.0001f) ? p0[i] : _rl_lerp_transform(p0[i], p1[i], alpha);
+    }
+    for (int i = n; i < bone_count; i++) {
+        dst[i] = bind_pose[i];
+    }
+}
+
+static inline void _rl_compute_pose(_RlSkeletonPose *p) {
+    if (p == NULL || p->bone_count <= 0) return;
+    int need_transpose = (rlGetVersion() == RL_OPENGL_ES_20 || rlGetVersion() == RL_OPENGL_ES_30) ? 1 : 0;
+    for (int i = 0; i < p->bone_count; i++) {
+        p->world_mats[i] = _rl_trs_to_matrix(p->pose[i]);
+        p->skin_mats[i] = MatrixMultiply(p->inv_bind_world[i], p->world_mats[i]);
+        p->upload_mats[i] = need_transpose ? MatrixTranspose(p->skin_mats[i]) : p->skin_mats[i];
+    }
+}
 }
 
 enum ConfigFlag {
@@ -165,6 +306,45 @@ enum MouseButton {
     BACK    = 6
 }
 
+enum Gesture {
+    NONE        = 0
+    TAP         = 1
+    DOUBLETAP   = 2
+    HOLD        = 4
+    DRAG        = 8
+    SWIPE_RIGHT = 16
+    SWIPE_LEFT  = 32
+    SWIPE_UP    = 64
+    SWIPE_DOWN  = 128
+    PINCH_IN    = 256
+    PINCH_OUT   = 512
+}
+
+enum CameraProjection {
+    PERSPECTIVE  = 0
+    ORTHOGRAPHIC = 1
+}
+
+enum CameraMode {
+    CUSTOM       = 0
+    FREE         = 1
+    ORBITAL      = 2
+    FIRST_PERSON = 3
+    THIRD_PERSON = 4
+}
+
+enum ShaderLoc {
+    MATRIX_MVP        = 0
+    MATRIX_VIEW       = 1
+    MATRIX_PROJECTION = 2
+    MATRIX_MODEL      = 3
+    MATRIX_NORMAL     = 4
+    VECTOR_VIEW       = 5
+    COLOR_DIFFUSE     = 6
+    COLOR_SPECULAR    = 7
+    COLOR_AMBIENT     = 8
+}
+
 struct Vector2 {
     x: float = 0.0
     y: float = 0.0
@@ -260,8 +440,30 @@ func *(v: Vector3, s: float) -> Vector3 {
     return Vector3(v.x * s, v.y * s, v.z * s)
 }
 
+func *(s: float, v: Vector3) -> Vector3 {
+    return Vector3(s * v.x, s * v.y, s * v.z)
+}
+
 func /(v: Vector3, s: float) -> Vector3 {
     return Vector3(v.x / s, v.y / s, v.z / s)
+}
+
+func +=(a: Vector3*, b: Vector3) {
+    a->x += b.x
+    a->y += b.y
+    a->z += b.z
+}
+
+func -=(a: Vector3*, b: Vector3) {
+    a->x -= b.x
+    a->y -= b.y
+    a->z -= b.z
+}
+
+func *=(a: Vector3*, s: float) {
+    a->x *= s
+    a->y *= s
+    a->z *= s
 }
 
 func ==(a: Vector3, b: Vector3) -> int {
@@ -277,6 +479,13 @@ func ==(a: Vector3, b: Vector3) -> int {
 
 func !=(a: Vector3, b: Vector3) -> int {
     return !(a == b)
+}
+
+struct Vector4 {
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+    w: float = 0.0
 }
 
 struct Rectangle {
@@ -346,12 +555,56 @@ struct Camera2D {
     zoom: float = 1.0
 }
 
+struct Camera3D {
+    position: Vector3
+    target: Vector3
+    up: Vector3
+    fovy: float = 45.0
+    projection: CameraProjection = .PERSPECTIVE
+}
+
+struct Ray {
+    position: Vector3
+    direction: Vector3
+}
+
+struct RayCollision {
+    hit: bool = false
+    distance: float = 0.0
+    point: Vector3
+    normal: Vector3
+}
+
+struct BoundingBox {
+    min: Vector3
+    max: Vector3
+}
+
 struct Texture2D {
     id: u32 = 0
     width: int = 0
     height: int = 0
     mipmaps: int = 0
     format: int = 0
+}
+
+struct Shader {
+    id: u32 = 0
+    locs: int * = 0
+}
+
+struct Model {
+    handle: void * = 0
+}
+
+struct ModelAnimations {
+    handle: void * = 0
+    count: int = 0
+}
+
+struct SkeletonPose {
+    handle: void * = 0
+    bone_count: int = 0
 }
 
 struct Wave {
@@ -424,6 +677,24 @@ func get_screen_height() -> int {
     #C { return GetScreenHeight(); }
 }
 
+func get_render_width() -> int {
+    #C { return GetRenderWidth(); }
+}
+
+func get_render_height() -> int {
+    #C { return GetRenderHeight(); }
+}
+
+func get_window_scale_dpi() -> Vector2 {
+    var out := Vector2()
+    #C {
+        Vector2 s = GetWindowScaleDPI();
+        out.x = s.x;
+        out.y = s.y;
+    }
+    return out
+}
+
 func set_target_fps(fps: int) {
     #C { SetTargetFPS(fps); }
 }
@@ -442,6 +713,10 @@ func get_time() -> double {
 
 func get_random_value(min: int, max: int) -> int {
     #C { return GetRandomValue(min, max); }
+}
+
+func set_exit_key(key: Key) {
+    #C { SetExitKey((int)key); }
 }
 
 // Drawing / Camera
@@ -463,6 +738,74 @@ func begin_mode_2d(camera: Camera2D) {
 
 func end_mode_2d() {
     #C { EndMode2D(); }
+}
+
+func begin_mode_3d(camera: Camera3D) {
+    #C { BeginMode3D(_RL_CAM3D(camera)); }
+}
+
+func end_mode_3d() {
+    #C { EndMode3D(); }
+}
+
+func update_camera(camera: Camera3D *, mode: CameraMode) {
+    #C {
+        Camera3D c = _RL_CAM3D(*camera);
+        UpdateCamera(&c, (int)mode);
+        camera->position.x = c.position.x;
+        camera->position.y = c.position.y;
+        camera->position.z = c.position.z;
+        camera->target.x = c.target.x;
+        camera->target.y = c.target.y;
+        camera->target.z = c.target.z;
+        camera->up.x = c.up.x;
+        camera->up.y = c.up.y;
+        camera->up.z = c.up.z;
+        camera->fovy = c.fovy;
+        camera->projection = c.projection;
+    }
+}
+
+func update_camera_pro(camera: Camera3D *, movement: Vector3, rotation: Vector3, zoom: float) {
+    #C {
+        Camera3D c = _RL_CAM3D(*camera);
+        UpdateCameraPro(&c, _RL_VEC3(movement), _RL_VEC3(rotation), zoom);
+        camera->position.x = c.position.x;
+        camera->position.y = c.position.y;
+        camera->position.z = c.position.z;
+        camera->target.x = c.target.x;
+        camera->target.y = c.target.y;
+        camera->target.z = c.target.z;
+        camera->up.x = c.up.x;
+        camera->up.y = c.up.y;
+        camera->up.z = c.up.z;
+        camera->fovy = c.fovy;
+        camera->projection = c.projection;
+    }
+}
+
+func get_screen_to_world_ray(position: Vector2, camera: Camera3D) -> Ray {
+    var out := Ray()
+    #C {
+        Ray r = GetScreenToWorldRay(_RL_VEC2(position), _RL_CAM3D(camera));
+        out.position.x = r.position.x;
+        out.position.y = r.position.y;
+        out.position.z = r.position.z;
+        out.direction.x = r.direction.x;
+        out.direction.y = r.direction.y;
+        out.direction.z = r.direction.z;
+    }
+    return out
+}
+
+func get_world_to_screen(position: Vector3, camera: Camera3D) -> Vector2 {
+    var out := Vector2()
+    #C {
+        Vector2 p = GetWorldToScreen(_RL_VEC3(position), _RL_CAM3D(camera));
+        out.x = p.x;
+        out.y = p.y;
+    }
+    return out
 }
 
 // Colors
@@ -555,6 +898,112 @@ func get_mouse_wheel_move() -> float {
     #C { return GetMouseWheelMove(); }
 }
 
+// Input: Cursor
+func show_cursor() {
+    #C { ShowCursor(); }
+}
+
+func hide_cursor() {
+    #C { HideCursor(); }
+}
+
+func is_cursor_hidden() -> bool {
+    #C { return IsCursorHidden(); }
+}
+
+func enable_cursor() {
+    #C { EnableCursor(); }
+}
+
+func disable_cursor() {
+    #C { DisableCursor(); }
+}
+
+func is_cursor_on_screen() -> bool {
+    #C { return IsCursorOnScreen(); }
+}
+
+// Input: Touch & Gestures
+func get_touch_x() -> int {
+    #C { return GetTouchX(); }
+}
+
+func get_touch_y() -> int {
+    #C { return GetTouchY(); }
+}
+
+func get_touch_position(index: int) -> Vector2 {
+    var out := Vector2()
+    #C {
+        Vector2 p = GetTouchPosition(index);
+        out.x = p.x;
+        out.y = p.y;
+    }
+    return out
+}
+
+func get_touch_point_id(index: int) -> int {
+    #C { return GetTouchPointId(index); }
+}
+
+func get_touch_point_count() -> int {
+    #C { return GetTouchPointCount(); }
+}
+
+func set_gestures_enabled(flags: u32) {
+    #C { SetGesturesEnabled(flags); }
+}
+
+func set_gestures_enabled(gesture: Gesture) {
+    #C { SetGesturesEnabled((unsigned int)gesture); }
+}
+
+func is_gesture_detected(flags: u32) -> bool {
+    #C { return IsGestureDetected(flags); }
+}
+
+func is_gesture_detected(gesture: Gesture) -> bool {
+    #C { return IsGestureDetected((unsigned int)gesture); }
+}
+
+func get_gesture_detected() -> Gesture {
+    var out: Gesture = .NONE
+    #C { out = GetGestureDetected(); }
+    return out
+}
+
+func get_gesture_hold_duration() -> float {
+    #C { return GetGestureHoldDuration(); }
+}
+
+func get_gesture_drag_vector() -> Vector2 {
+    var out := Vector2()
+    #C {
+        Vector2 v = GetGestureDragVector();
+        out.x = v.x;
+        out.y = v.y;
+    }
+    return out
+}
+
+func get_gesture_drag_angle() -> float {
+    #C { return GetGestureDragAngle(); }
+}
+
+func get_gesture_pinch_vector() -> Vector2 {
+    var out := Vector2()
+    #C {
+        Vector2 v = GetGesturePinchVector();
+        out.x = v.x;
+        out.y = v.y;
+    }
+    return out
+}
+
+func get_gesture_pinch_angle() -> float {
+    #C { return GetGesturePinchAngle(); }
+}
+
 // Shapes
 func draw_pixel(x: int, y: int, color: Color) {
     #C { DrawPixel(x, y, _RL_COLOR(color)); }
@@ -637,6 +1086,173 @@ func check_collision_point_circle(point: Vector2, center: Vector2, radius: float
     #C { return CheckCollisionPointCircle(_RL_VEC2(point), _RL_VEC2(center), radius); }
 }
 
+// 3D Shapes
+func draw_line_3d(start_pos: Vector3, end_pos: Vector3, color: Color) {
+    #C { DrawLine3D(_RL_VEC3(start_pos), _RL_VEC3(end_pos), _RL_COLOR(color)); }
+}
+
+func draw_plane(center_pos: Vector3, size: Vector2, color: Color) {
+    #C { DrawPlane(_RL_VEC3(center_pos), _RL_VEC2(size), _RL_COLOR(color)); }
+}
+
+func draw_grid(slices: int, spacing: float) {
+    #C { DrawGrid(slices, spacing); }
+}
+
+func draw_cube(position: Vector3, width: float, height: float, length: float, color: Color) {
+    #C { DrawCube(_RL_VEC3(position), width, height, length, _RL_COLOR(color)); }
+}
+
+func draw_cube(position: Vector3, size: Vector3, color: Color) {
+    #C { DrawCubeV(_RL_VEC3(position), _RL_VEC3(size), _RL_COLOR(color)); }
+}
+
+func draw_cube_wires(position: Vector3, width: float, height: float, length: float, color: Color) {
+    #C { DrawCubeWires(_RL_VEC3(position), width, height, length, _RL_COLOR(color)); }
+}
+
+func draw_cube_wires(position: Vector3, size: Vector3, color: Color) {
+    #C { DrawCubeWiresV(_RL_VEC3(position), _RL_VEC3(size), _RL_COLOR(color)); }
+}
+
+func draw_sphere(center_pos: Vector3, radius: float, color: Color) {
+    #C { DrawSphere(_RL_VEC3(center_pos), radius, _RL_COLOR(color)); }
+}
+
+func draw_sphere_wires(center_pos: Vector3, radius: float, rings: int, slices: int, color: Color) {
+    #C { DrawSphereWires(_RL_VEC3(center_pos), radius, rings, slices, _RL_COLOR(color)); }
+}
+
+func draw_cylinder(position: Vector3, radius_top: float, radius_bottom: float, height: float, sides: int, color: Color) {
+    #C { DrawCylinder(_RL_VEC3(position), radius_top, radius_bottom, height, sides, _RL_COLOR(color)); }
+}
+
+func draw_cylinder_ex(start_pos: Vector3, end_pos: Vector3, start_radius: float, end_radius: float, sides: int, color: Color) {
+    #C { DrawCylinderEx(_RL_VEC3(start_pos), _RL_VEC3(end_pos), start_radius, end_radius, sides, _RL_COLOR(color)); }
+}
+
+func draw_cylinder_wires(position: Vector3, radius_top: float, radius_bottom: float, height: float, sides: int, color: Color) {
+    #C { DrawCylinderWires(_RL_VEC3(position), radius_top, radius_bottom, height, sides, _RL_COLOR(color)); }
+}
+
+func draw_bounding_box(box: BoundingBox, color: Color) {
+    #C { DrawBoundingBox(_RL_BBOX(box), _RL_COLOR(color)); }
+}
+
+func draw_ray(ray: Ray, color: Color) {
+    #C { DrawRay(_RL_RAY(ray), _RL_COLOR(color)); }
+}
+
+// Render state (rlgl)
+func disable_depth_mask() {
+    #C { rlDrawRenderBatchActive(); rlDisableDepthMask(); }
+}
+
+func enable_depth_mask() {
+    #C { rlDrawRenderBatchActive(); rlEnableDepthMask(); }
+}
+
+func disable_backface_culling() {
+    #C { rlDrawRenderBatchActive(); rlDisableBackfaceCulling(); }
+}
+
+func enable_backface_culling() {
+    #C { rlDrawRenderBatchActive(); rlEnableBackfaceCulling(); }
+}
+
+func push_matrix() {
+    #C { rlPushMatrix(); }
+}
+
+func pop_matrix() {
+    #C { rlPopMatrix(); }
+}
+
+func translate_f(x: float, y: float, z: float) {
+    #C { rlTranslatef(x, y, z); }
+}
+
+func rotate_f(angle: float, x: float, y: float, z: float) {
+    #C { rlRotatef(angle, x, y, z); }
+}
+
+// 3D Collisions
+func check_collision_spheres(center1: Vector3, radius1: float, center2: Vector3, radius2: float) -> bool {
+    #C { return CheckCollisionSpheres(_RL_VEC3(center1), radius1, _RL_VEC3(center2), radius2); }
+}
+
+func check_collision_boxes(box1: BoundingBox, box2: BoundingBox) -> bool {
+    #C { return CheckCollisionBoxes(_RL_BBOX(box1), _RL_BBOX(box2)); }
+}
+
+func check_collision_box_sphere(box: BoundingBox, center: Vector3, radius: float) -> bool {
+    #C { return CheckCollisionBoxSphere(_RL_BBOX(box), _RL_VEC3(center), radius); }
+}
+
+func get_ray_collision_sphere(ray: Ray, center: Vector3, radius: float) -> RayCollision {
+    var out := RayCollision()
+    #C {
+        RayCollision rc = GetRayCollisionSphere(_RL_RAY(ray), _RL_VEC3(center), radius);
+        out.hit = rc.hit;
+        out.distance = rc.distance;
+        out.point.x = rc.point.x;
+        out.point.y = rc.point.y;
+        out.point.z = rc.point.z;
+        out.normal.x = rc.normal.x;
+        out.normal.y = rc.normal.y;
+        out.normal.z = rc.normal.z;
+    }
+    return out
+}
+
+func get_ray_collision_box(ray: Ray, box: BoundingBox) -> RayCollision {
+    var out := RayCollision()
+    #C {
+        RayCollision rc = GetRayCollisionBox(_RL_RAY(ray), _RL_BBOX(box));
+        out.hit = rc.hit;
+        out.distance = rc.distance;
+        out.point.x = rc.point.x;
+        out.point.y = rc.point.y;
+        out.point.z = rc.point.z;
+        out.normal.x = rc.normal.x;
+        out.normal.y = rc.normal.y;
+        out.normal.z = rc.normal.z;
+    }
+    return out
+}
+
+func get_ray_collision_triangle(ray: Ray, p1: Vector3, p2: Vector3, p3: Vector3) -> RayCollision {
+    var out := RayCollision()
+    #C {
+        RayCollision rc = GetRayCollisionTriangle(_RL_RAY(ray), _RL_VEC3(p1), _RL_VEC3(p2), _RL_VEC3(p3));
+        out.hit = rc.hit;
+        out.distance = rc.distance;
+        out.point.x = rc.point.x;
+        out.point.y = rc.point.y;
+        out.point.z = rc.point.z;
+        out.normal.x = rc.normal.x;
+        out.normal.y = rc.normal.y;
+        out.normal.z = rc.normal.z;
+    }
+    return out
+}
+
+func get_ray_collision_quad(ray: Ray, p1: Vector3, p2: Vector3, p3: Vector3, p4: Vector3) -> RayCollision {
+    var out := RayCollision()
+    #C {
+        RayCollision rc = GetRayCollisionQuad(_RL_RAY(ray), _RL_VEC3(p1), _RL_VEC3(p2), _RL_VEC3(p3), _RL_VEC3(p4));
+        out.hit = rc.hit;
+        out.distance = rc.distance;
+        out.point.x = rc.point.x;
+        out.point.y = rc.point.y;
+        out.point.z = rc.point.z;
+        out.normal.x = rc.normal.x;
+        out.normal.y = rc.normal.y;
+        out.normal.z = rc.normal.z;
+    }
+    return out
+}
+
 // Text
 func draw_fps(x: int = 10, y: int = 10) {
     #C { DrawFPS(x, y); }
@@ -674,6 +1290,549 @@ func draw_texture(texture: Texture2D, x: int, y: int, tint: Color = .WHITE) {
 
 func draw_texture(texture: Texture2D, pos: Vector2, tint: Color = .WHITE) {
     #C { DrawTextureV(_RL_TEX2D(texture), _RL_VEC2(pos), _RL_COLOR(tint)); }
+}
+
+// Shaders
+func load_shader(vs_file: char *, fs_file: char *) -> Shader {
+    var out := Shader()
+    #C {
+        Shader s = LoadShader(vs_file, fs_file);
+        out.id = s.id;
+        out.locs = s.locs;
+    }
+    return out
+}
+
+func load_shader_from_memory(vs_code: char *, fs_code: char *) -> Shader {
+    var out := Shader()
+    #C {
+        Shader s = LoadShaderFromMemory(vs_code, fs_code);
+        out.id = s.id;
+        out.locs = s.locs;
+    }
+    return out
+}
+
+func is_shader_valid(shader: Shader) -> bool {
+    #C { return IsShaderValid(_RL_SHADER(shader)); }
+}
+
+func get_shader_location(shader: Shader, uniform_name: char *) -> int {
+    #C { return GetShaderLocation(_RL_SHADER(shader), uniform_name); }
+}
+
+func set_shader_loc(shader: Shader, loc_index: ShaderLoc, location: int) {
+    #C {
+        if (shader.locs != NULL) {
+            int c_loc = -1;
+            switch ((int)loc_index) {
+                case 0: c_loc = SHADER_LOC_MATRIX_MVP; break;
+                case 1: c_loc = SHADER_LOC_MATRIX_VIEW; break;
+                case 2: c_loc = SHADER_LOC_MATRIX_PROJECTION; break;
+                case 3: c_loc = SHADER_LOC_MATRIX_MODEL; break;
+                case 4: c_loc = SHADER_LOC_MATRIX_NORMAL; break;
+                case 5: c_loc = SHADER_LOC_VECTOR_VIEW; break;
+                case 6: c_loc = SHADER_LOC_COLOR_DIFFUSE; break;
+                case 7: c_loc = SHADER_LOC_COLOR_SPECULAR; break;
+                case 8: c_loc = SHADER_LOC_COLOR_AMBIENT; break;
+            }
+            if (c_loc >= 0) shader.locs[c_loc] = location;
+        }
+    }
+}
+
+func set_shader_value_float(shader: Shader, loc: int, value: float) {
+    #C { SetShaderValue(_RL_SHADER(shader), loc, &value, SHADER_UNIFORM_FLOAT); }
+}
+
+func set_shader_value_int(shader: Shader, loc: int, value: int) {
+    #C { SetShaderValue(_RL_SHADER(shader), loc, &value, SHADER_UNIFORM_INT); }
+}
+
+func set_shader_value_vec2(shader: Shader, loc: int, value: Vector2) {
+    #C {
+        Vector2 v = _RL_VEC2(value);
+        SetShaderValue(_RL_SHADER(shader), loc, &v, SHADER_UNIFORM_VEC2);
+    }
+}
+
+func set_shader_value_vec3(shader: Shader, loc: int, value: Vector3) {
+    #C {
+        Vector3 v = _RL_VEC3(value);
+        SetShaderValue(_RL_SHADER(shader), loc, &v, SHADER_UNIFORM_VEC3);
+    }
+}
+
+func set_shader_value_vec4(shader: Shader, loc: int, value: Vector4) {
+    #C {
+        Vector4 v = _RL_VEC4(value);
+        SetShaderValue(_RL_SHADER(shader), loc, &v, SHADER_UNIFORM_VEC4);
+    }
+}
+
+func begin_shader_mode(shader: Shader) {
+    #C { BeginShaderMode(_RL_SHADER(shader)); }
+}
+
+func end_shader_mode() {
+    #C { EndShaderMode(); }
+}
+
+func unload_shader(shader: Shader) {
+    #C { UnloadShader(_RL_SHADER(shader)); }
+}
+
+// 3D Models
+func load_model(file_name: char *) -> Model {
+    var out := Model()
+    #C { out.handle = _rl_alloc_model(LoadModel(file_name)); }
+    return out
+}
+
+func load_model_cube(width: float, height: float, length: float) -> Model {
+    var out := Model()
+    #C { out.handle = _rl_alloc_model(LoadModelFromMesh(GenMeshCube(width, height, length))); }
+    return out
+}
+
+func load_model_plane(width: float, length: float, res_x: int = 1, res_z: int = 1) -> Model {
+    var out := Model()
+    #C { out.handle = _rl_alloc_model(LoadModelFromMesh(GenMeshPlane(width, length, res_x, res_z))); }
+    return out
+}
+
+func load_model_sphere(radius: float, rings: int = 16, slices: int = 16) -> Model {
+    var out := Model()
+    #C { out.handle = _rl_alloc_model(LoadModelFromMesh(GenMeshSphere(radius, rings, slices))); }
+    return out
+}
+
+func load_model_cylinder(radius: float, height: float, slices: int = 16) -> Model {
+    var out := Model()
+    #C { out.handle = _rl_alloc_model(LoadModelFromMesh(GenMeshCylinder(radius, height, slices))); }
+    return out
+}
+
+func is_model_valid(model: Model) -> bool {
+    #C { return model.handle != NULL && ((Model *)model.handle)->meshCount > 0; }
+}
+
+func set_model_shader(model: Model, shader: Shader) {
+    #C {
+        if (model.handle != NULL) {
+            Model *m = (Model *)model.handle;
+            for (int i = 0; i < m->materialCount; i++) {
+                m->materials[i].shader = _RL_SHADER(shader);
+            }
+        }
+    }
+}
+
+func draw_model(model: Model, position: Vector3, scale: float, tint: Color = .WHITE) {
+    #C {
+        if (model.handle != NULL) {
+            DrawModel(*(Model *)model.handle, _RL_VEC3(position), scale, _RL_COLOR(tint));
+        }
+    }
+}
+
+func draw_model_ex(model: Model, position: Vector3, rotation_axis: Vector3, rotation_angle: float, scale: Vector3, tint: Color = .WHITE) {
+    #C {
+        if (model.handle != NULL) {
+            DrawModelEx(*(Model *)model.handle, _RL_VEC3(position), _RL_VEC3(rotation_axis), rotation_angle, _RL_VEC3(scale), _RL_COLOR(tint));
+        }
+    }
+}
+
+func unload_model(model: Model) {
+    #C {
+        if (model.handle != NULL) {
+            Model *m = (Model *)model.handle;
+            UnloadModel(*m);
+            free(m);
+        }
+    }
+}
+
+func get_model_bounding_box(model: Model) -> BoundingBox {
+    var out := BoundingBox()
+    #C {
+        if (model.handle != NULL) {
+            BoundingBox bb = GetModelBoundingBox(*(Model *)model.handle);
+            out.min.x = bb.min.x; out.min.y = bb.min.y; out.min.z = bb.min.z;
+            out.max.x = bb.max.x; out.max.y = bb.max.y; out.max.z = bb.max.z;
+        }
+    }
+    return out
+}
+
+func get_model_mesh_count(model: Model) -> int {
+    #C { return (model.handle != NULL) ? ((Model *)model.handle)->meshCount : 0; }
+}
+
+func get_model_material_count(model: Model) -> int {
+    #C { return (model.handle != NULL) ? ((Model *)model.handle)->materialCount : 0; }
+}
+
+func get_model_mesh_material(model: Model, mesh_index: int) -> int {
+    #C {
+        if (model.handle == NULL) return 0;
+        Model *m = (Model *)model.handle;
+        if (m->meshMaterial == NULL || mesh_index < 0 || mesh_index >= m->meshCount) return 0;
+        return m->meshMaterial[mesh_index];
+    }
+}
+
+func set_model_material_color(model: Model, material_index: int, color: Color) {
+    #C {
+        if (model.handle != NULL) {
+            Model *m = (Model *)model.handle;
+            if (material_index >= 0 && material_index < m->materialCount && m->materials[material_index].maps != NULL) {
+                m->materials[material_index].maps[MATERIAL_MAP_DIFFUSE].color = _RL_COLOR(color);
+            }
+        }
+    }
+}
+
+func get_model_material_color(model: Model, material_index: int) -> Color {
+    var out := Color.WHITE
+    #C {
+        if (model.handle != NULL) {
+            Model *m = (Model *)model.handle;
+            if (material_index >= 0 && material_index < m->materialCount && m->materials[material_index].maps != NULL) {
+                Color c = m->materials[material_index].maps[MATERIAL_MAP_DIFFUSE].color;
+                out.r = c.r; out.g = c.g; out.b = c.b; out.a = c.a;
+            }
+        }
+    }
+    return out
+}
+
+func set_model_material_texture(model: Model, material_index: int, texture: Texture2D) {
+    #C {
+        if (model.handle != NULL) {
+            Model *m = (Model *)model.handle;
+            if (material_index >= 0 && material_index < m->materialCount && m->materials[material_index].maps != NULL) {
+                SetMaterialTexture(&m->materials[material_index], MATERIAL_MAP_DIFFUSE, _RL_TEX2D(texture));
+            }
+        }
+    }
+}
+
+func get_model_bone_count(model: Model) -> int {
+    #C {
+        if (model.handle == NULL) return 0;
+        Model *m = (Model *)model.handle;
+        return _RL_MODEL_BONE_COUNT(m);
+    }
+}
+
+func get_model_bone_name(model: Model, bone_index: int) -> char * {
+    #C {
+        if (model.handle == NULL) return "";
+        Model *m = (Model *)model.handle;
+        int bc = _RL_MODEL_BONE_COUNT(m);
+        BoneInfo *bones = _RL_MODEL_BONES(m);
+        if (bones == NULL || bone_index < 0 || bone_index >= bc) return "";
+        return bones[bone_index].name;
+    }
+}
+
+func get_model_bone_parent(model: Model, bone_index: int) -> int {
+    #C {
+        if (model.handle == NULL) return -1;
+        Model *m = (Model *)model.handle;
+        int bc = _RL_MODEL_BONE_COUNT(m);
+        BoneInfo *bones = _RL_MODEL_BONES(m);
+        if (bones == NULL || bone_index < 0 || bone_index >= bc) return -1;
+        return bones[bone_index].parent;
+    }
+}
+
+func find_model_bone(model: Model, name: char *) -> int {
+    #C {
+        if (model.handle == NULL || name == NULL) return -1;
+        Model *m = (Model *)model.handle;
+        int bc = _RL_MODEL_BONE_COUNT(m);
+        BoneInfo *bones = _RL_MODEL_BONES(m);
+        if (bones == NULL) return -1;
+        for (int i = 0; i < bc; i++) {
+            if (strcmp(bones[i].name, name) == 0) return i;
+        }
+        for (int i = 0; i < bc; i++) {
+            const char *colon = strrchr(bones[i].name, ':');
+            if (colon != NULL && strcmp(colon + 1, name) == 0) return i;
+        }
+        return -1;
+    }
+}
+
+func get_model_bind_pose_position(model: Model, bone_index: int) -> Vector3 {
+    var out := Vector3()
+    #C {
+        if (model.handle != NULL) {
+            Model *m = (Model *)model.handle;
+            int bc = _RL_MODEL_BONE_COUNT(m);
+            Transform *bp = _RL_MODEL_BIND_POSE(m);
+            if (bp != NULL && bone_index >= 0 && bone_index < bc) {
+                out.x = bp[bone_index].translation.x;
+                out.y = bp[bone_index].translation.y;
+                out.z = bp[bone_index].translation.z;
+            }
+        }
+    }
+    return out
+}
+
+// 3D Model Animations & Skeleton Pose
+func load_model_animations(file_name: char *) -> ModelAnimations {
+    var out := ModelAnimations()
+    #C {
+        int count = 0;
+        ModelAnimation *anims = LoadModelAnimations(file_name, &count);
+        out.handle = (void *)anims;
+        out.count = count;
+    }
+    return out
+}
+
+func is_model_animations_valid(anims: ModelAnimations) -> bool {
+    #C { return anims.handle != NULL && anims.count > 0; }
+}
+
+func get_model_animation_count(anims: ModelAnimations) -> int {
+    return anims.count
+}
+
+func get_model_animation_name(anims: ModelAnimations, index: int) -> char * {
+    #C {
+        if (anims.handle == NULL || index < 0 || index >= anims.count) return "";
+        ModelAnimation *arr = (ModelAnimation *)anims.handle;
+        return arr[index].name;
+    }
+}
+
+func get_model_animation_frame_count(anims: ModelAnimations, index: int) -> int {
+    #C {
+        if (anims.handle == NULL || index < 0 || index >= anims.count) return 0;
+        ModelAnimation *arr = (ModelAnimation *)anims.handle;
+        return _RL_ANIM_FRAME_COUNT(&arr[index]);
+    }
+}
+
+func find_model_animation(anims: ModelAnimations, name: char *) -> int {
+    #C {
+        if (anims.handle == NULL || name == NULL) return -1;
+        ModelAnimation *arr = (ModelAnimation *)anims.handle;
+        for (int i = 0; i < anims.count; i++) {
+            if (strcmp(arr[i].name, name) == 0) return i;
+        }
+        return -1;
+    }
+}
+
+func is_model_animation_valid(model: Model, anims: ModelAnimations, index: int) -> bool {
+    #C {
+        if (model.handle == NULL || anims.handle == NULL || index < 0 || index >= anims.count) return false;
+        ModelAnimation *arr = (ModelAnimation *)anims.handle;
+        return IsModelAnimationValid(*(Model *)model.handle, arr[index]);
+    }
+}
+
+func update_model_animation(model: Model, anims: ModelAnimations, index: int, frame: float) {
+    #C {
+        if (model.handle == NULL || anims.handle == NULL || index < 0 || index >= anims.count) return;
+        Model *m = (Model *)model.handle;
+        ModelAnimation *arr = (ModelAnimation *)anims.handle;
+#if defined(RAYLIB_VERSION_MAJOR) && RAYLIB_VERSION_MAJOR >= 6
+        UpdateModelAnimation(*m, arr[index], frame);
+#else
+        UpdateModelAnimation(*m, arr[index], (int)frame);
+#endif
+    }
+}
+
+func update_model_animation_bones(model: Model, anims: ModelAnimations, index: int, frame: float) {
+    #C {
+        if (model.handle == NULL || anims.handle == NULL || index < 0 || index >= anims.count) return;
+        Model *m = (Model *)model.handle;
+        ModelAnimation *arr = (ModelAnimation *)anims.handle;
+#if defined(RAYLIB_VERSION_MAJOR) && RAYLIB_VERSION_MAJOR >= 6
+        UpdateModelAnimation(*m, arr[index], frame);
+#else
+        UpdateModelAnimationBones(*m, arr[index], (int)frame);
+#endif
+    }
+}
+
+func unload_model_animations(anims: ModelAnimations) {
+    #C {
+        if (anims.handle != NULL && anims.count > 0) {
+            UnloadModelAnimations((ModelAnimation *)anims.handle, anims.count);
+        }
+    }
+}
+
+func create_skeleton_pose(model: Model) -> SkeletonPose {
+    var out := SkeletonPose()
+    #C {
+        if (model.handle != NULL) {
+            Model *m = (Model *)model.handle;
+            int bc = _RL_MODEL_BONE_COUNT(m);
+            BoneInfo *bones = _RL_MODEL_BONES(m);
+            Transform *bp = _RL_MODEL_BIND_POSE(m);
+            if (bc > 0 && bones != NULL && bp != NULL) {
+                _RlSkeletonPose *p = (_RlSkeletonPose *)calloc(1, sizeof(_RlSkeletonPose));
+                if (p != NULL) {
+                    p->bone_count = bc;
+                    p->bones = (BoneInfo *)malloc(sizeof(BoneInfo) * (size_t)bc);
+                    p->bind_pose = (Transform *)malloc(sizeof(Transform) * (size_t)bc);
+                    p->inv_bind_world = (Matrix *)malloc(sizeof(Matrix) * (size_t)bc);
+                    p->pose = (Transform *)malloc(sizeof(Transform) * (size_t)bc);
+                    p->world_mats = (Matrix *)malloc(sizeof(Matrix) * (size_t)bc);
+                    p->skin_mats = (Matrix *)malloc(sizeof(Matrix) * (size_t)bc);
+                    p->upload_mats = (Matrix *)malloc(sizeof(Matrix) * (size_t)bc);
+                    if (p->bones && p->bind_pose && p->inv_bind_world && p->pose && p->world_mats && p->skin_mats && p->upload_mats) {
+                        memcpy(p->bones, bones, sizeof(BoneInfo) * (size_t)bc);
+                        memcpy(p->bind_pose, bp, sizeof(Transform) * (size_t)bc);
+                        memcpy(p->pose, bp, sizeof(Transform) * (size_t)bc);
+                        for (int i = 0; i < bc; i++) {
+                            p->world_mats[i] = _rl_trs_to_matrix(bp[i]);
+                            p->inv_bind_world[i] = MatrixInvert(p->world_mats[i]);
+                            p->skin_mats[i] = MatrixIdentity();
+                            p->upload_mats[i] = MatrixIdentity();
+                        }
+                        out.handle = (void *)p;
+                        out.bone_count = bc;
+                    } else {
+                        free(p->bones);
+                        free(p->bind_pose);
+                        free(p->inv_bind_world);
+                        free(p->pose);
+                        free(p->world_mats);
+                        free(p->skin_mats);
+                        free(p->upload_mats);
+                        free(p);
+                    }
+                }
+            }
+        }
+    }
+    return out
+}
+
+func is_skeleton_pose_valid(pose: SkeletonPose) -> bool {
+    #C { return pose.handle != NULL && pose.bone_count > 0; }
+}
+
+func destroy_skeleton_pose(pose: SkeletonPose) {
+    #C {
+        if (pose.handle != NULL) {
+            _RlSkeletonPose *p = (_RlSkeletonPose *)pose.handle;
+            free(p->bones);
+            free(p->bind_pose);
+            free(p->inv_bind_world);
+            free(p->pose);
+            free(p->world_mats);
+            free(p->skin_mats);
+            free(p->upload_mats);
+            free(p);
+        }
+    }
+}
+
+func skeleton_pose_reset(pose: SkeletonPose) {
+    #C {
+        if (pose.handle != NULL) {
+            _RlSkeletonPose *p = (_RlSkeletonPose *)pose.handle;
+            memcpy(p->pose, p->bind_pose, sizeof(Transform) * (size_t)p->bone_count);
+            _rl_compute_pose(p);
+        }
+    }
+}
+
+func skeleton_pose_sample(pose: SkeletonPose, anims: ModelAnimations, anim_index: int, frame: float, loop: bool = true) {
+    #C {
+        if (pose.handle == NULL || anims.handle == NULL || anim_index < 0 || anim_index >= anims.count) return;
+        _RlSkeletonPose *p = (_RlSkeletonPose *)pose.handle;
+        ModelAnimation *arr = (ModelAnimation *)anims.handle;
+        _rl_sample_anim_into(p->pose, p->bone_count, p->bind_pose, &arr[anim_index], frame, loop ? 1 : 0);
+    }
+}
+
+func skeleton_pose_blend(pose: SkeletonPose, anims: ModelAnimations, anim_a: int, frame_a: float, loop_a: bool, anim_b: int, frame_b: float, loop_b: bool, blend: float) {
+    #C {
+        if (pose.handle == NULL || anims.handle == NULL) return;
+        _RlSkeletonPose *p = (_RlSkeletonPose *)pose.handle;
+        ModelAnimation *arr = (ModelAnimation *)anims.handle;
+        float w = blend;
+        if (w < 0.0f) w = 0.0f;
+        if (w > 1.0f) w = 1.0f;
+        int valid_a = (anim_a >= 0 && anim_a < anims.count);
+        int valid_b = (anim_b >= 0 && anim_b < anims.count);
+        if (!valid_a && !valid_b) return;
+        if (!valid_a) {
+            _rl_sample_anim_into(p->pose, p->bone_count, p->bind_pose, &arr[anim_b], frame_b, loop_b ? 1 : 0);
+            return;
+        }
+        if (!valid_b || w <= 0.0001f) {
+            _rl_sample_anim_into(p->pose, p->bone_count, p->bind_pose, &arr[anim_a], frame_a, loop_a ? 1 : 0);
+            return;
+        }
+        if (w >= 0.9999f) {
+            _rl_sample_anim_into(p->pose, p->bone_count, p->bind_pose, &arr[anim_b], frame_b, loop_b ? 1 : 0);
+            return;
+        }
+        Transform temp_b[256];
+        int limit = (p->bone_count > 256) ? 256 : p->bone_count;
+        _rl_sample_anim_into(p->pose, p->bone_count, p->bind_pose, &arr[anim_a], frame_a, loop_a ? 1 : 0);
+        _rl_sample_anim_into(temp_b, limit, p->bind_pose, &arr[anim_b], frame_b, loop_b ? 1 : 0);
+        for (int i = 0; i < limit; i++) {
+            p->pose[i] = _rl_lerp_transform(p->pose[i], temp_b[i], w);
+        }
+    }
+}
+
+func skeleton_pose_compute(pose: SkeletonPose) {
+    #C {
+        if (pose.handle != NULL) {
+            _rl_compute_pose((_RlSkeletonPose *)pose.handle);
+        }
+    }
+}
+
+func skeleton_pose_get_bone_position(pose: SkeletonPose, bone_index: int) -> Vector3 {
+    var out := Vector3()
+    #C {
+        if (pose.handle != NULL) {
+            _RlSkeletonPose *p = (_RlSkeletonPose *)pose.handle;
+            if (bone_index >= 0 && bone_index < p->bone_count) {
+                out.x = p->world_mats[bone_index].m12;
+                out.y = p->world_mats[bone_index].m13;
+                out.z = p->world_mats[bone_index].m14;
+            }
+        }
+    }
+    return out
+}
+
+func draw_model_skinned(model: Model, pose: SkeletonPose, shader: Shader, skin_matrices_loc: int, position: Vector3, rotation_axis: Vector3, rotation_angle: float, scale: Vector3, tint: Color = .WHITE) {
+    #C {
+        if (model.handle != NULL) {
+            if (pose.handle != NULL && shader.id > 0 && skin_matrices_loc >= 0) {
+                _RlSkeletonPose *p = (_RlSkeletonPose *)pose.handle;
+                int cnt = p->bone_count;
+                if (cnt > _RL_MAX_SKIN_BONES) cnt = _RL_MAX_SKIN_BONES;
+                if (cnt > 0) {
+                    rlDrawRenderBatchActive();
+                    rlEnableShader(shader.id);
+                    rlSetUniformMatrices(skin_matrices_loc, p->upload_mats, cnt);
+                    rlDisableShader();
+                }
+            }
+            DrawModelEx(*(Model *)model.handle, _RL_VEC3(position), _RL_VEC3(rotation_axis), rotation_angle, _RL_VEC3(scale), _RL_COLOR(tint));
+        }
+    }
 }
 
 // Audio device management

@@ -69,8 +69,10 @@ static inline void _rayui_append_bool(char *buf, size_t cap, _Bool v) {
 typedef enum {
     _RAYUI_VSTACK = 0,
     _RAYUI_HSTACK,
+    _RAYUI_ZSTACK,
     _RAYUI_TEXT,
-    _RAYUI_SPACER
+    _RAYUI_SPACER,
+    _RAYUI_RECT
 } _RayUINodeKind;
 
 typedef enum {
@@ -90,13 +92,19 @@ typedef struct {
     Color color;
     int has_bg;
     Color bg_color;
-    float padding;
+    float pad_x;
+    float pad_y;
     float spacing;
     float fixed_w;
     float fixed_h;
+    float offset_x;
+    float offset_y;
+    float corner_radius;
     int has_bounds;
     Rectangle bounds;
     _RayUIAlign align;
+    _RayUIAlign align_x;
+    _RayUIAlign align_y;
     int flex_w;
     int flex_h;
     float min_w;
@@ -126,6 +134,8 @@ static inline int _rayui_add_node(_RayUICache *c, int parent, _RayUINodeKind kin
     memset(n, 0, sizeof *n);
     n->kind = kind;
     n->align = _RAYUI_ALIGN_CENTER;
+    n->align_x = _RAYUI_ALIGN_CENTER;
+    n->align_y = _RAYUI_ALIGN_CENTER;
     n->spacing = (kind == _RAYUI_VSTACK || kind == _RAYUI_HSTACK) ? 8.0f : 0.0f;
     if (parent >= 0 && parent < c->count) {
         _RayUINode *p = &c->nodes[parent];
@@ -155,11 +165,40 @@ static inline void _rayui_measure(_RayUICache *c, int idx, int inherited_font,
         return;
     }
 
+    if (n->kind == _RAYUI_RECT) {
+        n->flex_w = 0;
+        n->flex_h = 0;
+        n->min_w = n->fixed_w + n->pad_x * 2.0f;
+        n->min_h = n->fixed_h + n->pad_y * 2.0f;
+        return;
+    }
+
     if (n->kind == _RAYUI_TEXT) {
         float tw = (float)MeasureText(n->text, effective_font);
         float th = (float)effective_font;
-        n->min_w = (n->fixed_w > 0.0f ? n->fixed_w : tw) + n->padding * 2.0f;
-        n->min_h = (n->fixed_h > 0.0f ? n->fixed_h : th) + n->padding * 2.0f;
+        n->min_w = (n->fixed_w > 0.0f ? n->fixed_w : tw) + n->pad_x * 2.0f;
+        n->min_h = (n->fixed_h > 0.0f ? n->fixed_h : th) + n->pad_y * 2.0f;
+        return;
+    }
+
+    if (n->kind == _RAYUI_ZSTACK) {
+        float max_w = 0.0f;
+        float max_h = 0.0f;
+        n->flex_w = 0;
+        n->flex_h = 0;
+        for (int i = 0; i < n->child_count; i++) {
+            int ci = n->children[i];
+            _rayui_measure(c, ci, effective_font, effective_color);
+            _RayUINode *ch = &c->nodes[ci];
+            if (ch->flex_w) n->flex_w = 1;
+            if (ch->flex_h) n->flex_h = 1;
+            if (ch->min_w > max_w) max_w = ch->min_w;
+            if (ch->min_h > max_h) max_h = ch->min_h;
+        }
+        float content_w = max_w + n->pad_x * 2.0f;
+        float content_h = max_h + n->pad_y * 2.0f;
+        n->min_w = n->fixed_w > 0.0f ? n->fixed_w : content_w;
+        n->min_h = n->fixed_h > 0.0f ? n->fixed_h : content_h;
         return;
     }
 
@@ -195,8 +234,8 @@ static inline void _rayui_measure(_RayUICache *c, int idx, int inherited_font,
     if (n->child_count > 1)
         total_main += n->spacing * (float)(n->child_count - 1);
 
-    float content_w = (is_v ? max_cross : total_main) + n->padding * 2.0f;
-    float content_h = (is_v ? total_main : max_cross) + n->padding * 2.0f;
+    float content_w = (is_v ? max_cross : total_main) + n->pad_x * 2.0f;
+    float content_h = (is_v ? total_main : max_cross) + n->pad_y * 2.0f;
     n->min_w = n->fixed_w > 0.0f ? n->fixed_w : content_w;
     n->min_h = n->fixed_h > 0.0f ? n->fixed_h : content_h;
 }
@@ -206,22 +245,51 @@ static inline void _rayui_layout(_RayUICache *c, int idx,
     if (c == NULL || idx < 0 || idx >= c->count)
         return;
     _RayUINode *n = &c->nodes[idx];
+    x += n->offset_x;
+    y += n->offset_y;
     n->x = x;
     n->y = y;
     n->w = w;
     n->h = h;
 
-    if (n->kind != _RAYUI_VSTACK && n->kind != _RAYUI_HSTACK)
+    if (n->kind != _RAYUI_VSTACK && n->kind != _RAYUI_HSTACK && n->kind != _RAYUI_ZSTACK)
         return;
     if (n->child_count == 0)
         return;
 
-    float inner_x = x + n->padding;
-    float inner_y = y + n->padding;
-    float inner_w = w - n->padding * 2.0f;
-    float inner_h = h - n->padding * 2.0f;
+    float inner_x = x + n->pad_x;
+    float inner_y = y + n->pad_y;
+    float inner_w = w - n->pad_x * 2.0f;
+    float inner_h = h - n->pad_y * 2.0f;
     if (inner_w < 0.0f) inner_w = 0.0f;
     if (inner_h < 0.0f) inner_h = 0.0f;
+
+    if (n->kind == _RAYUI_ZSTACK) {
+        for (int i = 0; i < n->child_count; i++) {
+            int ci = n->children[i];
+            const _RayUINode *ch = &c->nodes[ci];
+            float cw = (ch->fixed_w > 0.0f) ? ch->fixed_w : (ch->flex_w ? inner_w : ch->min_w);
+            float ch_h = (ch->fixed_h > 0.0f) ? ch->fixed_h : (ch->flex_h ? inner_h : ch->min_h);
+            float cx;
+            float cy;
+            if (n->align_x == _RAYUI_ALIGN_START)
+                cx = inner_x;
+            else if (n->align_x == _RAYUI_ALIGN_END)
+                cx = inner_x + inner_w - cw;
+            else
+                cx = inner_x + (inner_w - cw) * 0.5f;
+
+            if (n->align_y == _RAYUI_ALIGN_START)
+                cy = inner_y;
+            else if (n->align_y == _RAYUI_ALIGN_END)
+                cy = inner_y + inner_h - ch_h;
+            else
+                cy = inner_y + (inner_h - ch_h) * 0.5f;
+
+            _rayui_layout(c, ci, cx, cy, cw, ch_h);
+        }
+        return;
+    }
 
     int is_v = (n->kind == _RAYUI_VSTACK);
     float fixed_main = 0.0f;
@@ -308,18 +376,37 @@ static inline void _rayui_layout(_RayUICache *c, int idx,
     }
 }
 
+static inline void _rayui_draw_rect(Rectangle r, Color col, float radius) {
+    if (radius > 0.0f && r.width > 0.0f && r.height > 0.0f) {
+        float min_dim = r.width < r.height ? r.width : r.height;
+        float roundness = (radius * 2.0f) / min_dim;
+        if (roundness > 1.0f)
+            roundness = 1.0f;
+        DrawRectangleRounded(r, roundness, 8, col);
+    } else {
+        DrawRectangleRec(r, col);
+    }
+}
+
 static inline void _rayui_draw_node(const _RayUICache *c, int idx) {
     if (c == NULL || idx < 0 || idx >= c->count)
         return;
     const _RayUINode *n = &c->nodes[idx];
 
     if (n->has_bg) {
-        DrawRectangleRec((Rectangle){ n->x, n->y, n->w, n->h }, n->bg_color);
+        _rayui_draw_rect((Rectangle){ n->x, n->y, n->w, n->h }, n->bg_color, n->corner_radius);
+    }
+
+    if (n->kind == _RAYUI_RECT) {
+        if (!n->has_bg && n->has_color) {
+            _rayui_draw_rect((Rectangle){ n->x, n->y, n->w, n->h }, n->color, n->corner_radius);
+        }
+        return;
     }
 
     if (n->kind == _RAYUI_TEXT) {
-        float tx = n->x + n->padding;
-        float ty = n->y + n->padding;
+        float tx = n->x + n->pad_x;
+        float ty = n->y + n->pad_y;
         DrawText(n->text, (int)tx, (int)ty, n->font_size, n->color);
         return;
     }
@@ -345,8 +432,10 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
     typedef enum {
         RU_VSTACK = 0,
         RU_HSTACK,
+        RU_ZSTACK,
         RU_TEXT,
         RU_SPACER,
+        RU_RECT,
         RU_IF
     } RUKind;
 
@@ -359,7 +448,9 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
         RUM_FRAME,
         RUM_SIZE,
         RUM_BOUNDS,
-        RUM_ALIGNMENT
+        RUM_ALIGNMENT,
+        RUM_OFFSET,
+        RUM_CORNER_RADIUS
     } RUModKind;
 
     typedef struct {
@@ -759,7 +850,12 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
                 a0 = ru_read_paren_arg(p, 0);
             } else if (strcmp(mname, "padding") == 0) {
                 mk = RUM_PADDING;
-                a0 = ru_read_paren_arg(p, 0);
+                a0 = ru_read_paren_arg(p, 1);
+                ru_skip_ws(p);
+                if (p->pos < p->len && p->src[p->pos] == ',') {
+                    p->pos++;
+                    a1 = ru_read_paren_arg(p, 0);
+                }
             } else if (strcmp(mname, "spacing") == 0) {
                 mk = RUM_SPACING;
                 a0 = ru_read_paren_arg(p, 0);
@@ -771,6 +867,17 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
                 a0 = ru_read_paren_arg(p, 0);
             } else if (strcmp(mname, "alignment") == 0) {
                 mk = RUM_ALIGNMENT;
+                a0 = ru_read_paren_arg(p, 0);
+            } else if (strcmp(mname, "offset") == 0) {
+                mk = RUM_OFFSET;
+                a0 = ru_read_paren_arg(p, 1);
+                ru_skip_ws(p);
+                if (p->pos < p->len && p->src[p->pos] == ',') {
+                    p->pos++;
+                    a1 = ru_read_paren_arg(p, 0);
+                }
+            } else if (strcmp(mname, "cornerRadius") == 0) {
+                mk = RUM_CORNER_RADIUS;
                 a0 = ru_read_paren_arg(p, 0);
             } else if (strcmp(mname, "frame") == 0) {
                 mk = RUM_FRAME;
@@ -809,7 +916,7 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
     static RUNode *ru_parse_view(RUParser *p) {
         char *name = ru_read_ident(p);
         if (name == NULL) {
-            ru_set_error(p, "esperado componente ('VStack', 'HStack', 'Text', 'Spacer' ou 'if') em '#RayUI'");
+            ru_set_error(p, "esperado componente ('VStack', 'HStack', 'ZStack', 'Text', 'Spacer', 'Rect' ou 'if') em '#RayUI'");
             return NULL;
         }
 
@@ -906,8 +1013,10 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
         RUKind kind;
         if (strcmp(name, "VStack") == 0)      kind = RU_VSTACK;
         else if (strcmp(name, "HStack") == 0) kind = RU_HSTACK;
+        else if (strcmp(name, "ZStack") == 0) kind = RU_ZSTACK;
         else if (strcmp(name, "Text") == 0)   kind = RU_TEXT;
         else if (strcmp(name, "Spacer") == 0) kind = RU_SPACER;
+        else if (strcmp(name, "Rect") == 0)   kind = RU_RECT;
         else {
             free(name);
             ru_set_error(p, "componente desconhecido em '#RayUI'");
@@ -939,12 +1048,12 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
                 return NULL;
             }
             p->pos++;
-        } else if (kind == RU_SPACER) {
+        } else if (kind == RU_SPACER || kind == RU_RECT) {
             if (p->pos < p->len && p->src[p->pos] == '(') {
                 p->pos++;
                 ru_skip_ws(p);
                 if (p->pos >= p->len || p->src[p->pos] != ')') {
-                    ru_set_error(p, "'Spacer()' não aceita argumentos");
+                    ru_set_error(p, "'Spacer()' / 'Rect()' não aceita argumentos");
                     ru_node_free(n);
                     return NULL;
                 }
@@ -1233,8 +1342,10 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
         int my_idx = (*node_counter)++;
         const char *kstr = "_RAYUI_VSTACK";
         if (n->kind == RU_HSTACK) kstr = "_RAYUI_HSTACK";
+        else if (n->kind == RU_ZSTACK) kstr = "_RAYUI_ZSTACK";
         else if (n->kind == RU_TEXT) kstr = "_RAYUI_TEXT";
         else if (n->kind == RU_SPACER) kstr = "_RAYUI_SPACER";
+        else if (n->kind == RU_RECT) kstr = "_RAYUI_RECT";
 
         int needs_var = (n->kind == RU_TEXT || n->mod_count > 0 || n->child_count > 0);
         if (!codegen_write_indent(cg))
@@ -1305,9 +1416,16 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
                             return 0;
                         break;
                     case RUM_PADDING:
-                        if (!codegen_writef(cg, "_nd->padding = (float)(%s);\n",
-                                            (m->arg0 != NULL && m->arg0[0] != '\0') ? m->arg0 : "10.0f"))
-                            return 0;
+                        if (m->arg1 != NULL && m->arg1[0] != '\0') {
+                            if (!codegen_writef(cg, "_nd->pad_x = (float)(%s); _nd->pad_y = (float)(%s);\n",
+                                                (m->arg0 != NULL && m->arg0[0] != '\0') ? m->arg0 : "0.0f",
+                                                m->arg1))
+                                return 0;
+                        } else {
+                            if (!codegen_writef(cg, "_nd->pad_x = (float)(%s); _nd->pad_y = _nd->pad_x;\n",
+                                                (m->arg0 != NULL && m->arg0[0] != '\0') ? m->arg0 : "10.0f"))
+                                return 0;
+                        }
                         break;
                     case RUM_SPACING:
                         if (!codegen_writef(cg, "_nd->spacing = (float)(%s);\n",
@@ -1332,15 +1450,41 @@ static inline void _rayui_draw_cache(const _RayUICache *c) {
                             !codegen_write(cg, ";\n"))
                             return 0;
                         break;
+                    case RUM_OFFSET:
+                        if (!codegen_writef(cg, "_nd->offset_x = (float)(%s); _nd->offset_y = (float)(%s);\n",
+                                            (m->arg0 != NULL && m->arg0[0] != '\0') ? m->arg0 : "0.0f",
+                                            (m->arg1 != NULL && m->arg1[0] != '\0') ? m->arg1 : "0.0f"))
+                            return 0;
+                        break;
+                    case RUM_CORNER_RADIUS:
+                        if (!codegen_writef(cg, "_nd->corner_radius = (float)(%s);\n",
+                                            (m->arg0 != NULL && m->arg0[0] != '\0') ? m->arg0 : "0.0f"))
+                            return 0;
+                        break;
                     case RUM_ALIGNMENT: {
                         const char *al = "_RAYUI_ALIGN_CENTER";
+                        const char *ax = "_RAYUI_ALIGN_CENTER";
+                        const char *ay = "_RAYUI_ALIGN_CENTER";
                         if (m->arg0 != NULL) {
-                            if (strcmp(m->arg0, ".leading") == 0 || strcmp(m->arg0, ".top") == 0)
-                                al = "_RAYUI_ALIGN_START";
-                            else if (strcmp(m->arg0, ".trailing") == 0 || strcmp(m->arg0, ".bottom") == 0)
-                                al = "_RAYUI_ALIGN_END";
+                            if (strcmp(m->arg0, ".leading") == 0) {
+                                al = "_RAYUI_ALIGN_START"; ax = "_RAYUI_ALIGN_START"; ay = "_RAYUI_ALIGN_CENTER";
+                            } else if (strcmp(m->arg0, ".trailing") == 0) {
+                                al = "_RAYUI_ALIGN_END"; ax = "_RAYUI_ALIGN_END"; ay = "_RAYUI_ALIGN_CENTER";
+                            } else if (strcmp(m->arg0, ".top") == 0) {
+                                al = "_RAYUI_ALIGN_START"; ax = "_RAYUI_ALIGN_CENTER"; ay = "_RAYUI_ALIGN_START";
+                            } else if (strcmp(m->arg0, ".bottom") == 0) {
+                                al = "_RAYUI_ALIGN_END"; ax = "_RAYUI_ALIGN_CENTER"; ay = "_RAYUI_ALIGN_END";
+                            } else if (strcmp(m->arg0, ".topLeading") == 0) {
+                                al = "_RAYUI_ALIGN_START"; ax = "_RAYUI_ALIGN_START"; ay = "_RAYUI_ALIGN_START";
+                            } else if (strcmp(m->arg0, ".topTrailing") == 0) {
+                                al = "_RAYUI_ALIGN_END"; ax = "_RAYUI_ALIGN_END"; ay = "_RAYUI_ALIGN_START";
+                            } else if (strcmp(m->arg0, ".bottomLeading") == 0) {
+                                al = "_RAYUI_ALIGN_START"; ax = "_RAYUI_ALIGN_START"; ay = "_RAYUI_ALIGN_END";
+                            } else if (strcmp(m->arg0, ".bottomTrailing") == 0) {
+                                al = "_RAYUI_ALIGN_END"; ax = "_RAYUI_ALIGN_END"; ay = "_RAYUI_ALIGN_END";
+                            }
                         }
-                        if (!codegen_writef(cg, "_nd->align = %s;\n", al))
+                        if (!codegen_writef(cg, "_nd->align = %s; _nd->align_x = %s; _nd->align_y = %s;\n", al, ax, ay))
                             return 0;
                         break;
                     }
