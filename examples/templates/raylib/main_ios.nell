@@ -1,0 +1,34 @@
+import "C"
+import "raylib"
+import "game.nell"
+
+// Wrapper no módulo raiz (nome C sem prefixo) usado pelo dispatch abaixo.
+func ios_audio_worker() {
+    game_load_audio()
+}
+
+#C {
+#include <dispatch/dispatch.h>
+static void _ios_audio_dispatch(void *ctx) {
+    (void)ctx;
+    ios_audio_worker();
+}
+}
+
+func ios_ready() {
+    #C { ChangeDirectory(GetApplicationDirectory()); }
+    set_config_flags(.FULLSCREEN_MODE)
+    init_window(0, 0, "NellGame")
+    game_ready()
+    // Áudio fora da main thread: evita deadlock do AudioToolbox no iOS.
+    #C { dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), NULL, _ios_audio_dispatch); }
+}
+
+func ios_update(view_size_changed: bool) {
+    game_update(view_size_changed)
+}
+
+func ios_destroy() {
+    game_destroy()
+    close_window()
+}

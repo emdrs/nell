@@ -1,0 +1,15 @@
+import "raylib"
+import "game.nell"
+
+func main() -> int {
+    set_config_flags(.WINDOW_RESIZABLE)
+    init_window(800, 450, "NellGame")
+    game_load_audio()
+    game_ready()
+    while !window_should_close() {
+        game_update(is_window_resized())
+    }
+    game_destroy()
+    close_window()
+    return 0
+}

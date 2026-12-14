@@ -1,0 +1,91 @@
+import "C"
+import "raylib"
+
+#C {
+#include <stdatomic.h>
+static atomic_bool _game_audio_ready = 0;
+}
+
+let TITLE := "Nell + raylib"
+let TITLE_SIZE := 40
+let BALL_RADIUS := 24.0
+
+var screen_w: int = 0
+var screen_h: int = 0
+var ball_pos: Vector2
+var ball_vel: Vector2
+var pointer_pos: Vector2
+var has_pointer: bool = false
+// var hit_sound: Sound
+
+func audio_ready() -> bool {
+    #C { return atomic_load(&_game_audio_ready); }
+}
+
+// Chamado uma vez (desktop: direto; iOS: em background). Carregue sons aqui.
+func game_load_audio() {
+    init_audio_device()
+    // hit_sound = load_sound("assets/hit.wav")
+    #C { atomic_store(&_game_audio_ready, 1); }
+}
+
+func update_layout() {
+    screen_w = get_screen_width()
+    screen_h = get_screen_height()
+    let max_x := (float)screen_w - BALL_RADIUS
+    let max_y := (float)screen_h - BALL_RADIUS
+    if ball_pos.x > max_x { ball_pos.x = max_x }
+    if ball_pos.y > max_y { ball_pos.y = max_y }
+    if ball_pos.x < BALL_RADIUS { ball_pos.x = BALL_RADIUS }
+    if ball_pos.y < BALL_RADIUS { ball_pos.y = BALL_RADIUS }
+}
+
+func game_ready() {
+    set_target_fps(60)
+    update_layout()
+    ball_pos = Vector2((float)screen_w / 2.0, (float)screen_h / 2.0)
+    ball_vel = Vector2(220.0, 160.0)
+}
+
+func game_update(view_size_changed: bool) {
+    if view_size_changed || screen_w == 0 || screen_h == 0 { update_layout() }
+
+    // Entrada: toque (iOS) ou mouse (desktop)
+    has_pointer = false
+    if get_touch_point_count() > 0 {
+        pointer_pos = get_touch_position(0)
+        has_pointer = true
+    } else if is_mouse_button_down(.LEFT) {
+        pointer_pos = get_mouse_position()
+        has_pointer = true
+    }
+
+    // Física simples
+    let dt := get_frame_time()
+    ball_pos += ball_vel * dt
+    if ball_pos.x < BALL_RADIUS || ball_pos.x > (float)screen_w - BALL_RADIUS {
+        ball_vel.x = -ball_vel.x
+        // if audio_ready() { play_sound(hit_sound) }
+    }
+    if ball_pos.y < BALL_RADIUS || ball_pos.y > (float)screen_h - BALL_RADIUS {
+        ball_vel.y = -ball_vel.y
+    }
+    update_layout()
+
+    let title_w := measure_text(TITLE, TITLE_SIZE)
+
+    begin_drawing()
+        clear_background(.RAYWHITE)
+        if has_pointer { draw_circle(pointer_pos, 40.0, .SKYBLUE) }
+        draw_circle(ball_pos, BALL_RADIUS, .MAROON)
+        draw_text(TITLE, (screen_w - title_w) / 2, (screen_h - TITLE_SIZE) / 2, TITLE_SIZE, .DARKGRAY)
+        draw_fps(20, 60)
+    end_drawing()
+}
+
+func game_destroy() {
+    if audio_ready() {
+        // unload_sound(hit_sound)
+        close_audio_device()
+    }
+}

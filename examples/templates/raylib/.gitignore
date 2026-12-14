@@ -1,0 +1,6 @@
+Frameworks/
+Generated/
+build/
+*.out
+xcuserdata/
+DerivedData/
