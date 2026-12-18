@@ -1,0 +1,35 @@
+func sobre(x: int) -> int {
+    return x
+}
+
+func sobre(x: float) -> int {
+    return 0
+}
+
+func alvo(x: int) -> int {
+    return x
+}
+
+func usa_array() -> (int) -> int[2] {
+    return alvo
+}
+
+func usa_void() -> (void) -> int {
+    return alvo
+}
+
+struct Caixa {
+    fn: (int) -> int
+}
+
+func main() -> int {
+    var sobrec: (int) -> int = sobre
+    var errado: (float) -> int = alvo
+    var f: (int) -> int = alvo
+    var a := f(1, 2)
+    var ptr: int* = 0
+    var b := f(ptr)
+    var caixa := Caixa(alvo)
+    var c := caixa.fn(1, 2)
+    return a + b + c
+}

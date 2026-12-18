@@ -1,6 +1,8 @@
 #include "codegen.h"
+#include "sema.h"
 
 #include <stdarg.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -393,6 +395,24 @@ static int emit_type_mangled_buf(Codegen *cg, CodegenBuffer *buf,
         case SEMA_TYPE_CALLBACK:
             if (!buf_append(cg, buf, "callback")) return 0;
             break;
+        case SEMA_TYPE_FUNCTION: {
+            if (type.func_sig == NULL)
+                return 0;
+            if (!buf_append(cg, buf, "fn"))
+                return 0;
+            size_t n = sema_func_type_param_count(type);
+            for (size_t i = 0; i < n; i++) {
+                SemaType pt = sema_func_type_param(type, i);
+                if (!buf_append_char(cg, buf, '_') ||
+                    !emit_type_mangled_buf(cg, buf, pt))
+                    return 0;
+            }
+            if (!buf_append(cg, buf, "_ret_") ||
+                !emit_type_mangled_buf(cg, buf,
+                                       sema_func_type_return(type)))
+                return 0;
+            break;
+        }
         case SEMA_TYPE_NAMED: {
             const char *c_prefix = NULL;
             if (type.name.text == NULL || type.name.length == 0)
@@ -493,7 +513,8 @@ static int emit_token(Codegen *cg, Token token) {
     return emit_token_buf(cg, &cg->body, token);
 }
 
-static int emit_type_base_buf(Codegen *cg, CodegenBuffer *buf, SemaType type) {
+static int emit_type_specifier_buf(Codegen *cg, CodegenBuffer *buf,
+                                   SemaType type) {
     if (cg == NULL || buf == NULL)
         return 0;
 
@@ -580,41 +601,128 @@ static int emit_type_base_buf(Codegen *cg, CodegenBuffer *buf, SemaType type) {
                 return 0;
             break;
         }
+        case SEMA_TYPE_FUNCTION:
         case SEMA_TYPE_UNRESOLVED:
         case SEMA_TYPE_ERROR:
         default:
             return 0;
     }
-
-    if (type.pointer_level > 0) {
-        if (!buf_append_char(cg, buf, ' '))
-            return 0;
-        for (unsigned int i = 0; i < type.pointer_level; i++) {
-            if (!buf_append_char(cg, buf, '*'))
-                return 0;
-        }
-    }
-
     return 1;
 }
 
-static int emit_array_suffix_buf(Codegen *cg, CodegenBuffer *buf,
-                                 SemaType type) {
-    if (cg == NULL || buf == NULL)
-        return 0;
-    if (type.array_size == 0)
-        return 1;
+static int emit_c_decl_buf(Codegen *cg, CodegenBuffer *out, SemaType type,
+                           const CodegenBuffer *inner);
 
-    char suffix[32];
-    int len = snprintf(suffix, sizeof suffix, "[%zu]", type.array_size);
-    if (len < 0)
+static int emit_c_decl_buf(Codegen *cg, CodegenBuffer *out, SemaType type,
+                           const CodegenBuffer *inner) {
+    if (cg == NULL || out == NULL)
         return 0;
-    return buf_append_n(cg, buf, suffix, (size_t)len);
+
+    if (type.kind == SEMA_TYPE_FUNCTION) {
+        if (type.array_size != 0 || type.func_sig == NULL)
+            return 0;
+        if (type.pointer_level == UINT_MAX)
+            return 0;
+
+        CodegenBuffer wrapped;
+        buf_init(&wrapped);
+        int ok = buf_append_char(cg, &wrapped, '(');
+        for (unsigned int i = 0;
+             ok && i < type.pointer_level + 1; i++)
+            ok = buf_append_char(cg, &wrapped, '*');
+        if (ok && inner != NULL && inner->size > 0)
+            ok = buf_append_n(cg, &wrapped, inner->data, inner->size);
+        if (ok)
+            ok = buf_append_char(cg, &wrapped, ')') &&
+                 buf_append_char(cg, &wrapped, '(');
+        if (ok) {
+            size_t n = sema_func_type_param_count(type);
+            if (n == 0) {
+                ok = buf_append(cg, &wrapped, "void");
+            } else {
+                CodegenBuffer empty;
+                buf_init(&empty);
+                for (size_t i = 0; i < n && ok; i++) {
+                    if (i > 0)
+                        ok = buf_append(cg, &wrapped, ", ");
+                    if (ok) {
+                        SemaType pt = sema_func_type_param(type, i);
+                        ok = emit_c_decl_buf(cg, &wrapped, pt, &empty);
+                    }
+                }
+                buf_clear(&empty);
+            }
+        }
+        if (ok)
+            ok = buf_append_char(cg, &wrapped, ')');
+        if (ok) {
+            SemaType ret = sema_func_type_return(type);
+            ok = emit_c_decl_buf(cg, out, ret, &wrapped);
+        }
+        buf_clear(&wrapped);
+        return ok;
+    }
+
+    if (!emit_type_specifier_buf(cg, out, type))
+        return 0;
+    if (type.pointer_level > 0) {
+        if (!buf_append_char(cg, out, ' '))
+            return 0;
+        for (unsigned int i = 0; i < type.pointer_level; i++) {
+            if (!buf_append_char(cg, out, '*'))
+                return 0;
+        }
+    }
+    if (inner != NULL && inner->size > 0) {
+        if (type.pointer_level == 0 &&
+            !buf_append_char(cg, out, ' '))
+            return 0;
+        if (!buf_append_n(cg, out, inner->data, inner->size))
+            return 0;
+    }
+    if (type.array_size > 0) {
+        char suffix[32];
+        int len = snprintf(suffix, sizeof suffix, "[%zu]",
+                           type.array_size);
+        if (len < 0 ||
+            !buf_append_n(cg, out, suffix, (size_t)len))
+            return 0;
+    }
+    return 1;
 }
 
 static int emit_type_buf(Codegen *cg, CodegenBuffer *buf, SemaType type) {
-    return emit_type_base_buf(cg, buf, type) &&
-           emit_array_suffix_buf(cg, buf, type);
+    CodegenBuffer empty;
+    buf_init(&empty);
+    int ok = emit_c_decl_buf(cg, buf, type, &empty);
+    buf_clear(&empty);
+    return ok;
+}
+
+static int emit_named_decl_buf(Codegen *cg, CodegenBuffer *out, SemaType type,
+                               int is_const, int use_var,
+                               const ASTNode *var, Token name,
+                               const char *c_prefix) {
+    int leading_const = is_const && type.kind != SEMA_TYPE_FUNCTION &&
+                        type.pointer_level == 0;
+    if (leading_const && !buf_append(cg, out, "const "))
+        return 0;
+
+    CodegenBuffer inner;
+    buf_init(&inner);
+    int ok = 1;
+    if (is_const && !leading_const)
+        ok = buf_append(cg, &inner, "const ");
+    if (ok) {
+        if (use_var)
+            ok = emit_var_c_name_buf(cg, &inner, var);
+        else
+            ok = emit_prefixed_token_buf(cg, &inner, c_prefix, name);
+    }
+    if (ok)
+        ok = emit_c_decl_buf(cg, out, type, &inner);
+    buf_clear(&inner);
+    return ok;
 }
 
 int codegen_emit_type(Codegen *cg, SemaType type) {
@@ -639,38 +747,52 @@ static int emit_func_signature_buf(Codegen *cg, CodegenBuffer *buf,
         return 0;
     }
 
-    if (!emit_type_buf(cg, buf, ret))
+    CodegenBuffer decl;
+    buf_init(&decl);
+    if (!emit_func_c_name_buf(cg, &decl, node) ||
+        !buf_append_char(cg, &decl, '(')) {
+        buf_clear(&decl);
         return 0;
-    if (ret.pointer_level == 0 && !buf_append_char(cg, buf, ' '))
-        return 0;
+    }
 
-    const ASTNode *owner = node->as.func_decl.owner_struct;
-    if (!emit_func_c_name_buf(cg, buf, node))
-        return 0;
-    if (!buf_append_char(cg, buf, '('))
-        return 0;
-
+    int ok = 1;
     size_t c_params = 0;
+    const ASTNode *owner = node->as.func_decl.owner_struct;
     if (owner != NULL && owner->kind == AST_STRUCT) {
-        if ((!node->as.func_decl.is_mutating && !buf_append(cg, buf, "const ")) ||
-            !emit_prefixed_token_buf(cg, buf, owner->as.struct_decl.c_prefix,
-                                     owner->as.struct_decl.name) ||
-            !buf_append(cg, buf, " *self"))
+        if (!node->as.func_decl.is_mutating &&
+            !buf_append(cg, &decl, "const "))
+            ok = 0;
+        if (ok && !emit_prefixed_token_buf(cg, &decl,
+                                           owner->as.struct_decl.c_prefix,
+                                           owner->as.struct_decl.name))
+            ok = 0;
+        if (ok && !buf_append(cg, &decl, " *self"))
+            ok = 0;
+        if (!ok) {
+            buf_clear(&decl);
             return 0;
+        }
         c_params++;
     }
 
     const ASTList *params = node->as.func_decl.params;
     if ((params == NULL || params->size == 0) && c_params == 0) {
-        if (!buf_append(cg, buf, "void"))
+        if (!buf_append(cg, &decl, "void")) {
+            buf_clear(&decl);
             return 0;
+        }
     } else if (params != NULL) {
-        for (size_t i = 0; i < params->size; i++) {
+        for (size_t i = 0; i < params->size && ok; i++) {
             const ASTNode *param = params->items[i];
-            if (c_params > 0 && !buf_append(cg, buf, ", "))
-                return 0;
-            if (param == NULL || param->kind != AST_PARAM)
-                return 0;
+            if (c_params > 0 &&
+                !buf_append(cg, &decl, ", ")) {
+                ok = 0;
+                break;
+            }
+            if (param == NULL || param->kind != AST_PARAM) {
+                ok = 0;
+                break;
+            }
             SemaType ptype = param->resolved_type;
             if (ptype.kind == SEMA_TYPE_UNRESOLVED ||
                 ptype.kind == SEMA_TYPE_ERROR) {
@@ -680,21 +802,25 @@ static int emit_func_signature_buf(Codegen *cg, CodegenBuffer *buf,
                                      param->as.param.name.text != NULL
                                          ? param->as.param.name.text
                                          : "");
-                return 0;
+                ok = 0;
+                break;
             }
-            if (!emit_type_base_buf(cg, buf, ptype))
-                return 0;
-            if (ptype.pointer_level == 0 && !buf_append_char(cg, buf, ' '))
-                return 0;
-            if (!emit_token_buf(cg, buf, param->as.param.name))
-                return 0;
-            if (!emit_array_suffix_buf(cg, buf, ptype))
-                return 0;
+            CodegenBuffer pname;
+            buf_init(&pname);
+            if (!emit_token_buf(cg, &pname, param->as.param.name) ||
+                !emit_c_decl_buf(cg, &decl, ptype, &pname))
+                ok = 0;
+            buf_clear(&pname);
             c_params++;
         }
     }
 
-    return buf_append_char(cg, buf, ')');
+    if (ok && !buf_append_char(cg, &decl, ')'))
+        ok = 0;
+    if (ok)
+        ok = emit_c_decl_buf(cg, buf, ret, &decl);
+    buf_clear(&decl);
+    return ok;
 }
 
 static int struct_has_any_default(const ASTNode *st, unsigned int depth) {
@@ -920,6 +1046,8 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
             if (node->as.literal.value.kind == TOKEN_KW_TRUE ||
                 node->as.literal.value.kind == TOKEN_KW_FALSE)
                 cg->needs_stdbool = 1;
+            if (node->as.literal.value.kind == TOKEN_KW_NULL)
+                cg->needs_stddef = 1;
             return emit_token(cg, node->as.literal.value);
 
         case AST_IDENTIFIER: {
@@ -1029,10 +1157,16 @@ int codegen_emit_expression(Codegen *cg, const ASTNode *node) {
                     return 0;
                 c_emitted = 1;
             } else {
-                if (!codegen_emit_expression(cg, callee))
-                    return 0;
-                if (!buf_append_char(cg, &cg->body, '('))
-                    return 0;
+                if (fn == NULL) {
+                    if (!buf_append_char(cg, &cg->body, '(') ||
+                        !codegen_emit_expression(cg, callee) ||
+                        !codegen_write(cg, ")("))
+                        return 0;
+                } else {
+                    if (!codegen_emit_expression(cg, callee) ||
+                        !buf_append_char(cg, &cg->body, '('))
+                        return 0;
+                }
             }
 
             const ASTList *args = node->as.call.args;
@@ -1538,11 +1672,8 @@ static int emit_struct(Codegen *cg, const ASTNode *node) {
                     return 0;
                 }
                 if (!codegen_write_indent(cg) ||
-                    !emit_type_base_buf(cg, &cg->body, ftype) ||
-                    (ftype.pointer_level == 0 &&
-                     !buf_append_char(cg, &cg->body, ' ')) ||
-                    !emit_token(cg, field->as.field.name) ||
-                    !emit_array_suffix_buf(cg, &cg->body, ftype) ||
+                    !emit_named_decl_buf(cg, &cg->body, ftype, 0, 0, NULL,
+                                         field->as.field.name, NULL) ||
                     !codegen_write(cg, ";\n")) {
                     cg->indent--;
                     return 0;
@@ -1569,18 +1700,8 @@ static int emit_struct(Codegen *cg, const ASTNode *node) {
 
             if (!codegen_write_indent(cg))
                 return 0;
-            if (ctype.pointer_level == 0 && !codegen_write(cg, "const "))
-                return 0;
-            if (!emit_type_base_buf(cg, &cg->body, ctype))
-                return 0;
-            if (ctype.pointer_level == 0 &&
-                !buf_append_char(cg, &cg->body, ' '))
-                return 0;
-            if (ctype.pointer_level > 0 && !codegen_write(cg, "const "))
-                return 0;
-            if (!emit_var_c_name_buf(cg, &cg->body, c))
-                return 0;
-            if (!emit_array_suffix_buf(cg, &cg->body, ctype))
+            if (!emit_named_decl_buf(cg, &cg->body, ctype, 1, 1, c,
+                                     c->as.variable.name, NULL))
                 return 0;
 
             const ASTNode *init = c->as.variable.initializer;
@@ -1661,26 +1782,15 @@ int codegen_emit_statement(Codegen *cg, const ASTNode *node) {
 
             if (!codegen_write_indent(cg))
                 return 0;
-            if (node->as.variable.is_const && type.pointer_level == 0 &&
-                !codegen_write(cg, "const "))
-                return 0;
-            if (!emit_type_base_buf(cg, &cg->body, type)) {
+            if (!emit_named_decl_buf(cg, &cg->body, type,
+                                     node->as.variable.is_const, 0, NULL,
+                                     name, node->as.variable.c_prefix)) {
                 if (!cg->oom) {
                     codegen_report_error(cg, node->span,
                                          "tipo inválido na geração de código");
                 }
                 return 0;
             }
-            if (type.pointer_level == 0 && !buf_append_char(cg, &cg->body, ' '))
-                return 0;
-            if (node->as.variable.is_const && type.pointer_level > 0 &&
-                !codegen_write(cg, "const "))
-                return 0;
-            if (!emit_prefixed_token_buf(cg, &cg->body,
-                                         node->as.variable.c_prefix, name))
-                return 0;
-            if (!emit_array_suffix_buf(cg, &cg->body, type))
-                return 0;
 
             if (node->as.variable.initializer != NULL) {
                 if (!codegen_write(cg, " = "))
@@ -1806,6 +1916,18 @@ static int emit_forward_typedef_if_named(Codegen *cg, SemaType t,
                                          const ASTNode **emitted,
                                          size_t *emitted_count,
                                          size_t max_emitted) {
+    if (t.kind == SEMA_TYPE_FUNCTION) {
+        size_t n = sema_func_type_param_count(t);
+        for (size_t i = 0; i < n; i++) {
+            if (!emit_forward_typedef_if_named(
+                    cg, sema_func_type_param(t, i), emitted,
+                    emitted_count, max_emitted))
+                return 0;
+        }
+        return emit_forward_typedef_if_named(
+            cg, sema_func_type_return(t), emitted, emitted_count,
+            max_emitted);
+    }
     if (t.kind != SEMA_TYPE_NAMED || t.struct_decl == NULL ||
         t.struct_decl->kind != AST_STRUCT)
         return 1;

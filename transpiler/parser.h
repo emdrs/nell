@@ -68,7 +68,8 @@ typedef enum {
     SEMA_TYPE_DOUBLE,
     SEMA_TYPE_NAMED,
     SEMA_TYPE_ENUM,
-    SEMA_TYPE_CALLBACK
+    SEMA_TYPE_CALLBACK,
+    SEMA_TYPE_FUNCTION
 } SemaTypeKind;
 
 typedef struct sema_type {
@@ -78,6 +79,8 @@ typedef struct sema_type {
     struct ast_node *enum_decl;   /* AST_ENUM canônico para SEMA_TYPE_ENUM */
     unsigned int pointer_level;
     size_t array_size;
+    /* SEMA_TYPE_FUNCTION: AST_TYPE (is_function) ou AST_FUNC não pertencente */
+    const struct ast_node *func_sig;
 } SemaType;
 
 struct ast_node {
@@ -142,6 +145,9 @@ struct ast_node {
             unsigned int pointer_level;
             struct ast_node *array_size_expr;
             int is_unsized_array;
+            int is_function;                /* tipo ponteiro de função */
+            ASTList *fn_params;             /* lista de AST_TYPE */
+            struct ast_node *fn_return;     /* AST_TYPE */
         } type;
         struct {
             Token name;

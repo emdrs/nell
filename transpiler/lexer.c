@@ -24,6 +24,7 @@ static const Keyword keywords[] = {
     { "as",        TOKEN_KW_AS },
     { "true",      TOKEN_KW_TRUE },
     { "false",     TOKEN_KW_FALSE },
+    { "NULL",      TOKEN_KW_NULL },
     { "sizeof",    TOKEN_KW_SIZEOF },
     { "alloc",     TOKEN_KW_ALLOC },
     { "new",       TOKEN_KW_NEW },
@@ -350,6 +351,7 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_KW_AS:         return "KW_AS";
         case TOKEN_KW_TRUE:       return "KW_TRUE";
         case TOKEN_KW_FALSE:      return "KW_FALSE";
+        case TOKEN_KW_NULL:       return "KW_NULL";
         case TOKEN_KW_SIZEOF:     return "KW_SIZEOF";
         case TOKEN_KW_ALLOC:      return "KW_ALLOC";
         case TOKEN_KW_NEW:        return "KW_NEW";

@@ -194,6 +194,10 @@ void ast_node_clear(ASTNode *node) {
         case AST_TYPE:
             ast_node_destroy(node->as.type.array_size_expr);
             node->as.type.array_size_expr = NULL;
+            ast_list_destroy(node->as.type.fn_params);
+            node->as.type.fn_params = NULL;
+            ast_node_destroy(node->as.type.fn_return);
+            node->as.type.fn_return = NULL;
             break;
         case AST_LITERAL:
         case AST_IDENTIFIER:
@@ -260,6 +264,7 @@ static void print_sema_type(SemaType type) {
         case SEMA_TYPE_FLOAT:    fputs("float", stdout);  break;
         case SEMA_TYPE_DOUBLE:   fputs("double", stdout); break;
         case SEMA_TYPE_CALLBACK: fputs("NellCallbackFn", stdout); break;
+        case SEMA_TYPE_FUNCTION: fputs("fn", stdout); break;
         case SEMA_TYPE_NAMED:
         case SEMA_TYPE_ENUM:
             if (type.name.text != NULL && type.name.length > 0)
@@ -388,6 +393,8 @@ void ast_node_show(const ASTNode *node, size_t depth) {
         fputc(']', stdout);
     } else if (node->kind == AST_CALL && node->as.call.is_new) {
         fputs(" [new]", stdout);
+    } else if (node->kind == AST_TYPE && node->as.type.is_function) {
+        fputs(" [fn]", stdout);
     } else if (node->kind == AST_CUSTOM || node->kind >= AST_USER_BASE) {
         if (node->as.custom.block != NULL && node->as.custom.block->name != NULL)
             printf(" [#%s]", node->as.custom.block->name);
@@ -502,6 +509,8 @@ void ast_node_show(const ASTNode *node, size_t depth) {
             break;
         case AST_TYPE:
             ast_node_show(node->as.type.array_size_expr, depth + 1);
+            ast_list_show(node->as.type.fn_params, depth + 1);
+            ast_node_show(node->as.type.fn_return, depth + 1);
             break;
         case AST_INDEX:
             ast_node_show(node->as.index_expr.object, depth + 1);
@@ -835,9 +844,76 @@ static int parse_qualified_name(Parser *parser, const char *first_msg,
     return 1;
 }
 
+static ASTNode *parse_function_type(Parser *parser) {
+    const Token *lparen = parser_expect(parser, TOKEN_LPAREN,
+                                        "esperado '(' no tipo função");
+    if (lparen == NULL)
+        return NULL;
+    SourceSpan start_span = span_from_token(lparen);
+
+    ASTList *params = malloc(sizeof *params);
+    if (params == NULL)
+        return NULL;
+    ast_list_init(params);
+
+    parser->group_depth++;
+    const Token *next = parser_peek(parser);
+    if (next != NULL && next->kind != TOKEN_RPAREN) {
+        for (;;) {
+            ASTNode *param = parse_type(parser);
+            if (param == NULL || !ast_list_push(params, param)) {
+                ast_node_destroy(param);
+                ast_list_destroy(params);
+                parser->group_depth--;
+                return NULL;
+            }
+            if (!parser_match(parser, TOKEN_COMMA))
+                break;
+        }
+    }
+    const Token *rparen = parser_expect(
+        parser, TOKEN_RPAREN,
+        "esperado ')' após os parâmetros do tipo função");
+    parser->group_depth--;
+    if (rparen == NULL) {
+        ast_list_destroy(params);
+        return NULL;
+    }
+
+    if (!parser_match(parser, TOKEN_ARROW)) {
+        parser_report_error(parser, parser_peek(parser),
+                            "tipo função exige tipo de retorno explícito com '->'");
+        ast_list_destroy(params);
+        return NULL;
+    }
+
+    ASTNode *ret = parse_type(parser);
+    if (ret == NULL) {
+        ast_list_destroy(params);
+        return NULL;
+    }
+
+    ASTNode *type = new_ast_node(AST_TYPE, span_merge(start_span, ret->span));
+    if (type == NULL) {
+        ast_node_destroy(ret);
+        ast_list_destroy(params);
+        return NULL;
+    }
+    type->as.type.is_function = 1;
+    type->as.type.fn_params = params;
+    type->as.type.fn_return = ret;
+    return type;
+}
+
 ASTNode *parse_type(Parser *parser) {
     if (parser == NULL)
         return NULL;
+
+    {
+        const Token *first = parser_peek(parser);
+        if (first != NULL && first->kind == TOKEN_LPAREN)
+            return parse_function_type(parser);
+    }
 
     Token ns = {0};
     Token name = {0};
@@ -2536,6 +2612,7 @@ static int is_cast_ahead(const Parser *parser) {
         after->kind == TOKEN_STRING ||
         after->kind == TOKEN_KW_TRUE ||
         after->kind == TOKEN_KW_FALSE ||
+        after->kind == TOKEN_KW_NULL ||
         after->kind == TOKEN_KW_SIZEOF ||
         after->kind == TOKEN_KW_ALLOC ||
         after->kind == TOKEN_KW_NEW ||
@@ -2559,6 +2636,7 @@ static int is_cast_ahead(const Parser *parser) {
            after->kind == TOKEN_STRING ||
            after->kind == TOKEN_KW_TRUE ||
            after->kind == TOKEN_KW_FALSE ||
+           after->kind == TOKEN_KW_NULL ||
            after->kind == TOKEN_KW_SIZEOF ||
            after->kind == TOKEN_KW_ALLOC ||
            after->kind == TOKEN_KW_NEW ||
@@ -2608,7 +2686,31 @@ static ASTNode *parse_cast(Parser *parser) {
 
 static int is_sizeof_type_ahead(const Parser *parser) {
     const Token *t0 = parser_peek_offset(parser, 0);
-    if (t0 == NULL || t0->kind != TOKEN_IDENTIFIER)
+    if (t0 == NULL)
+        return 0;
+    if (t0->kind == TOKEN_LPAREN) {
+        size_t offset = 0;
+        size_t depth = 0;
+        for (;;) {
+            const Token *tok = parser_peek_offset(parser, offset);
+            if (tok == NULL || tok->kind == TOKEN_EOF)
+                return 0;
+            if (tok->kind == TOKEN_LPAREN)
+                depth++;
+            else if (tok->kind == TOKEN_RPAREN) {
+                if (depth > 0)
+                    depth--;
+                if (depth == 0) {
+                    offset++;
+                    break;
+                }
+            }
+            offset++;
+        }
+        const Token *after = parser_peek_offset(parser, offset);
+        return after != NULL && after->kind == TOKEN_ARROW;
+    }
+    if (t0->kind != TOKEN_IDENTIFIER)
         return 0;
 
     size_t offset = 1;
@@ -3006,7 +3108,7 @@ static ASTNode *parse_prefix(Parser *parser) {
 
     if (token->kind == TOKEN_INT || token->kind == TOKEN_FLOAT ||
         token->kind == TOKEN_STRING || token->kind == TOKEN_KW_TRUE ||
-        token->kind == TOKEN_KW_FALSE) {
+        token->kind == TOKEN_KW_FALSE || token->kind == TOKEN_KW_NULL) {
         const Token *lit_tok = parser_advance(parser);
         ASTNode *literal = new_ast_node(AST_LITERAL, span_from_token(lit_tok));
         if (literal == NULL)

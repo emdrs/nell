@@ -1,0 +1,46 @@
+func dobro(x: int) -> int {
+    return x * 2
+}
+
+func anula() -> (int) -> int {
+    return NULL
+}
+
+func usa(f: (int) -> int, p: int*) -> int {
+    if f == NULL || p == NULL {
+        return 0
+    }
+    return f(*p)
+}
+
+func main() -> int {
+    var p: int* = NULL
+    var vp: void* = NULL
+    var f: (int) -> int = NULL
+    if p != NULL || vp != NULL || f != NULL {
+        return 1
+    }
+    if NULL == p {
+    } else {
+        return 2
+    }
+    var x := 4
+    p = &x
+    f = dobro
+    if usa(f, p) != 8 {
+        return 3
+    }
+    if usa(NULL, NULL) != 0 {
+        return 4
+    }
+    f = anula()
+    if f != NULL {
+        return 5
+    }
+    var ponteiro: (int) -> int = dobro
+    ponteiro = NULL
+    if ponteiro == NULL {
+        return 0
+    }
+    return 6
+}

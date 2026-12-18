@@ -80,7 +80,9 @@ static int type_is_numeric(SemaType type) {
 }
 
 static int type_is_scalar(SemaType type) {
-    return type_is_numeric(type) || type_is_bool(type) || type_is_pointer(type);
+    return type_is_numeric(type) || type_is_bool(type) || type_is_pointer(type) ||
+           (type.kind == SEMA_TYPE_FUNCTION && type.array_size == 0 &&
+            type.pointer_level == 0);
 }
 
 static int type_is_enum(SemaType type) {
@@ -101,10 +103,107 @@ static int token_matches_cstr(const Token *token, const char *text) {
     return token->length == len && memcmp(token->text, text, len) == 0;
 }
 
+static int type_equals(SemaType a, SemaType b);
+
+static size_t func_sig_param_count(const ASTNode *sig) {
+    if (sig == NULL)
+        return 0;
+    if (sig->kind == AST_TYPE)
+        return sig->as.type.fn_params != NULL ? sig->as.type.fn_params->size : 0;
+    if (sig->kind == AST_FUNC)
+        return sig->as.func_decl.params != NULL
+            ? sig->as.func_decl.params->size
+            : 0;
+    return 0;
+}
+
+static SemaType func_sig_param_type(const ASTNode *sig, size_t i) {
+    const ASTList *list = NULL;
+    if (sig != NULL && sig->kind == AST_TYPE)
+        list = sig->as.type.fn_params;
+    else if (sig != NULL && sig->kind == AST_FUNC)
+        list = sig->as.func_decl.params;
+    if (list == NULL || i >= list->size || list->items[i] == NULL)
+        return sema_type_error();
+    return list->items[i]->resolved_type;
+}
+
+static SemaType func_sig_return(const ASTNode *sig) {
+    if (sig != NULL && sig->kind == AST_TYPE && sig->as.type.fn_return != NULL)
+        return sig->as.type.fn_return->resolved_type;
+    if (sig != NULL && sig->kind == AST_FUNC)
+        return sig->as.func_decl.resolved_return_type;
+    return sema_type_error();
+}
+
+static size_t hash_token(const Token *token);
+
+static SemaType type_from_func_decl(const ASTNode *decl) {
+    SemaType type = sema_type_make(SEMA_TYPE_FUNCTION, 0);
+    type.func_sig = decl;
+    return type;
+}
+
+static size_t count_scope_funcs_same_name(const SemaScope *scope,
+                                          const Token *name,
+                                          int exported_only) {
+    if (scope == NULL || name == NULL || name->text == NULL)
+        return 0;
+    size_t count = 0;
+    size_t bucket = hash_token(name);
+    for (const SemaSymbol *sym = scope->buckets[bucket]; sym != NULL;
+         sym = sym->next) {
+        if (sym->kind != SEMA_SYMBOL_FUNC ||
+            !token_text_equals(&sym->name, name))
+            continue;
+        if (exported_only && sym->is_imported)
+            continue;
+        count++;
+    }
+    return count;
+}
+
+static int type_is_function(SemaType type) {
+    return type.kind == SEMA_TYPE_FUNCTION && type.array_size == 0 &&
+           type.pointer_level == 0;
+}
+
+size_t sema_func_type_param_count(SemaType type) {
+    return func_sig_param_count(type.func_sig);
+}
+
+SemaType sema_func_type_param(SemaType type, size_t i) {
+    return func_sig_param_type(type.func_sig, i);
+}
+
+SemaType sema_func_type_return(SemaType type) {
+    return func_sig_return(type.func_sig);
+}
+
+int sema_type_equals(SemaType a, SemaType b) {
+    return type_equals(a, b);
+}
+
 static int type_equals(SemaType a, SemaType b) {
     if (a.kind != b.kind || a.pointer_level != b.pointer_level ||
         a.array_size != b.array_size)
         return 0;
+    if (a.kind == SEMA_TYPE_FUNCTION) {
+        if (a.func_sig == b.func_sig)
+            return 1;
+        if (a.func_sig == NULL || b.func_sig == NULL)
+            return 0;
+        size_t n = func_sig_param_count(a.func_sig);
+        if (n != func_sig_param_count(b.func_sig))
+            return 0;
+        for (size_t i = 0; i < n; i++) {
+            if (!type_equals(func_sig_param_type(a.func_sig, i),
+                             func_sig_param_type(b.func_sig, i)))
+                return 0;
+        }
+        return type_equals(func_sig_return(a.func_sig),
+                           func_sig_return(b.func_sig));
+    }
     if (a.kind == SEMA_TYPE_NAMED) {
         if (a.struct_decl != NULL || b.struct_decl != NULL)
             return a.struct_decl == b.struct_decl;
@@ -163,6 +262,13 @@ static int is_zero_int_literal(const ASTNode *node) {
            tok.length == 1 && tok.text[0] == '0';
 }
 
+static int is_null_literal(const ASTNode *node) {
+    while (node != NULL && node->kind == AST_GROUP)
+        node = node->as.group.expression;
+    return node != NULL && node->kind == AST_LITERAL &&
+           node->as.literal.value.kind == TOKEN_KW_NULL;
+}
+
 static int is_boolean_int_expr(const ASTNode *expr) {
     while (expr != NULL && expr->kind == AST_GROUP)
         expr = expr->as.group.expression;
@@ -208,15 +314,51 @@ static int type_is_assignable_expr(SemaType target, SemaType value,
     if (type_is_bool(target) && type_is_integer(value) &&
         is_boolean_int_expr(expr))
         return 1;
-    if (is_zero_int_literal(expr) &&
-        (type_is_pointer(target) || target.kind == SEMA_TYPE_CALLBACK))
+    if ((is_zero_int_literal(expr) || is_null_literal(expr)) &&
+        (type_is_pointer(target) || target.kind == SEMA_TYPE_CALLBACK ||
+         type_is_function(target)))
         return 1;
     return 0;
+}
+
+static void fmt_append(char *buffer, size_t size, size_t *pos,
+                       const char *text) {
+    size_t len = strlen(text);
+    size_t room = size - 1 - *pos;
+    if (len > room)
+        len = room;
+    memcpy(buffer + *pos, text, len);
+    *pos += len;
+    buffer[*pos] = '\0';
+}
+
+static void format_function_type(SemaType type, char *buffer, size_t size) {
+    size_t pos = 0;
+    buffer[0] = '\0';
+    fmt_append(buffer, size, &pos, "(");
+    size_t n = func_sig_param_count(type.func_sig);
+    for (size_t i = 0; i < n; i++) {
+        char tmp[128];
+        if (i > 0)
+            fmt_append(buffer, size, &pos, ", ");
+        sema_type_format(func_sig_param_type(type.func_sig, i), tmp,
+                         sizeof tmp);
+        fmt_append(buffer, size, &pos, tmp);
+    }
+    fmt_append(buffer, size, &pos, ") -> ");
+    char tmp[128];
+    sema_type_format(func_sig_return(type.func_sig), tmp, sizeof tmp);
+    fmt_append(buffer, size, &pos, tmp);
 }
 
 void sema_type_format(SemaType type, char *buffer, size_t size) {
     if (buffer == NULL || size == 0)
         return;
+
+    if (type.kind == SEMA_TYPE_FUNCTION) {
+        format_function_type(type, buffer, size);
+        return;
+    }
 
     const char *base = "<indefinido>";
     size_t base_len = 0;
@@ -242,6 +384,7 @@ void sema_type_format(SemaType type, char *buffer, size_t size) {
         case SEMA_TYPE_FLOAT:      base = "float";          break;
         case SEMA_TYPE_DOUBLE:     base = "double";         break;
         case SEMA_TYPE_CALLBACK:   base = "NellCallbackFn"; break;
+        case SEMA_TYPE_FUNCTION:   base = "fn";             break;
         case SEMA_TYPE_NAMED:
             if (type.name.text != NULL && type.name.length > 0) {
                 base = type.name.text;
@@ -921,6 +1064,73 @@ static SemaType resolve_type_node(Sema *sema, ASTNode *type_node,
                                   int allow_unsized_array) {
     if (sema == NULL || type_node == NULL || type_node->kind != AST_TYPE)
         return sema_type_error();
+
+    if (type_node->as.type.is_function) {
+        int has_error = 0;
+        ASTList *params = type_node->as.type.fn_params;
+        if (params != NULL) {
+            for (size_t i = 0; i < params->size && !sema->oom; i++) {
+                ASTNode *param = params->items[i];
+                if (param == NULL || param->kind != AST_TYPE) {
+                    has_error = 1;
+                    continue;
+                }
+                SemaType ptype;
+                if (param->as.type.is_unsized_array) {
+                    ptype = resolve_type_node(sema, param, 1);
+                    if (!type_is_error(ptype)) {
+                        if (ptype.pointer_level == UINT_MAX) {
+                            sema_report_error(
+                                sema, param->span,
+                                "nível de ponteiro excede o limite suportado");
+                            ptype = sema_type_error();
+                        } else {
+                            ptype.pointer_level++;
+                        }
+                        set_resolved(param, ptype);
+                    }
+                } else {
+                    ptype = sema_resolve_type(sema, param);
+                }
+                if (type_is_error(ptype)) {
+                    has_error = 1;
+                    continue;
+                }
+                if (ptype.kind == SEMA_TYPE_VOID && ptype.pointer_level == 0 &&
+                    ptype.array_size == 0) {
+                    sema_report_error(
+                        sema, param->span,
+                        "parâmetro de tipo função não pode ter tipo 'void'");
+                    set_resolved(param, sema_type_error());
+                    has_error = 1;
+                }
+            }
+        }
+
+        SemaType ret = sema_type_error();
+        ASTNode *ret_node = type_node->as.type.fn_return;
+        if (ret_node != NULL) {
+            ret = sema_resolve_type(sema, ret_node);
+            if (!type_is_error(ret) && type_is_array(ret)) {
+                sema_report_error(sema, ret_node->span,
+                                  "função não pode retornar um array fixo");
+                ret = sema_type_error();
+                set_resolved(ret_node, ret);
+            }
+            if (type_is_error(ret))
+                has_error = 1;
+        } else {
+            has_error = 1;
+        }
+
+        if (has_error)
+            return set_resolved(type_node, sema_type_error());
+
+        SemaType resolved =
+            sema_type_make(SEMA_TYPE_FUNCTION, type_node->as.type.pointer_level);
+        resolved.func_sig = type_node;
+        return set_resolved(type_node, resolved);
+    }
 
     Token ns = type_node->as.type.namespace_name;
     Token name = type_node->as.type.name;
@@ -1772,6 +1982,117 @@ static int store_resolved_call_args(Sema *sema, ASTNode *call_node,
     return 1;
 }
 
+static int type_is_assignable_call_arg(SemaType target, SemaType value,
+                                       const ASTNode *expr) {
+    if (target.kind == SEMA_TYPE_CALLBACK &&
+        value.kind == SEMA_TYPE_FUNCTION)
+        return 1;
+    return type_is_assignable_expr(target, value, expr);
+}
+
+static void mark_callback_call_arg(ASTNode *arg, SemaType ptype,
+                                   SemaType atype) {
+    if (arg != NULL && arg->kind == AST_IDENTIFIER &&
+        ptype.kind == SEMA_TYPE_CALLBACK &&
+        atype.kind == SEMA_TYPE_FUNCTION) {
+        arg->as.identifier.emit_as_callback = 1;
+    }
+}
+
+static SemaType validate_func_type_call(Sema *sema, ASTNode *call_node,
+                                        ASTNode *callee, SemaType ftype,
+                                        ASTList *args) {
+    if (call_node->as.call.is_new) {
+        sema_report_error(sema, callee != NULL ? callee->span : call_node->span,
+                          "'new' só pode ser usado para instanciar structs");
+        return set_resolved(call_node, sema_type_error());
+    }
+
+    const Token *name = NULL;
+    if (callee != NULL && callee->kind == AST_IDENTIFIER)
+        name = &callee->as.identifier.name;
+    else if (callee != NULL && callee->kind == AST_MEMBER)
+        name = &callee->as.member.member;
+
+    if (call_has_named_args(args)) {
+        sema_report_error(sema, call_node->span,
+                          "chamada de ponteiro de função não aceita argumentos nomeados");
+        return set_resolved(call_node, sema_type_error());
+    }
+
+    size_t param_count = sema_func_type_param_count(ftype);
+    size_t arg_count = args != NULL ? args->size : 0;
+    if (arg_count != param_count) {
+        if (name != NULL) {
+            sema_report_error(sema, call_node->span,
+                              "função '%.*s' espera %zu argumento(s), mas recebeu %zu",
+                              (int)name->length,
+                              name->text != NULL ? name->text : "",
+                              param_count, arg_count);
+        } else {
+            sema_report_error(sema, call_node->span,
+                              "ponteiro de função espera %zu argumento(s), mas recebeu %zu",
+                              param_count, arg_count);
+        }
+        return set_resolved(call_node, sema_type_error());
+    }
+
+    ASTNode **slots = param_count > 0
+        ? calloc(param_count, sizeof *slots)
+        : NULL;
+    if (param_count > 0 && slots == NULL) {
+        sema->oom = 1;
+        return set_resolved(call_node, sema_type_error());
+    }
+
+    int arg_error = 0;
+    for (size_t i = 0; i < param_count; i++) {
+        ASTNode *arg_val = args->items[i];
+        slots[i] = arg_val;
+        SemaType ptype = sema_func_type_param(ftype, i);
+        if (arg_val == NULL)
+            continue;
+        if (is_contextual_member(arg_val) || is_array_literal_node(arg_val))
+            analyze_node_with_expected(sema, arg_val, ptype);
+        SemaType atype = arg_val->resolved_type;
+        if (!type_is_error(ptype) &&
+            is_const_pointee_expr(sema, arg_val)) {
+            sema_report_error(sema, arg_val->span,
+                              "não é possível passar 'self' como ponteiro mutável em método não 'mutating'");
+            arg_error = 1;
+        } else if (!type_is_error(ptype) && !type_is_error(atype) &&
+                   !type_is_assignable_call_arg(ptype, atype, arg_val)) {
+            char pbuf[64], abuf[64];
+            sema_type_format(ptype, pbuf, sizeof pbuf);
+            sema_type_format(atype, abuf, sizeof abuf);
+            if (name != NULL) {
+                sema_report_error(sema, arg_val->span,
+                                  "argumento %zu incompatível para '%.*s': esperado '%s', recebido '%s'",
+                                  i + 1, (int)name->length,
+                                  name->text != NULL ? name->text : "",
+                                  pbuf, abuf);
+            } else {
+                sema_report_error(sema, arg_val->span,
+                                  "argumento %zu incompatível para chamada de função: esperado '%s', recebido '%s'",
+                                  i + 1, pbuf, abuf);
+            }
+            arg_error = 1;
+        } else {
+            mark_callback_call_arg(arg_val, ptype, atype);
+        }
+    }
+
+    if (arg_error ||
+        !store_resolved_call_args(sema, call_node, slots, param_count)) {
+        free(slots);
+        return set_resolved(call_node, sema_type_error());
+    }
+    free(slots);
+
+    SemaType ret = sema_func_type_return(ftype);
+    return set_resolved(call_node, ret);
+}
+
 static SemaType validate_struct_ctor_call(Sema *sema, ASTNode *call_node,
                                           ASTNode *callee, ASTNode *st,
                                           const Token *name, ASTList *args) {
@@ -2187,7 +2508,7 @@ static SemaType validate_call_args(Sema *sema, ASTNode *call_node,
                               "não é possível passar 'self' como ponteiro mutável em método não 'mutating'");
             arg_error = 1;
         } else if (!type_is_error(ptype) && !type_is_error(atype) &&
-                   !type_is_assignable_expr(ptype, atype, arg_val)) {
+                   !type_is_assignable_call_arg(ptype, atype, arg_val)) {
             char pbuf[64], abuf[64];
             sema_type_format(ptype, pbuf, sizeof pbuf);
             sema_type_format(atype, abuf, sizeof abuf);
@@ -2197,6 +2518,8 @@ static SemaType validate_call_args(Sema *sema, ASTNode *call_node,
                               name->text != NULL ? name->text : "",
                               pbuf, abuf);
             arg_error = 1;
+        } else {
+            mark_callback_call_arg(arg_val, ptype, atype);
         }
     }
 
@@ -2329,7 +2652,7 @@ static SemaType resolve_overload_call(Sema *sema, ASTNode *call_node,
                 ok = 0;
                 break;
             }
-            if (!type_is_assignable_expr(ptype, atype, arg_val)) {
+            if (!type_is_assignable_call_arg(ptype, atype, arg_val)) {
                 ok = 0;
                 break;
             }
@@ -2569,6 +2892,20 @@ static SemaType resolve_operator_overload(Sema *sema, ASTNode *op_node,
     return set_resolved(op_node, chosen->as.func_decl.resolved_return_type);
 }
 
+static int is_function_designator(const ASTNode *expr) {
+    while (expr != NULL && expr->kind == AST_GROUP)
+        expr = expr->as.group.expression;
+    if (expr == NULL)
+        return 0;
+    if (expr->kind == AST_IDENTIFIER)
+        return expr->as.identifier.resolved_decl != NULL &&
+               expr->as.identifier.resolved_decl->kind == AST_FUNC;
+    if (expr->kind == AST_MEMBER)
+        return expr->as.member.resolved_decl != NULL &&
+               expr->as.member.resolved_decl->kind == AST_FUNC;
+    return 0;
+}
+
 static SemaType analyze_prefix_operator(Sema *sema, ASTNode *node) {
     const Token *op = &node->as.operator.symbol;
     SemaType right = analyze_node(sema, node->as.operator.right);
@@ -2650,6 +2987,9 @@ static SemaType analyze_prefix_operator(Sema *sema, ASTNode *node) {
                                   "nível de ponteiro excede o limite suportado");
                 return set_resolved(node, sema_type_error());
             }
+            if (type_is_function(right) &&
+                is_function_designator(node->as.operator.right))
+                return set_resolved(node, right);
             right.pointer_level++;
             return set_resolved(node, right);
 
@@ -2938,6 +3278,14 @@ static SemaType analyze_infix_operator(Sema *sema, ASTNode *node) {
                 return set_resolved(node, sema_type_make(SEMA_TYPE_BOOL, 0));
             if ((type_is_numeric(left) && type_is_numeric(right)) ||
                 (type_is_enum(left) && type_equals(left, right)) ||
+                (type_is_function(left) &&
+                 (is_zero_int_literal(node->as.operator.right) ||
+                  is_null_literal(node->as.operator.right) ||
+                  (type_is_function(right) && type_equals(left, right)))) ||
+                (type_is_function(right) &&
+                 (is_zero_int_literal(node->as.operator.left) ||
+                  is_null_literal(node->as.operator.left) ||
+                  (type_is_function(left) && type_equals(left, right)))) ||
                 (type_is_pointer(left) && is_zero_int_literal(node->as.operator.right)) ||
                 (type_is_pointer(right) && is_zero_int_literal(node->as.operator.left)) ||
                 (type_is_pointer(left) && type_is_pointer(right) &&
@@ -3296,6 +3644,8 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 case TOKEN_KW_TRUE:
                 case TOKEN_KW_FALSE:
                     return set_resolved(node, sema_type_make(SEMA_TYPE_BOOL, 0));
+                case TOKEN_KW_NULL:
+                    return set_resolved(node, sema_type_make(SEMA_TYPE_VOID, 1));
                 default:
                     return set_resolved(node, sema_type_error());
             }
@@ -3311,11 +3661,28 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                 return set_resolved(node, sema_type_error());
             }
             if (sym->kind == SEMA_SYMBOL_FUNC) {
-                sema_report_error(sema, node->span,
-                                  "função '%.*s' deve ser chamada com '()'",
-                                  (int)name->length,
-                                  name->text != NULL ? name->text : "");
-                return set_resolved(node, sema_type_error());
+                const SemaSymbol *dummy = NULL;
+                const SemaScope *fscope =
+                    find_symbol_scope(sema, name, &dummy);
+                if (count_scope_funcs_same_name(fscope, name, 0) > 1) {
+                    sema_report_error(sema, node->span,
+                                      "função sobrecarregada '%.*s' não pode ser usada como valor",
+                                      (int)name->length,
+                                      name->text != NULL ? name->text : "");
+                    return set_resolved(node, sema_type_error());
+                }
+                ASTNode *decl = sym->declaration;
+                if (decl == NULL || decl->kind != AST_FUNC) {
+                    sema_report_error(sema, node->span,
+                                      "função '%.*s' não pode ser usada como valor",
+                                      (int)name->length,
+                                      name->text != NULL ? name->text : "");
+                    return set_resolved(node, sema_type_error());
+                }
+                if (!decl->as.func_decl.defined)
+                    decl->as.func_decl.needs_prototype = 1;
+                node->as.identifier.resolved_decl = decl;
+                return set_resolved(node, type_from_func_decl(decl));
             }
             if (sym->kind == SEMA_SYMBOL_STRUCT) {
                 sema_report_error(sema, node->span,
@@ -3755,16 +4122,6 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                                     set_resolved(raw_arg, sema_type_error());
                                 continue;
                             }
-                            ASTNode *decl = fsym->declaration;
-                            if (!decl->as.func_decl.defined)
-                                decl->as.func_decl.needs_prototype = 1;
-                            arg->as.identifier.resolved_decl = decl;
-                            arg->as.identifier.emit_as_callback = 1;
-                            set_resolved(arg,
-                                         sema_type_make(SEMA_TYPE_CALLBACK, 0));
-                            if (raw_arg != arg)
-                                set_resolved(raw_arg, arg->resolved_type);
-                            continue;
                         }
                     }
                     if (is_contextual_member(arg) || is_array_literal_node(arg))
@@ -3930,7 +4287,21 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                         set_resolved(callee, sema_type_error());
                         return set_resolved(node, sema_type_error());
                     }
-                    if (find_struct_field(st, mname) != NULL) {
+                    unsigned int field_depth = 0;
+                    ASTNode *field = find_struct_field_with_depth(
+                        st, mname, &field_depth);
+                    if (field != NULL) {
+                        SemaType ftype = field->resolved_type;
+                        if (ftype.kind == SEMA_TYPE_FUNCTION &&
+                            ftype.pointer_level == 0 &&
+                            ftype.array_size == 0) {
+                            callee->as.member.base_depth = field_depth;
+                            callee->as.member.emit_as_arrow =
+                                receiver_is_pointer;
+                            callee->as.member.resolved_decl = NULL;
+                            return validate_func_type_call(
+                                sema, node, callee, ftype, args);
+                        }
                         sema_report_error(sema, span_from_token(mname),
                                           "'%.*s' na struct '%.*s' não é um método",
                                           (int)mname->length,
@@ -3981,8 +4352,19 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
             }
 
             if (callee == NULL || callee->kind != AST_IDENTIFIER) {
-                sema_report_error(sema,
-                                  callee != NULL ? callee->span : node->span,
+                if (callee == NULL) {
+                    sema_report_error(sema, node->span,
+                                      "expressão não é chamável");
+                    return set_resolved(node, sema_type_error());
+                }
+                SemaType ctype = analyze_node(sema, callee);
+                if (type_is_error(ctype))
+                    return set_resolved(node, sema_type_error());
+                if (ctype.kind == SEMA_TYPE_FUNCTION &&
+                    ctype.pointer_level == 0 && ctype.array_size == 0)
+                    return validate_func_type_call(sema, node, callee, ctype,
+                                                   args);
+                sema_report_error(sema, callee->span,
                                   "expressão não é chamável");
                 return set_resolved(node, sema_type_error());
             }
@@ -4010,6 +4392,15 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                                   "'new' só pode ser usado para instanciar structs");
                 set_resolved(callee, sema_type_error());
                 return set_resolved(node, sema_type_error());
+            }
+
+            if (sym->kind == SEMA_SYMBOL_VAR &&
+                sym->type.kind == SEMA_TYPE_FUNCTION &&
+                sym->type.pointer_level == 0 &&
+                sym->type.array_size == 0) {
+                callee->as.identifier.resolved_decl = sym->declaration;
+                return validate_func_type_call(sema, node, callee, sym->type,
+                                               args);
             }
 
             if (sym->kind != SEMA_SYMBOL_FUNC || sym->declaration == NULL ||
@@ -4095,11 +4486,30 @@ static SemaType analyze_node(Sema *sema, ASTNode *node) {
                         return set_resolved(node, sema_type_error());
                     }
                     if (msym->kind == SEMA_SYMBOL_FUNC) {
-                        sema_report_error(sema, node->span,
-                                          "função '%.*s' deve ser chamada com '()'",
-                                          (int)mname->length,
-                                          mname->text != NULL ? mname->text : "");
-                        return set_resolved(node, sema_type_error());
+                        if (count_scope_funcs_same_name(sym->namespace_scope,
+                                                        mname, 1) > 1) {
+                            sema_report_error(sema, node->span,
+                                              "função sobrecarregada '%.*s' não pode ser usada como valor",
+                                              (int)mname->length,
+                                              mname->text != NULL
+                                                  ? mname->text
+                                                  : "");
+                            return set_resolved(node, sema_type_error());
+                        }
+                        ASTNode *decl = msym->declaration;
+                        if (decl == NULL || decl->kind != AST_FUNC) {
+                            sema_report_error(sema, node->span,
+                                              "'%.*s' não é uma função",
+                                              (int)mname->length,
+                                              mname->text != NULL
+                                                  ? mname->text
+                                                  : "");
+                            return set_resolved(node, sema_type_error());
+                        }
+                        if (!decl->as.func_decl.defined)
+                            decl->as.func_decl.needs_prototype = 1;
+                        node->as.member.resolved_decl = decl;
+                        return set_resolved(node, type_from_func_decl(decl));
                     }
                     if (msym->kind == SEMA_SYMBOL_STRUCT) {
                         sema_report_error(sema, node->span,

@@ -83,6 +83,10 @@ int sema_declare_struct(Sema *sema, Token name, ASTNode *declaration);
 int sema_declare_enum(Sema *sema, Token name, ASTNode *declaration);
 
 SemaType sema_resolve_type(Sema *sema, ASTNode *type_node);
+int sema_type_equals(SemaType a, SemaType b);
+size_t sema_func_type_param_count(SemaType type);
+SemaType sema_func_type_param(SemaType type, size_t index);
+SemaType sema_func_type_return(SemaType type);
 void sema_type_format(SemaType type, char *buffer, size_t size);
 void sema_report_error(Sema *sema, SourceSpan span, const char *format, ...);
 void sema_show(const Sema *sema);

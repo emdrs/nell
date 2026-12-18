@@ -4,7 +4,7 @@ Nell é uma linguagem baseada em C, com funções, structs, métodos, extensões
 
 ## Declarações e tipos
 
-Use `var a: int = 1`, `var b := 2`, `let c: int = 3` ou `let d := 4`. Literais de string são emitidos como `char *`. Tipos reconhecidos incluem `void`, `bool`, `char`, `int`, `float`, `double`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `isize` e `usize`. Arrays usam `int[3]` ou `int[]` com inicializador. Um parâmetro pode receber `int[]`. Ponteiros usam `int *`, `&valor`, `*ponteiro` e casts no estilo `(int *) valor`.
+Use `var a: int = 1`, `var b := 2`, `let c: int = 3` ou `let d := 4`. Literais de string são emitidos como `char *`. Tipos reconhecidos incluem `void`, `bool`, `char`, `int`, `float`, `double`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `isize` e `usize`. Arrays usam `int[3]` ou `int[]` com inicializador. Um parâmetro pode receber `int[]`. Ponteiros usam `int *`, `&valor`, `*ponteiro` e casts no estilo `(int *) valor`. Ponteiros de função usam a sintaxe `(int, float) -> void`, com tipo de retorno obrigatório após `->`; `NULL` é o literal de ponteiro nulo.
 
 Expressões incluem aritmética, `%`, comparações, `!`, `&&`, `||`, atribuições compostas e incremento. Use parênteses quando a precedência não estiver clara. Consulte `tests/03_expressions/`, `tests/56_fixed_types_and_bool/` e `tests/61_arrays_and_indexing/`.
 

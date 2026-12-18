@@ -1,0 +1,2 @@
+erro[semantica]: não é possível retornar 'void*' em função com retorno 'int'
+erro[semantica]: não é possível inicializar variável do tipo 'int' com 'void*'

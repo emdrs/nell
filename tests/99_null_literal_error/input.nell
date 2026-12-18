@@ -1,0 +1,8 @@
+func valor() -> int {
+    return NULL
+}
+
+func main() -> int {
+    var x: int = NULL
+    return valor() + x
+}

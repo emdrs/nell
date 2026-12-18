@@ -1,0 +1,7 @@
+erro[semantica]: função sobrecarregada 'sobre' não pode ser usada como valor
+erro[semantica]: não é possível inicializar variável do tipo '(float) -> int' com '(int) -> int'
+erro[semantica]: função 'f' espera 1 argumento(s), mas recebeu 2
+erro[semantica]: argumento 1 incompatível para 'f': esperado 'int', recebido 'int*'
+erro[semantica]: função 'fn' espera 1 argumento(s), mas recebeu 2
+erro[semantica]: função não pode retornar um array fixo
+erro[semantica]: parâmetro de tipo função não pode ter tipo 'void'
