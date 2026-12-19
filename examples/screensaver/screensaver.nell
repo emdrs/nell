@@ -31,7 +31,7 @@ func main() -> int {
 
     init_audio_device()
 
-    for 0..5 {
+    for 0..4 {
         sounds[it] = load_sound(SOUNDS_FILES[it]);
     }
 
