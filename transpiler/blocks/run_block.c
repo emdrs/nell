@@ -67,8 +67,17 @@ static void detect_transpiler_dir(RunBlockState *state) {
         if (state->argv0[0] == '/')
             snprintf(exe_path, sizeof exe_path, "%s", state->argv0);
         else
-            snprintf(exe_path, sizeof exe_path, "%s/%s",
-                     state->working_directory, state->argv0);
+        {
+            size_t working_len = strlen(state->working_directory);
+            size_t argv0_len = strlen(state->argv0);
+            if (working_len + 1 + argv0_len < sizeof exe_path) {
+                memcpy(exe_path, state->working_directory, working_len);
+                exe_path[working_len] = '/';
+                memcpy(exe_path + working_len + 1, state->argv0, argv0_len + 1);
+            } else {
+                exe_path[0] = '\0';
+            }
+        }
 
         char *slash = strrchr(exe_path, '/');
         if (slash != NULL) {
