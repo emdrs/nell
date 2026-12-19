@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -427,6 +428,7 @@ int main(int argc, char **argv) {
     }
 
     Sema sema;
+    clock_t sema_start = clock();
     if (!sema_init(&sema, &root->source, &diagnostics, &api) ||
         !sema_analyze_modules(&sema, sema_units, loader.emit_count)) {
         diagnostics_print(&diagnostics);
@@ -438,9 +440,11 @@ int main(int argc, char **argv) {
         module_loader_clear(&loader);
         goto cleanup_early;
     }
+    clock_t sema_end = clock();
 
     Codegen codegen;
     codegen_init(&codegen, &root->source, &diagnostics, &api);
+    clock_t codegen_start = clock();
     if (!codegen_generate_modules(&codegen, cg_units, loader.emit_count)) {
         diagnostics_print(&diagnostics);
         if (!diagnostics_has_errors(&diagnostics))
@@ -452,6 +456,15 @@ int main(int argc, char **argv) {
         module_loader_clear(&loader);
         goto cleanup_early;
     }
+    clock_t codegen_end = clock();
+
+    fprintf(stderr,
+            "Tempo das etapas (CPU): lex %.3f s | parser %.3f s | sema %.3f s | codegen %.3f s\n",
+            loader.lex_seconds, loader.parser_seconds,
+            sema_start != (clock_t)-1 && sema_end != (clock_t)-1
+                ? (double)(sema_end - sema_start) / CLOCKS_PER_SEC : 0.0,
+            codegen_start != (clock_t)-1 && codegen_end != (clock_t)-1
+                ? (double)(codegen_end - codegen_start) / CLOCKS_PER_SEC : 0.0);
 
     diagnostics_print(&diagnostics);
 

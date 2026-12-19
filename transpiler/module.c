@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static char *dup_cstr(const char *s) {
     if (s == NULL)
@@ -630,23 +631,42 @@ static int load_module_recursive(ModuleLoader *loader,
 
     Lexer lexer;
     lexer_init(&lexer, &mod->source, loader->diagnostics, loader->api);
+    clock_t lex_start = clock();
     if (!lexer_tokenize(&lexer, &mod->tokens)) {
+        if (lex_start != (clock_t)-1 && clock() != (clock_t)-1)
+            loader->lex_seconds += (double)(clock() - lex_start) / CLOCKS_PER_SEC;
         if (!diagnostics_has_errors(loader->diagnostics))
             loader->oom = 1;
         else
             loader->has_error = 1;
         return 0;
     }
+    if (lex_start != (clock_t)-1) {
+        clock_t lex_end = clock();
+        if (lex_end != (clock_t)-1)
+            loader->lex_seconds += (double)(lex_end - lex_start) / CLOCKS_PER_SEC;
+    }
 
     Parser parser;
     parser_init(&parser, &mod->tokens, &mod->source,
                 loader->diagnostics, loader->api);
+    clock_t parser_start = clock();
     if (!parser_parse(&parser, &mod->ast)) {
+        if (parser_start != (clock_t)-1) {
+            clock_t parser_end = clock();
+            if (parser_end != (clock_t)-1)
+                loader->parser_seconds += (double)(parser_end - parser_start) / CLOCKS_PER_SEC;
+        }
         if (!diagnostics_has_errors(loader->diagnostics))
             loader->oom = 1;
         else
             loader->has_error = 1;
         return 0;
+    }
+    if (parser_start != (clock_t)-1) {
+        clock_t parser_end = clock();
+        if (parser_end != (clock_t)-1)
+            loader->parser_seconds += (double)(parser_end - parser_start) / CLOCKS_PER_SEC;
     }
 
     module_loader_load_imports_for_ast(loader, mod->canonical_path,

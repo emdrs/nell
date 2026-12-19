@@ -31,6 +31,8 @@ typedef struct {
     size_t emit_capacity;
     int has_error;
     int oom;
+    double lex_seconds;
+    double parser_seconds;
 } ModuleLoader;
 
 void module_loader_init(ModuleLoader *loader,
