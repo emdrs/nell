@@ -1,6 +1,8 @@
 # Raylib em Nell
 
-`import "raylib"` carrega `libs/raylib.nell`. O binding usa headers Raylib, Raymath e rlgl e tenta configurar flags com `pkg-config --cflags --libs raylib`, recorrendo a `-lraylib` quando necessário. Instale uma versão compatível da Raylib, seus headers e dependências para a plataforma. Em emissão apenas de C, forneça as flags manualmente na compilação.
+`import "raylib"` carrega `libs/raylib.nell`. Em builds desktop, o binding usa os headers e a biblioteca estática Raylib 6.2 vendorizados em `third_party/raylib/6.2/desktop/`, além das bibliotecas de sistema da plataforma. Por isso, execute Nell a partir da raiz do repositório. O pacote incluído cobre Linux x86_64 e macOS universal.
+
+O alvo iOS usa os XCFrameworks em `third_party/raylib/6.2/ios-xcframeworks/`; o script `examples/templates/raylib/build_ios_c.sh` configura esse alvo. Em emissão apenas de C (`--emit-c`), o binding não injeta flags; forneça manualmente os caminhos dos headers e flags de link ao compilar o C gerado.
 
 ```nell
 import "raylib"
