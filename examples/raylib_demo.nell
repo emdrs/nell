@@ -1,3 +1,7 @@
+#run {
+    api.set_output("raylib_demo.out")
+}
+
 import "raylib"
 
 extension Color {
