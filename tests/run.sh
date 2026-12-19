@@ -15,12 +15,6 @@ fi
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-CLANG_FORMAT_BIN=""
-if command -v clang-format >/dev/null 2>&1; then
-    CLANG_FORMAT_BIN="$(command -v clang-format)"
-fi
-CLANG_FORMAT_STYLE="{BasedOnStyle: LLVM, SortIncludes: Never, MaxEmptyLinesToKeep: 0}"
-
 passed=0
 failed=0
 total=0
@@ -61,19 +55,28 @@ for test_dir in "$TESTS_DIR"/*/; do
             continue
         fi
 
-        diff_expected="$expected_c"
-        diff_actual="$actual_c"
-        if [[ -n "$CLANG_FORMAT_BIN" ]]; then
-            fmt_expected="$TMP_DIR/${test_name}.expected.fmt.c"
-            fmt_actual="$TMP_DIR/${test_name}.actual.fmt.c"
-            if "$CLANG_FORMAT_BIN" --style="$CLANG_FORMAT_STYLE" "$expected_c" >"$fmt_expected" 2>/dev/null && \
-               "$CLANG_FORMAT_BIN" --style="$CLANG_FORMAT_STYLE" "$actual_c" >"$fmt_actual" 2>/dev/null; then
-                diff_expected="$fmt_expected"
-                diff_actual="$fmt_actual"
+        compact_expected="$TMP_DIR/${test_name}.expected.compact.c"
+        compact_actual="$TMP_DIR/${test_name}.actual.compact.c"
+        for source in "$expected_c" "$actual_c"; do
+            if [[ "$source" == "$expected_c" ]]; then
+                destination="$compact_expected"
+            else
+                destination="$compact_actual"
             fi
-        fi
+            awk '
+                {
+                    sub(/^[[:space:]]+/, "")
+                    sub(/[[:space:]]+$/, "")
+                    if (length($0) > 0) {
+                        if (NR > 1) printf " "
+                        printf "%s", $0
+                    }
+                }
+                END { printf "\n" }
+            ' "$source" >"$destination"
+        done
 
-        if diff -u "$diff_expected" "$diff_actual" >"$TMP_DIR/${test_name}.diff"; then
+        if diff -u "$compact_expected" "$compact_actual" >"$TMP_DIR/${test_name}.diff"; then
             echo "[PASS] $test_name"
             passed=$((passed + 1))
         else
