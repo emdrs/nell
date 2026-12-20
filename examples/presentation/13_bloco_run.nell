@@ -12,6 +12,11 @@
     api.add_named_block("marcar", 0, 0, 0, emit_ok)
 }
 
+#run {
+    api.set_emit_c_only()
+    api.set_output("build/13_bloco_run.c")
+}
+
 func main() -> int {
     var ok := 0
     #marcar { }

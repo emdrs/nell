@@ -2,8 +2,8 @@
     import "stdio"
 
     println("Opa")
-    api.set_c_output("opa.c")
-    api.set_output("opa.out")
+    api.set_c_output("build/opa.c")
+    api.set_output("build/opa.out")
 }
 
 import "stdio"

@@ -1,3 +1,8 @@
+#run {
+    api.set_emit_c_only()
+    api.set_output("build/06_sobrecarga.c")
+}
+
 struct Vec2 {
     x: float
     y: float

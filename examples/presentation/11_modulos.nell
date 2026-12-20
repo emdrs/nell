@@ -1,3 +1,8 @@
+#run {
+    api.set_emit_c_only()
+    api.set_output("build/11_modulos.c")
+}
+
 import "math" as m
 import "helpers/geo.nell" as geo
 

@@ -1,5 +1,5 @@
 #run {
-    api.set_output("screensaver.out")
+    api.set_output("build/screensaver.out")
 }
 
 import "raylib"

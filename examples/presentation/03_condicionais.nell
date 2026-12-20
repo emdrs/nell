@@ -1,3 +1,8 @@
+#run {
+    api.set_emit_c_only()
+    api.set_output("build/03_condicionais.c")
+}
+
 func main() -> int {
     var x := 10
     var y := 0

@@ -1,3 +1,8 @@
+#run {
+    api.set_emit_c_only()
+    api.set_output("build/04_lacos.c")
+}
+
 func limite() -> int {
     return 4
 }

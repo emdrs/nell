@@ -1,3 +1,8 @@
+#run {
+    api.set_emit_c_only()
+    api.set_output("build/07_structs_metodos.c")
+}
+
 struct Ponto {
     x: int
     y: int = 20

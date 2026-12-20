@@ -1,5 +1,5 @@
 #run {
-    api.set_output("raylib_demo.out")
+    api.set_output("build/raylib_demo.out")
 }
 
 import "raylib"
