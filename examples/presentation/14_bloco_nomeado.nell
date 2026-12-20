@@ -1,6 +1,6 @@
 #run {
-    api.set_emit_c_only()
-    api.set_output("build/14_bloco_nomeado.c")
+    api.set_c_output("build/14_bloco_nomeado.c")
+    api.set_output("build/14_bloco_nomeado")
 }
 
 import "helpers/bloco_const.nell"

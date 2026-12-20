@@ -1,6 +1,6 @@
 #run {
-    api.set_emit_c_only()
-    api.set_output("build/01_variaveis_tipos.c")
+    api.set_c_output("build/01_variaveis_tipos.c")
+    api.set_output("build/01_variaveis_tipos")
 }
 
 func main() -> int {
@@ -9,6 +9,7 @@ func main() -> int {
     var c := a
     let d: int = 5
     let p: int * = &a
+    var p2: int * = &a
 
     var ok: bool = true
     var r: u8 = 250

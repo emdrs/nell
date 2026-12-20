@@ -1,6 +1,6 @@
 #run {
-    api.set_emit_c_only()
-    api.set_output("build/02_arrays_memoria.c")
+    api.set_c_output("build/02_arrays_memoria.c")
+    api.set_output("build/02_arrays_memoria")
 }
 
 func primeiro(arr: int[]) -> int {

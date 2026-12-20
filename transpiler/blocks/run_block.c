@@ -288,7 +288,7 @@ static const char *const RUN_PRELUDE_CHUNKS[] = {
     "    mutating func clear_args() {\n"
     "        nell_config_clear_args(self)\n"
     "    }\n"
-    "    mutating func set_emit_c_only(emit_c_only: int) {\n"
+    "    mutating func set_emit_c_only(emit_c_only: int = 1) {\n"
     "        nell_config_set_emit_c_only(self, emit_c_only)\n"
     "    }\n"
     "    mutating func set_keep_c(keep_c: int) {\n"

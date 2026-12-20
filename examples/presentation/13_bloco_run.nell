@@ -13,8 +13,8 @@
 }
 
 #run {
-    api.set_emit_c_only()
-    api.set_output("build/13_bloco_run.c")
+    api.set_c_output("build/13_bloco_run.c")
+    api.set_output("build/13_bloco_run")
 }
 
 func main() -> int {
