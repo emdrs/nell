@@ -9,38 +9,20 @@ func abs_int(x: int) -> int {
     return x
 }
 
-func abs_double(x: double) -> double {
-    #C { return fabs(x); }
-}
+func abs_double(x: double) -> double #C { return fabs(x); }
 
-func sqrt(x: double) -> double {
-    #C { return sqrt(x); }
-}
+func sqrt(x: double) -> double #C { return sqrt(x); }
 
-func pow(base: double, exp: double) -> double {
-    #C { return pow(base, exp); }
-}
+func pow(base: double, exp: double) -> double #C { return pow(base, exp); }
 
-func floor(x: double) -> double {
-    #C { return floor(x); }
-}
+func floor(x: double) -> double #C { return floor(x); }
 
-func ceil(x: double) -> double {
-    #C { return ceil(x); }
-}
+func ceil(x: double) -> double #C { return ceil(x); }
 
-func sin(x: double) -> double {
-    #C { return sin(x); }
-}
+func sin(x: double) -> double #C { return sin(x); }
 
-func cos(x: double) -> double {
-    #C { return cos(x); }
-}
+func cos(x: double) -> double #C { return cos(x); }
 
-func tan(x: double) -> double {
-    #C { return tan(x); }
-}
+func tan(x: double) -> double #C { return tan(x); }
 
-func atan2(y: double, x: double) -> double {
-    #C { return atan2(y, x); }
-}
+func atan2(y: double, x: double) -> double #C { return atan2(y, x); }

@@ -1,23 +1,29 @@
 import "C"
 
 #C { #include <stdlib.h> }
+#C { #include <string.h> } // for memcpy
 
-func malloc(size: usize) -> void * {
-    #C { return malloc(size); }
+func malloc(size: usize) -> void * #C {
+    return malloc(size);
 }
 
-func calloc(count: usize, size: usize) -> void * {
-    #C { return calloc(count, size); }
+func memcpy(dest: void *, src: void *, size: usize) -> void * #C {
+    memcpy(dest, src, size);
 }
 
-func realloc(ptr: void *, size: usize) -> void * {
-    #C { return realloc(ptr, size); }
+func calloc(count: usize, size: usize) -> void * #C {
+    return calloc(count, size);
 }
 
-func free(ptr: void *) {
-    #C { free(ptr); }
+func realloc(ptr: void *, size: usize) -> void * #C {
+    return realloc(ptr, size);
 }
 
-func exit(code: int) {
-    #C { exit(code); }
+func free(ptr: void *) #C {
+    free(ptr);
 }
+
+func exit(code: int) #C {
+    exit(code);
+}
+
