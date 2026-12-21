@@ -27,6 +27,18 @@ O compilador C pode ser selecionado pela variável `CC`; flags adicionais podem 
 CC=clang CFLAGS='-std=c11 -O2' ./build.sh
 ```
 
+Para escolher o compilador C dentro do próprio arquivo Nell, configure-o em um bloco `#run` com `api.set_compiler`. Por exemplo, para usar o GCC:
+
+```nell
+#run {
+    api.set_compiler("gcc")
+}
+
+func main() -> int {
+    return 0
+}
+```
+
 ## Executar os testes
 
 Na raiz do repositório:

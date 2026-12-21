@@ -1,5 +1,6 @@
 #run {
-    api.set_output("examples/pong.out")
+    api.set_output("build/pong.out")
+    api.set_c_output("build/pong.c")
 }
 
 import "raylib"
